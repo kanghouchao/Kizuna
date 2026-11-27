@@ -439,6 +439,13 @@ function Detail({
 }
 
 type Draft = Omit<DeliveryInput, 'channel' | 'purpose'>;
+const blankDraft: Draft = {
+  source_type: 'ORDER',
+  source_id: '',
+  subject: '',
+  body: '',
+  scheduled_at: '',
+};
 /**
  * onRecorded は作成が成立したら画面を離れていても呼ぶ（ダイアログより長く残る一覧の取り直し）。
  * onCreated はダイアログが開いている間だけ呼ぶ。
@@ -465,15 +472,24 @@ function Create({
   const form = useForm<Draft>({
     defaultValues: pending
       ? { ...pending.payload, scheduled_at: localInputTime(pending.payload.scheduled_at) }
-      : { source_type: 'ORDER', source_id: '', subject: '', body: '', scheduled_at: '' },
+      : blankDraft,
   });
+  // 他の画面が送った操作が片付いても、その結果（成立か拒否か）はここへ届かない。
+  // 成立していれば同じ内容の送り直しが重複になるので、ここから送った操作でなければ入力を空に戻す。
+  const sentHere = useRef(false);
+  useEffect(() => {
+    if (pending) return;
+    if (!sentHere.current) form.reset(blankDraft);
+    sentHere.current = false;
+  }, [pending, form]);
   const options = {
     success: '通知の下書きを作成しました',
     failure: '作成結果を確認できませんでした。同じ要求で確認してください',
     onSuccess: onCreated,
   };
-  const save = (values?: Draft) =>
-    values
+  const save = (values?: Draft) => {
+    sentHere.current = true;
+    return values
       ? operation.start(
           {
             ...values,
@@ -484,6 +500,7 @@ function Create({
           options
         )
       : operation.replay(options);
+  };
   return (
     <Form {...form}>
       <form
