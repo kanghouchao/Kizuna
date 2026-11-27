@@ -298,6 +298,7 @@ test('確定した入力エラーは内容を修正して再提出できる', as
   await waitFor(() =>
     expect(within(dialog).getByLabelText('受注・ゲスト申請ID')).not.toBeDisabled()
   );
+  expect(within(dialog).getByLabelText('件名')).toHaveValue('確認');
 });
 
 test('作成結果が不明なダイアログを閉じても同じ要求を再確認できる', async () => {
@@ -349,6 +350,52 @@ test('作成の応答の前に画面ごと離れたら、応答の後に案内�
   expect(api.list.mock.calls.length).toBe(listed);
 });
 
+async function expectNothingToResend(dialog: HTMLElement) {
+  await waitFor(() => expect(within(dialog).getByLabelText('件名')).toBeEnabled());
+  expect(within(dialog).getByLabelText('件名')).toHaveValue('');
+  expect(within(dialog).getByLabelText('本文')).toHaveValue('');
+  expect(within(dialog).getByLabelText('受注・ゲスト申請ID')).toHaveValue('');
+  expect(within(dialog).getByLabelText('送信予定（この端末の時刻）')).toHaveValue('');
+  fireEvent.click(within(dialog).getByRole('button', { name: '下書きを作成' }));
+  expect(await within(dialog).findByText('件名を入力してください')).toBeInTheDocument();
+  expect(api.create).toHaveBeenCalledTimes(1);
+}
+
+test('送信中に閉じて開き直したダイアログは、作成が成立したら同じ内容を残さないこと', async () => {
+  let respond: (value: Delivery) => void = () => {};
+  api.create.mockReturnValueOnce(new Promise<Delivery>(resolve => (respond = resolve)));
+  render(<StoreNotificationDeliveriesPage />);
+  const dialog = await fillDraft();
+  fireEvent.click(within(dialog).getByRole('button', { name: '下書きを作成' }));
+  await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+  fireEvent.keyDown(dialog, { key: 'Escape', code: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', { name: '通知を作成' }));
+  const reopened = await screen.findByRole('dialog');
+  expect(within(reopened).getByLabelText('件名')).toHaveValue('確認');
+  expect(within(reopened).getByLabelText('件名')).toBeDisabled();
+  await act(async () => respond(row));
+  await waitFor(() => expect(notify.success).toHaveBeenCalledWith('通知の下書きを作成しました'));
+  await expectNothingToResend(reopened);
+});
+
+test('送信中に画面を離れて戻ったダイアログも、作成が成立したら同じ内容を残さないこと', async () => {
+  let respond: (value: Delivery) => void = () => {};
+  api.create.mockReturnValueOnce(new Promise<Delivery>(resolve => (respond = resolve)));
+  const { unmount } = render(<StoreNotificationDeliveriesPage />);
+  const dialog = await fillDraft();
+  fireEvent.click(within(dialog).getByRole('button', { name: '下書きを作成' }));
+  await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+  unmount();
+  render(<StoreNotificationDeliveriesPage />);
+  fireEvent.click(await screen.findByRole('button', { name: '通知を作成' }));
+  const reopened = await screen.findByRole('dialog');
+  expect(within(reopened).getByLabelText('件名')).toHaveValue('確認');
+  await act(async () => respond(row));
+  await waitFor(() => expect(notify.success).toHaveBeenCalledWith('通知の下書きを作成しました'));
+  await expectNothingToResend(reopened);
+});
+
 test('作成の応答がページ送りの取得中に届いても、送った先のページを表示すること', async () => {
   const second = {
     rows: [{ ...row, id: '102', source_id: '456' }],
@@ -396,6 +443,7 @@ test.each([400, 404, 409])(
       expect(within(dialog).getByRole('button', { name: '下書きを作成' })).toBeEnabled()
     );
     expect(within(dialog).getByLabelText('件名')).toBeEnabled();
+    expect(within(dialog).getByLabelText('件名')).toHaveValue('確認');
     expect(within(dialog).queryByText(/作成結果が確認できません/)).not.toBeInTheDocument();
   }
 );
