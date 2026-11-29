@@ -193,7 +193,7 @@ function MonthPage({
   }
   const unknown = pending?.phase === 'unknown';
   const noticeRef = useRef<HTMLElement>(null);
-  // 送信の操作はダイアログ本文の末尾にあるので、結果不明になったときに一度だけ案内を見える位置へ送る。
+  // 本文を下まで送ってから送信すると、先頭に出た案内は表示範囲の外にある。結果不明になったときに一度だけ見える位置へ送る。
   useEffect(() => {
     if (unknown) noticeRef.current?.scrollIntoView({ block: 'nearest' });
   }, [unknown]);
