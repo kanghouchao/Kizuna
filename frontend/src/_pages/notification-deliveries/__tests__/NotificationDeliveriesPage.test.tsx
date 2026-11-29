@@ -50,7 +50,9 @@ jest.mock('@/entities/user/model/MeContext', () => ({
   ...jest.requireActual('@/entities/user/model/MeContext'),
   useMe: jest.fn(),
 }));
-jest.mock('@/shared/notify', () => ({ notify: { success: jest.fn(), error: jest.fn() } }));
+jest.mock('@/shared/notify', () => ({
+  notify: { success: jest.fn(), error: jest.fn(), warning: jest.fn() },
+}));
 const api = jest.mocked(notificationApi);
 const memberApi = jest.mocked(memberNotificationApi);
 const row: Delivery = {
@@ -394,6 +396,48 @@ test('送信中に画面を離れて戻ったダイアログも、作成が成�
   await act(async () => respond(row));
   await waitFor(() => expect(notify.success).toHaveBeenCalledWith('通知の下書きを作成しました'));
   await expectNothingToResend(reopened);
+});
+
+async function closeWhileSending(fail: (reason: unknown) => void = () => {}) {
+  let reject = fail;
+  api.create.mockReturnValueOnce(new Promise<Delivery>((_, no) => (reject = no)));
+  render(<StoreNotificationDeliveriesPage />);
+  const dialog = await fillDraft();
+  fireEvent.click(within(dialog).getByRole('button', { name: '下書きを作成' }));
+  await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+  fireEvent.keyDown(dialog, { key: 'Escape', code: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  return (reason: unknown) => act(async () => reject(reason));
+}
+
+test('送信中に閉じて開き直した後に拒否が届いたら、入力が残っていないことを警告で伝えること', async () => {
+  const respond = await closeWhileSending();
+  fireEvent.click(screen.getByRole('button', { name: '通知を作成' }));
+  const reopened = await screen.findByRole('dialog');
+  expect(within(reopened).getByLabelText('件名')).toHaveValue('確認');
+  await respond({ response: { status: 422, data: { error: '起点を確認してください' } } });
+  await waitFor(() =>
+    expect(notify.warning).toHaveBeenCalledWith(
+      '起点を確認してください。入力した内容は残っていません。もう一度入力してください'
+    )
+  );
+  expect(notify.error).not.toHaveBeenCalled();
+  await waitFor(() => expect(within(reopened).getByLabelText('件名')).toBeEnabled());
+  expect(within(reopened).getByLabelText('件名')).toHaveValue('');
+});
+
+test('送信中に閉じた後の通信失敗は、内容を保持しているので警告にしないこと', async () => {
+  const respond = await closeWhileSending();
+  await respond(new Error('network'));
+  await waitFor(() => expect(notify.error).toHaveBeenCalled());
+  expect(notify.warning).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '通知を作成' }));
+  const reopened = await screen.findByRole('dialog');
+  expect(within(reopened).getByLabelText('件名')).toHaveValue('確認');
+  expect(within(reopened).getByRole('button', { name: '同じ要求で結果を確認' })).toBeEnabled();
+  api.create.mockResolvedValueOnce(row);
+  fireEvent.click(within(reopened).getByRole('button', { name: '同じ要求で結果を確認' }));
+  await waitFor(() => expect(notify.success).toHaveBeenCalled());
 });
 
 test('作成の応答がページ送りの取得中に届いても、送った先のページを表示すること', async () => {
