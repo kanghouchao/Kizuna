@@ -10,13 +10,13 @@ import static org.mockito.Mockito.spy;
 
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
+import com.kizuna.shared.persistence.RowLockProbe;
 import com.kizuna.user.domain.PermissionCode;
 import com.kizuna.user.domain.PermissionRepository;
 import com.kizuna.user.domain.Role;
 import com.kizuna.user.domain.RoleRepository;
 import com.kizuna.user.domain.UserRepository;
 import jakarta.persistence.EntityManagerFactory;
-import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
@@ -59,8 +59,8 @@ class RoleRowLockPremiseIntegrationTest {
   private CredentialOperations credentials;
   private RoleManageHolderGuard guard;
   private TransactionTemplate transaction;
-  private DataSource dataSource;
   private JdbcTemplate jdbc;
+  private RowLockProbe locks;
 
   @BeforeAll
   void connect() {
@@ -70,8 +70,8 @@ class RoleRowLockPremiseIntegrationTest {
     credentials = context.getBean(CredentialOperations.class);
     guard = AopTestUtils.getTargetObject(context.getBean(RoleManageHolderGuard.class));
     transaction = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
-    dataSource = context.getBean(DataSource.class);
-    jdbc = new JdbcTemplate(dataSource);
+    jdbc = new JdbcTemplate(context.getBean(DataSource.class));
+    locks = new RowLockProbe(jdbc, transaction);
   }
 
   @AfterAll
@@ -154,24 +154,12 @@ class RoleRowLockPremiseIntegrationTest {
         });
   }
 
-  /** ロール行の FOR UPDATE NOWAIT を試み、取れれば null、取れなければ SQLState を返す。 */
   private String probe(long role) {
     return probe("t_roles", role, "for update");
   }
 
-  /** 自動コミットの別接続で、指定の強さの行ロックを待たずに試みる。取れれば null、取れなければ SQLState を返す。 */
   private String probe(String table, long id, String strength) {
-    try (var connection = dataSource.getConnection();
-        var statement =
-            connection.prepareStatement(
-                "select id from " + table + " where id = ? " + strength + " nowait")) {
-      connection.setAutoCommit(true);
-      statement.setLong(1, id);
-      statement.executeQuery().close();
-      return null;
-    } catch (SQLException ex) {
-      return ex.getSQLState();
-    }
+    return locks.sqlStateOfLockingWithoutWaiting(table, id, strength);
   }
 
   private long createUser(String email) {

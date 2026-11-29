@@ -9,7 +9,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import lombok.RequiredArgsConstructor;
-import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -66,16 +65,27 @@ public final class RowLockProbe {
 
   /** その行を待たずに {@code for update} で押さえてみて、取れれば null、取れなければ SQLSTATE を返す。押さえた行は直後に放す。 */
   public String sqlStateOfLockingWithoutWaiting(String table, Object id) {
-    try {
-      List<Integer> rows =
-          jdbc.queryForList(
-              "select 1 from " + table + " where id = ? for update nowait", Integer.class, id);
-      // 行が無くても例外にならないので、押さえられたことを行数で確かめる。
-      assertThat(rows).hasSize(1);
-      return null;
-    } catch (DataAccessException ex) {
-      if (ex.getRootCause() instanceof SQLException sql) return sql.getSQLState();
-      throw ex;
+    return sqlStateOfLockingWithoutWaiting(table, id, "for update");
+  }
+
+  /**
+   * {@link #sqlStateOfLockingWithoutWaiting(String, Object)} を、指定の強さの行ロックで行う。
+   *
+   * <p>呼び出し側の取引に相乗りしない独立の接続で試みる。行を握っている取引の中から呼んでも、握っている側と衝突する。
+   */
+  public String sqlStateOfLockingWithoutWaiting(String table, Object id, String strength) {
+    try (var connection = jdbc.getDataSource().getConnection();
+        var statement =
+            connection.prepareStatement(
+                "select 1 from " + table + " where id = ? " + strength + " nowait")) {
+      statement.setObject(1, id);
+      try (var rows = statement.executeQuery()) {
+        // 行が無くても例外にならないので、押さえられたことを行の有無で確かめる。
+        assertThat(rows.next()).isTrue();
+        return null;
+      }
+    } catch (SQLException ex) {
+      return ex.getSQLState();
     }
   }
 
