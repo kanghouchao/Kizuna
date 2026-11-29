@@ -446,6 +446,9 @@ const blankDraft: Draft = {
   body: '',
   scheduled_at: '',
 };
+// useOperation が操作を忘れる応答。業務拒否は常に、認可拒否は初回の送信でだけ忘れる
+const REJECTED = [400, 404, 409, 422];
+const UNAUTHORIZED = [401, 403];
 /**
  * onRecorded は作成が成立したら画面を離れていても呼ぶ（ダイアログより長く残る一覧の取り直し）。
  * onCreated はダイアログが開いている間だけ呼ぶ。
@@ -482,13 +485,28 @@ function Create({
     if (!sentHere.current) form.reset(blankDraft);
     sentHere.current = false;
   }, [pending, form]);
-  const options = {
-    success: '通知の下書きを作成しました',
-    failure: '作成結果を確認できませんでした。同じ要求で確認してください',
-    onSuccess: onCreated,
-  };
+  const active = useActive();
   const save = (values?: Draft) => {
     sentHere.current = true;
+    const options = {
+      success: '通知の下書きを作成しました',
+      // 送ったフォームが外れた後に操作が忘れられると、入力はどこにも残らない。その事実は画面から読めない
+      failure: (error: unknown) => {
+        const status = (error as { response?: { status?: number } } | null)?.response?.status;
+        const forgotten =
+          status !== undefined &&
+          (REJECTED.includes(status) || (values !== undefined && UNAUTHORIZED.includes(status)));
+        if (forgotten && !active.current)
+          notify.warning(
+            `${getApiErrorMessage(error, '通知の下書きを作成できませんでした')}。入力した内容は残っていません。もう一度入力してください`
+          );
+        else
+          notify.error(
+            getApiErrorMessage(error, '作成結果を確認できませんでした。同じ要求で確認してください')
+          );
+      },
+      onSuccess: onCreated,
+    };
     return values
       ? operation.start(
           {
