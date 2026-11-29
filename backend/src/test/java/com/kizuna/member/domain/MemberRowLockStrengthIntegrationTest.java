@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.LiquibaseSchemaJpaConfig;
 import com.kizuna.shared.persistence.RowLockProbe;
-import java.sql.SQLException;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -35,7 +34,6 @@ class MemberRowLockStrengthIntegrationTest {
   private AnnotationConfigApplicationContext context;
   private MemberRepository members;
   private TransactionTemplate transaction;
-  private DataSource dataSource;
   private JdbcTemplate jdbc;
   private RowLockProbe locks;
 
@@ -44,8 +42,7 @@ class MemberRowLockStrengthIntegrationTest {
     context = new AnnotationConfigApplicationContext(Config.class);
     members = context.getBean(MemberRepository.class);
     transaction = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
-    dataSource = context.getBean(DataSource.class);
-    jdbc = new JdbcTemplate(dataSource);
+    jdbc = new JdbcTemplate(context.getBean(DataSource.class));
     locks = new RowLockProbe(jdbc, transaction);
   }
 
@@ -61,7 +58,7 @@ class MemberRowLockStrengthIntegrationTest {
         status -> {
           members.findByIdForUpdate(member).orElseThrow();
           assertThat(probe(member, "for key share")).isNull();
-          assertThat(probe(member, "for no key update")).isEqualTo("55P03");
+          assertThat(probe(member, "for share")).isEqualTo("55P03");
         });
   }
 
@@ -73,6 +70,7 @@ class MemberRowLockStrengthIntegrationTest {
         status -> {
           members.lockIdForUpdate(member).orElseThrow();
           assertThat(probe(member, "for key share")).isNull();
+          assertThat(probe(member, "for share")).isEqualTo("55P03");
           members.lockIdForBalanceConfirmation(member).orElseThrow();
           assertThat(probe(member, "for key share")).isEqualTo("55P03");
         });
@@ -99,20 +97,8 @@ class MemberRowLockStrengthIntegrationTest {
     }
   }
 
-  /** 自動コミットの別接続で、指定の強さの行ロックを待たずに試みる。取れれば null、取れなければ SQLSTATE を返す。 */
   private String probe(long member, String strength) {
-    try (var connection = dataSource.getConnection();
-        var statement =
-            connection.prepareStatement(
-                "select id from t_members where id = ? " + strength + " nowait")) {
-      statement.setLong(1, member);
-      try (var rows = statement.executeQuery()) {
-        assertThat(rows.next()).isTrue();
-        return null;
-      }
-    } catch (SQLException ex) {
-      return ex.getSQLState();
-    }
+    return locks.sqlStateOfLockingWithoutWaiting("t_members", member, strength);
   }
 
   private long createMember() {
