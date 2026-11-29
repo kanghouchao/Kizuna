@@ -104,7 +104,6 @@ test('結果不明になったら、開いたままのダイアログの中で�
   await within(dialog).findByRole('button', { name: REPLAY });
   const notice = within(dialog).getByRole('status');
   expect(notice).toHaveTextContent('操作結果をまだ確認できません');
-  // 送信の操作は本文の末尾にあるので、先頭に出た案内を見える位置へ送る
   expect(jest.mocked(Element.prototype.scrollIntoView).mock.instances).toContain(notice);
   expect(replayButtons()).toHaveLength(1);
   await pressReplay(dialog);
