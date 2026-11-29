@@ -54,7 +54,9 @@ FOR UPDATE を載せるのは DELETE だけである（UPDATE 文も明示ロッ
 key share は待たせない。**5 表で key share を待たせるのは DELETE が押さえた行だけ**である（隣接表では、店舗の略称の
 ようなキー列の UPDATE も同じ強さを載せる）。逆に、外部キー検査が
 要求する key share どうしは衝突せず、key share と FOR NO KEY UPDATE も衝突しないので、**書き込みが親行へ
-要求するだけの key share は、それ単独では誰も待たせない**。洗うべき対はこの 3 通りに対応する 3 群で尽きる。
+要求するだけの key share は、ほかの key share も FOR NO KEY UPDATE も待たせない**。待たせる相手は親行の DELETE
+だけで、この衝突はどちらが先に取っても起こる — 先に置かれた key share は、後から来る DELETE を挿入側の取引が
+終わるまで待たせる。洗うべき対はこの 3 通りに対応する 3 群で尽きる。
 
 ## 決定
 
