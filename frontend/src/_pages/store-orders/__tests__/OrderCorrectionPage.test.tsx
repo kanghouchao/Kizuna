@@ -383,28 +383,33 @@ describe('完了後訂正のページ', () => {
     expect(notify.error).not.toHaveBeenCalled();
   });
 
-  it('理由の付かない 409 はサーバの文言を出し、入力を残したまま版を取り直すこと', async () => {
-    // 版の照合を通った後の 409。受注は変わっていないので、入力を捨てさせない
-    const message = '他の操作と競合しました。最新の状態を取得してやり直してください';
-    mockedOrderApi.get.mockResolvedValue(completedOrder());
-    mockedOrderApi.correct.mockRejectedValueOnce({
-      response: { status: 409, data: { error: message } },
-    });
-    render(<OrderCorrectionPage />);
-    await waitFor(() => expect(screen.getByText(/採用済み: 60 分コース/)).toBeInTheDocument());
+  // 版の照合を通った後の拒否。expected_version の食い違いではないので、入力を捨てさせない
+  it.each([
+    [412, '他の操作と競合しました。最新の状態を取得してやり直してください'],
+    [409, 'この受注は現在の状態では処理できません'],
+  ])(
+    '%s の理由の付かない拒否はサーバの文言を出し、入力を残したまま版を取り直すこと',
+    async (status, message) => {
+      mockedOrderApi.get.mockResolvedValue(completedOrder());
+      mockedOrderApi.correct.mockRejectedValueOnce({
+        response: { status, data: { error: message } },
+      });
+      render(<OrderCorrectionPage />);
+      await waitFor(() => expect(screen.getByText(/採用済み: 60 分コース/)).toBeInTheDocument());
 
-    fireEvent.change(screen.getByLabelText('理由'), { target: { value: '金額の誤記' } });
-    fireEvent.click(screen.getByRole('button', { name: '訂正する' }));
-    await confirmPreview();
+      fireEvent.change(screen.getByLabelText('理由'), { target: { value: '金額の誤記' } });
+      fireEvent.click(screen.getByRole('button', { name: '訂正する' }));
+      await confirmPreview();
 
-    await waitFor(() => expect(notify.error).toHaveBeenCalledWith(message));
-    expect(notify.warning).not.toHaveBeenCalled();
-    await waitFor(() => expect(notify.success).toHaveBeenCalledWith(INPUT_KEPT_MESSAGE));
-    expect(mockedOrderApi.get).toHaveBeenCalledTimes(2);
-    expect(screen.getByLabelText('理由')).toHaveValue('金額の誤記');
-    expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: '訂正する' })).toBeEnabled();
-  });
+      await waitFor(() => expect(notify.error).toHaveBeenCalledWith(message));
+      expect(notify.warning).not.toHaveBeenCalled();
+      await waitFor(() => expect(notify.success).toHaveBeenCalledWith(INPUT_KEPT_MESSAGE));
+      expect(mockedOrderApi.get).toHaveBeenCalledTimes(2);
+      expect(screen.getByLabelText('理由')).toHaveValue('金額の誤記');
+      expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: '訂正する' })).toBeEnabled();
+    }
+  );
 
   it('理由の無い訂正は送らないこと', async () => {
     mockedOrderApi.get.mockResolvedValue(completedOrder());

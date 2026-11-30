@@ -2,7 +2,6 @@ package com.kizuna.medium.api;
 
 import com.kizuna.medium.api.dto.MediumRequests.CreateRequest;
 import com.kizuna.medium.api.dto.MediumRequests.RenameRequest;
-import com.kizuna.medium.api.dto.MediumRequests.VersionRequest;
 import com.kizuna.medium.api.dto.MediumResponses.MediumCreatedResponse;
 import com.kizuna.medium.api.dto.MediumResponses.MediumItemsResponse;
 import com.kizuna.medium.api.dto.MediumResponses.MediumOptionResponse;
@@ -10,6 +9,7 @@ import com.kizuna.medium.api.dto.MediumResponses.MediumSummary;
 import com.kizuna.medium.application.MediumService;
 import com.kizuna.medium.domain.MediumStatus;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.validation.Valid;
 import java.security.Principal;
@@ -73,11 +73,11 @@ public class MediumController {
   public MediumSummary rename(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody RenameRequest request,
       Principal principal) {
     return MediumSummary.of(
-        service.rename(
-            storeId, JwtClaims.userIdOf(principal), id, request.name(), request.version()));
+        service.rename(storeId, JwtClaims.userIdOf(principal), id, request.name(), version));
   }
 
   @PostMapping("/{id}/stop")
@@ -85,10 +85,9 @@ public class MediumController {
   public MediumSummary stop(
       @CurrentStore Long storeId,
       @PathVariable String id,
-      @Valid @RequestBody VersionRequest request,
+      @IfMatchVersion long version,
       Principal principal) {
-    return MediumSummary.of(
-        service.stop(storeId, JwtClaims.userIdOf(principal), id, request.version()));
+    return MediumSummary.of(service.stop(storeId, JwtClaims.userIdOf(principal), id, version));
   }
 
   @PostMapping("/{id}/resume")
@@ -96,10 +95,9 @@ public class MediumController {
   public MediumSummary resume(
       @CurrentStore Long storeId,
       @PathVariable String id,
-      @Valid @RequestBody VersionRequest request,
+      @IfMatchVersion long version,
       Principal principal) {
-    return MediumSummary.of(
-        service.resume(storeId, JwtClaims.userIdOf(principal), id, request.version()));
+    return MediumSummary.of(service.resume(storeId, JwtClaims.userIdOf(principal), id, version));
   }
 
   @DeleteMapping("/{id}")
@@ -108,7 +106,7 @@ public class MediumController {
   public void delete(
       @CurrentStore Long storeId,
       @PathVariable String id,
-      @RequestParam long version,
+      @IfMatchVersion long version,
       Principal principal) {
     service.delete(storeId, JwtClaims.userIdOf(principal), id, version);
   }

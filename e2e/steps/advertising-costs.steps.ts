@@ -24,6 +24,7 @@ import {
   createEnrolledHire,
   openLoginForm,
   ensureMedium,
+  ifMatch,
   storeUrl,
   waitStaffLanding,
 } from "./store-api";
@@ -367,22 +368,19 @@ Then("広告費の履歴と冪等性と店舗分離が守られる", async ({ re
   ).toBe(204);
   // 削除済みの広告費も媒体を指し続けるため、参照のある媒体は削除できない。
   const blocked = await request.delete(`${media}/${referencedId}`, {
-    headers: h(),
-    params: { version: 0 },
+    headers: { ...h(), ...ifMatch(0) },
   });
   expect(blocked.status(), await blocked.text()).toBe(409);
   const unused = await ensureMedium(request, token, `未使用-${randomUUID()}`, storeId);
   expect(
     (
       await request.delete(`${media}/${unused}`, {
-        headers: h(),
-        params: { version: 0 },
+        headers: { ...h(), ...ifMatch(0) },
       })
     ).status(),
   ).toBe(204);
   const stopped = await request.post(`${media}/${referencedId}/stop`, {
-    headers: h(),
-    data: { version: 0 },
+    headers: { ...h(), ...ifMatch(0) },
   });
   expect(stopped.status(), await stopped.text()).toBe(200);
   expect(
@@ -850,8 +848,8 @@ Then(
     const sharedId = await medium(request, sharedName);
     const before = group(sharedName);
     const renamed = await request.put(`/api/media/${sharedId}`, {
-      headers: h(),
-      data: { name: renamedName, version: 0 },
+      headers: { ...h(), ...ifMatch(0) },
+      data: { name: renamedName },
     });
     expect(renamed.status(), await renamed.text()).toBe(200);
     report = await (await read()).json();
@@ -1602,8 +1600,7 @@ Then(
     expect(
       (
         await request.post(`/api/media/${stopped}/stop`, {
-          headers: h(),
-          data: { version: stoppedRow.version },
+          headers: { ...h(), ...ifMatch(stoppedRow.version) },
         })
       ).status(),
     ).toBe(200);
@@ -1633,8 +1630,7 @@ Then(
       (m: { id: string }) => m.id === active,
     );
     const removal = await request.delete(`/api/media/${active}`, {
-      headers: h(),
-      params: { version: activeRow.version },
+      headers: { ...h(), ...ifMatch(activeRow.version) },
     });
     expect(removal.status(), await removal.text()).toBe(409);
   },

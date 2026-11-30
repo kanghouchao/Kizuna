@@ -34,7 +34,9 @@ jest.mock('@/shared/notify', () => ({
 
 const api = jest.mocked(mediumApi);
 const medium: MediumSummary = { id: 'm1', name: '求人誌', status: 'ACTIVE', version: 3 };
-const conflict = (error: string) => ({ response: { status: 409, data: { error } } });
+const rejected = (status: number, error: string) => ({ response: { status, data: { error } } });
+const STALE = '媒体が他の操作で更新されています。最新の状態を取得してやり直してください';
+const DUPLICATE = '同じ名前の媒体が既に登録されています';
 const permission = (...permissions: PermissionCode[]) =>
   jest.mocked(useMe).mockReturnValue({
     me: {
@@ -105,22 +107,42 @@ test('処理中の停止ボタンはフォーカスを保ったまま無効を�
   expect(notify.success).toHaveBeenCalledTimes(1);
 });
 
-test('停止の 409 は一覧を取り直し、取り直した版で操作させる', async () => {
-  api.stop.mockRejectedValueOnce(conflict('媒体が更新されています。再読み込みしてください'));
-  render(<MediaPage />);
-  const stop = await screen.findByRole('button', { name: '「求人誌」を停止' });
-  api.list.mockResolvedValue([{ ...medium, name: '求人誌', version: 7 }]);
-  fireEvent.click(stop);
-  await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
-  expect(notify.error).toHaveBeenCalledWith('媒体が更新されています。再読み込みしてください');
+const rowActions = {
+  停止: { row: medium, mock: () => api.stop, run: () => {} },
+  再開: { row: { ...medium, status: 'STOPPED' as const }, mock: () => api.resume, run: () => {} },
+  削除: {
+    row: medium,
+    mock: () => api.delete,
+    run: async () =>
+      fireEvent.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', { name: '削除する' })
+      ),
+  },
+};
 
-  api.stop.mockResolvedValue({ ...medium, status: 'STOPPED', version: 8 });
-  fireEvent.click(await screen.findByRole('button', { name: '「求人誌」を停止' }));
-  await waitFor(() => expect(api.stop).toHaveBeenLastCalledWith('m1', 7));
-});
+test.each(Object.keys(rowActions) as (keyof typeof rowActions)[])(
+  '%sの 412 は一覧を取り直し、取り直した版で操作させる',
+  async label => {
+    const { row, mock, run } = rowActions[label];
+    api.list.mockResolvedValue([row]);
+    mock().mockRejectedValueOnce(rejected(412, STALE));
+    render(<MediaPage />);
+    fireEvent.click(await screen.findByRole('button', { name: `「求人誌」を${label}` }));
+    api.list.mockResolvedValue([{ ...row, version: 7 }]);
+    await run();
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    expect(mock()).toHaveBeenCalledWith('m1', 3);
+    expect(notify.error).toHaveBeenCalledWith(STALE);
 
-test('削除の 409 も一覧を取り直す', async () => {
-  api.delete.mockRejectedValue(conflict('記録から参照されている媒体は削除できません'));
+    mock().mockResolvedValue({ ...row, version: 8 } as never);
+    fireEvent.click(await screen.findByRole('button', { name: `「求人誌」を${label}` }));
+    await run();
+    await waitFor(() => expect(mock()).toHaveBeenLastCalledWith('m1', 7));
+  }
+);
+
+test('参照されている媒体の削除（409）も一覧を取り直す', async () => {
+  api.delete.mockRejectedValue(rejected(409, '記録から参照されている媒体は削除できません'));
   render(<MediaPage />);
   fireEvent.click(await screen.findByRole('button', { name: '「求人誌」を削除' }));
   fireEvent.click(
@@ -167,33 +189,39 @@ test('改名の応答で行を差し替えて閉じる', async () => {
   expect(api.list).toHaveBeenCalledTimes(1);
 });
 
-test('改名の 409 は入力を残したまま一覧を取り直し、取り直した版で送り直させる', async () => {
-  api.rename.mockRejectedValueOnce(conflict('同じ名前の媒体が既に登録されています'));
-  render(<MediaPage />);
-  const dialog = await openRename();
-  fireEvent.change(within(dialog).getByLabelText('媒体名'), { target: { value: '重複名' } });
-  let finishList: (rows: MediumSummary[]) => void = () => {};
-  api.list.mockReturnValueOnce(new Promise(resolve => (finishList = resolve)));
-  fireEvent.click(within(dialog).getByRole('button', { name: '保存する' }));
-  await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
-  // 取り直しの応答待ちは古い行が残っているが、その版では送らせない
-  await waitFor(() =>
-    expect(
-      within(screen.getByRole('dialog')).getByRole('button', { name: '保存する' })
-    ).toBeDisabled()
-  );
-  await act(async () => finishList([{ ...medium, version: 6 }]));
-  expect(notify.error).toHaveBeenCalledWith('同じ名前の媒体が既に登録されています');
-  expect(screen.getByRole('dialog')).toBeVisible();
-  expect(within(screen.getByRole('dialog')).getByLabelText('媒体名')).toHaveValue('重複名');
+test.each([
+  ['版が古い（412）', 412, STALE],
+  ['名前の重複（409）', 409, DUPLICATE],
+])(
+  '改名の%sは案内を出し、入力を残したまま一覧を取り直して、取り直した版で送り直させる',
+  async (_, status, message) => {
+    api.rename.mockRejectedValueOnce(rejected(status, message));
+    render(<MediaPage />);
+    const dialog = await openRename();
+    fireEvent.change(within(dialog).getByLabelText('媒体名'), { target: { value: '求人サイト' } });
+    let finishList: (rows: MediumSummary[]) => void = () => {};
+    api.list.mockReturnValueOnce(new Promise(resolve => (finishList = resolve)));
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存する' }));
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    // 取り直しの応答待ちは古い行が残っているが、その版では送らせない
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('dialog')).getByRole('button', { name: '保存する' })
+      ).toBeDisabled()
+    );
+    await act(async () => finishList([{ ...medium, version: 6 }]));
+    expect(notify.error).toHaveBeenCalledWith(message);
+    expect(screen.getByRole('dialog')).toBeVisible();
+    expect(within(screen.getByRole('dialog')).getByLabelText('媒体名')).toHaveValue('求人サイト');
 
-  api.rename.mockResolvedValue({ ...medium, name: '別名', version: 7 });
-  fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('媒体名'), {
-    target: { value: '別名' },
-  });
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '保存する' }));
-  await waitFor(() => expect(api.rename).toHaveBeenLastCalledWith('m1', '別名', 6));
-});
+    api.rename.mockResolvedValue({ ...medium, name: '別名', version: 7 });
+    fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('媒体名'), {
+      target: { value: '別名' },
+    });
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '保存する' }));
+    await waitFor(() => expect(api.rename).toHaveBeenLastCalledWith('m1', '別名', 6));
+  }
+);
 
 test('改名の 404 は一覧を取り直し、ダイアログを削除済みの案内に置き換える', async () => {
   api.rename.mockRejectedValue({
@@ -210,7 +238,7 @@ test('改名の 404 は一覧を取り直し、ダイアログを削除済みの
 });
 
 test('改名後の取り直しが失敗したら、入力を残したままダイアログ内で一覧を再試行させる', async () => {
-  api.rename.mockRejectedValue(conflict('同じ名前の媒体が既に登録されています'));
+  api.rename.mockRejectedValue(rejected(409, DUPLICATE));
   render(<MediaPage />);
   const dialog = await openRename();
   fireEvent.change(within(dialog).getByLabelText('媒体名'), { target: { value: '重複名' } });

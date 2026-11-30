@@ -3,6 +3,7 @@ package com.kizuna.medium;
 import static com.kizuna.shared.web.JwtRequests.jwtUser;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -103,7 +104,7 @@ class MediumControllerTest {
   }
 
   @Test
-  void managersCreateRenameStopResumeAndDelete() throws Exception {
+  void managersCreateRenameStopResumeAndDeleteWithTheVersionInIfMatch() throws Exception {
     var summary = medium("m1", "新名", MediumStatus.ACTIVE, 1L);
     when(service.create(1L, 42L, "ヘブン")).thenReturn("m1");
     when(service.rename(1L, 42L, "m1", "新名", 0L)).thenReturn(summary);
@@ -114,16 +115,42 @@ class MediumControllerTest {
     mvc.perform(json(post("/media"), "{\"name\":\" ヘブン \"}").with(manage))
         .andExpect(status().isCreated())
         .andExpect(jsonPath("$.id").value("m1"));
-    mvc.perform(json(put("/media/m1"), "{\"name\":\"新名\",\"version\":0}").with(manage))
+    mvc.perform(
+            json(put("/media/m1"), "{\"name\":\"新名\"}").header("If-Match", "\"0\"").with(manage))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.version").value(1));
-    mvc.perform(json(post("/media/m1/stop"), "{\"version\":1}").with(manage))
+    mvc.perform(bare(post("/media/m1/stop")).header("If-Match", "\"1\"").with(manage))
         .andExpect(status().isOk());
-    mvc.perform(json(post("/media/m1/resume"), "{\"version\":2}").with(manage))
+    mvc.perform(bare(post("/media/m1/resume")).header("If-Match", "\"2\"").with(manage))
         .andExpect(status().isOk());
-    mvc.perform(delete("/media/m1").param("version", "3").header("X-Store-ID", "1").with(manage))
+    mvc.perform(bare(delete("/media/m1")).header("If-Match", "\"3\"").with(manage))
         .andExpect(status().isNoContent());
     verify(service).delete(1L, 42L, "m1", 3L);
+  }
+
+  @Test
+  void aVersionLeftInTheBodyIsRejectedAndOneInTheQueryNeverReplacesIfMatch() throws Exception {
+    var manage = permissions("ADVERTISING_COST_MANAGE");
+    mvc.perform(
+            json(put("/media/m1"), "{\"name\":\"新名\",\"version\":0}")
+                .header("If-Match", "\"0\"")
+                .with(manage))
+        .andExpect(status().isBadRequest());
+    mvc.perform(
+            bare(delete("/media/m1"))
+                .param("version", "9")
+                .header("If-Match", "\"0\"")
+                .with(manage))
+        .andExpect(status().isNoContent());
+    verify(service).delete(1L, 42L, "m1", 0L);
+    clearInvocations(service);
+    mvc.perform(json(put("/media/m1"), "{\"name\":\"新名\",\"version\":0}").with(manage))
+        .andExpect(status().isPreconditionRequired());
+    mvc.perform(json(post("/media/m1/stop"), "{\"version\":0}").with(manage))
+        .andExpect(status().isPreconditionRequired());
+    mvc.perform(bare(delete("/media/m1")).param("version", "0").with(manage))
+        .andExpect(status().isPreconditionRequired());
+    verifyNoInteractions(service);
   }
 
   @Test
@@ -131,19 +158,56 @@ class MediumControllerTest {
     var view = permissions("ADVERTISING_COST_VIEW", "ORDER_MANAGE", "RECRUITMENT_MANAGE");
     mvc.perform(json(post("/media"), "{\"name\":\"ヘブン\"}").with(view))
         .andExpect(status().isForbidden());
-    mvc.perform(json(put("/media/m1"), "{\"name\":\"新名\",\"version\":0}").with(view))
-        .andExpect(status().isForbidden());
-    mvc.perform(json(post("/media/m1/stop"), "{\"version\":0}").with(view))
-        .andExpect(status().isForbidden());
-    mvc.perform(json(post("/media/m1/resume"), "{\"version\":0}").with(view))
-        .andExpect(status().isForbidden());
-    mvc.perform(delete("/media/m1").param("version", "0").header("X-Store-ID", "1").with(view))
-        .andExpect(status().isForbidden());
+    for (var request : versionedWrites()) {
+      mvc.perform(request.header("If-Match", "\"0\"").with(view)).andExpect(status().isForbidden());
+    }
     verifyNoInteractions(service);
   }
 
   @Test
-  void blankOrTooLongNamesAndMissingVersionsAreBadRequests() throws Exception {
+  void everyVersionedWriteWithoutIfMatchIsPreconditionRequired() throws Exception {
+    var manage = permissions("ADVERTISING_COST_MANAGE");
+    for (var request : versionedWrites()) {
+      mvc.perform(request.with(manage))
+          .andExpect(status().isPreconditionRequired())
+          .andExpect(jsonPath("$.error").isNotEmpty());
+    }
+    verifyNoInteractions(service);
+  }
+
+  @Test
+  void everyVersionedWriteWithAMalformedIfMatchIsABadRequest() throws Exception {
+    var manage = permissions("ADVERTISING_COST_MANAGE");
+    var malformed =
+        List.of(
+            "5",
+            "W/\"5\"",
+            "*",
+            "\"5\", \"6\"",
+            "\"abc\"",
+            "\"-1\"",
+            "\"+5\"",
+            "\"\"",
+            "\"5",
+            "\"5\"x",
+            "\"99999999999999999999\"",
+            "");
+    for (var value : malformed) {
+      for (var request : versionedWrites()) {
+        mvc.perform(request.header("If-Match", value).with(manage))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error").isNotEmpty());
+      }
+    }
+    for (var request : versionedWrites()) {
+      mvc.perform(request.header("If-Match", "\"5\"").header("If-Match", "\"6\"").with(manage))
+          .andExpect(status().isBadRequest());
+    }
+    verifyNoInteractions(service);
+  }
+
+  @Test
+  void blankOrTooLongNamesAreBadRequests() throws Exception {
     var manage = permissions("ADVERTISING_COST_MANAGE");
     mvc.perform(json(post("/media"), "{\"name\":\"　 \"}").with(manage))
         .andExpect(status().isBadRequest())
@@ -153,11 +217,21 @@ class MediumControllerTest {
         .andExpect(jsonPath("$.details.name").exists());
     mvc.perform(json(post("/media"), "{\"name\":\" " + "長".repeat(100) + " \"}").with(manage))
         .andExpect(status().isCreated());
-    mvc.perform(json(put("/media/m1"), "{\"name\":\"新名\"}").with(manage))
-        .andExpect(status().isBadRequest());
-    mvc.perform(json(post("/media/m1/stop"), "{}").with(manage)).andExpect(status().isBadRequest());
-    mvc.perform(delete("/media/m1").header("X-Store-ID", "1").with(manage))
-        .andExpect(status().isBadRequest());
+    mvc.perform(json(put("/media/m1"), "{\"name\":\" \"}").header("If-Match", "\"0\"").with(manage))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.details.name").exists());
+  }
+
+  private static MockHttpServletRequestBuilder bare(MockHttpServletRequestBuilder request) {
+    return request.header("X-Store-ID", "1");
+  }
+
+  private static List<MockHttpServletRequestBuilder> versionedWrites() {
+    return List.of(
+        json(put("/media/m1"), "{\"name\":\"新名\"}"),
+        bare(post("/media/m1/stop")),
+        bare(post("/media/m1/resume")),
+        bare(delete("/media/m1")));
   }
 
   private static Medium medium(String id, String name, MediumStatus status, long version) {

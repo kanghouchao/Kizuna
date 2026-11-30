@@ -27,6 +27,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.mock.http.MockHttpInputMessage;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
@@ -158,6 +159,32 @@ class CommonExceptionHandlerTest {
 
     assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
     assertThat(response.getBody()).containsEntry("error", "しばらくしてから再試行してください");
+  }
+
+  @Test
+  @DisplayName("楽観ロックの負けは 412 で、取り直しを案内する")
+  void optimisticLockLossReturns412() {
+    ResponseEntity<Map<String, Object>> response =
+        handler.handle(new ObjectOptimisticLockingFailureException(Object.class, "id"));
+
+    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.PRECONDITION_FAILED);
+    assertThat(response.getBody())
+        .containsOnlyKeys("error")
+        .containsEntry("error", "他の操作と競合しました。最新の状態を取得してやり直してください");
+  }
+
+  @Test
+  @DisplayName("版の食い違いは 412、版の欠落は 428 で、どちらも文言をそのまま返す")
+  void preconditionFailuresReturn412And428() {
+    ResponseEntity<Map<String, Object>> failed =
+        handler.handle(new PreconditionFailedException("更新されています"));
+    ResponseEntity<Map<String, Object>> required =
+        handler.handle(new PreconditionRequiredException("版がありません"));
+
+    assertThat(failed.getStatusCode()).isEqualTo(HttpStatus.PRECONDITION_FAILED);
+    assertThat(failed.getBody()).containsOnlyKeys("error").containsEntry("error", "更新されています");
+    assertThat(required.getStatusCode()).isEqualTo(HttpStatus.PRECONDITION_REQUIRED);
+    assertThat(required.getBody()).containsOnlyKeys("error").containsEntry("error", "版がありません");
   }
 
   @Test

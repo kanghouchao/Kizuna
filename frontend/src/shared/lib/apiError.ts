@@ -51,6 +51,11 @@ export function isNotFound(error: unknown): boolean {
   return statusOf(error) === 404;
 }
 
+/** If-Match で送った版が、要求の URL が指す資源の今の版と食い違う（412）か。 */
+export function isPreconditionFailed(error: unknown): boolean {
+  return statusOf(error) === 412;
+}
+
 export function isBadRequest(error: unknown): boolean {
   return statusOf(error) === 400;
 }

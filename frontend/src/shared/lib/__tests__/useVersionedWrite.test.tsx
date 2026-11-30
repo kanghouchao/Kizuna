@@ -39,35 +39,39 @@ describe('useVersionedWrite', () => {
     expect(result.current.busy).toBe(false);
   });
 
-  it('409 は競合を立てて取り直すまで次を送らず、reload が競合を畳む', async () => {
-    const { result, reloadTarget } = setup();
+  // 412 は If-Match の版が古い。版を本文で送るモジュールはまだ版の食い違いを 409 で返す
+  it.each([412, 409])(
+    '%i は競合を立てて取り直すまで次を送らず、reload が競合を畳む',
+    async status => {
+      const { result, reloadTarget } = setup();
 
-    let outcome;
-    await act(async () => {
-      outcome = await result.current.write(rejectWith(409, '更新されています'), messages);
-    });
-    expect(outcome).toBe('conflict');
-    expect(result.current.conflict).toBe(true);
-    expect(notify.error).toHaveBeenCalledWith('更新されています');
-    expect(reloadTarget).not.toHaveBeenCalled();
+      let outcome;
+      await act(async () => {
+        outcome = await result.current.write(rejectWith(status, '更新されています'), messages);
+      });
+      expect(outcome).toBe('conflict');
+      expect(result.current.conflict).toBe(true);
+      expect(notify.error).toHaveBeenCalledWith('更新されています');
+      expect(reloadTarget).not.toHaveBeenCalled();
 
-    const send = jest.fn(async () => null);
-    await act(async () => {
-      outcome = await result.current.write(send, messages);
-    });
-    expect(outcome).toBe('refused');
-    expect(send).not.toHaveBeenCalled();
+      const send = jest.fn(async () => null);
+      await act(async () => {
+        outcome = await result.current.write(send, messages);
+      });
+      expect(outcome).toBe('refused');
+      expect(send).not.toHaveBeenCalled();
 
-    await act(async () => {
-      await result.current.reload();
-    });
-    expect(reloadTarget).toHaveBeenCalledTimes(1);
-    expect(result.current.conflict).toBe(false);
-    await act(async () => {
-      outcome = await result.current.write(send, messages);
-    });
-    expect(outcome).toBe('success');
-  });
+      await act(async () => {
+        await result.current.reload();
+      });
+      expect(reloadTarget).toHaveBeenCalledTimes(1);
+      expect(result.current.conflict).toBe(false);
+      await act(async () => {
+        outcome = await result.current.write(send, messages);
+      });
+      expect(outcome).toBe('success');
+    }
+  );
 
   it('競合は busy が戻るのと同じ描画で立てる', async () => {
     const reloadTarget = jest.fn(async () => {});
@@ -79,7 +83,7 @@ describe('useVersionedWrite', () => {
     });
 
     await act(async () => {
-      await result.current.write(rejectWith(409), messages);
+      await result.current.write(rejectWith(412), messages);
     });
 
     expect(result.current.conflict).toBe(true);
@@ -116,9 +120,11 @@ describe('useVersionedWrite', () => {
   });
 
   it.each([
+    [412, 'conflict', true],
     [409, 'conflict', true],
     [404, 'notFound', false],
     [403, 'forbidden', false],
+    [428, 'failed', false],
     [400, 'failed', false],
   ])(
     'failure に関数を渡すと %i のエラーと種類 %s を受け取り、案内は出さない',
@@ -195,7 +201,7 @@ describe('useVersionedWrite', () => {
     expect(reloaded).toBe('latest');
   });
 
-  it('409 の結末を受けてから始めた取り直しは、取得中の表示を描く', async () => {
+  it('412 の結末を受けてから始めた取り直しは、取得中の表示を描く', async () => {
     let finishFetch: (value: string) => void = () => {};
     const fetcher = jest
       .fn<Promise<string>, []>()
@@ -209,7 +215,7 @@ describe('useVersionedWrite', () => {
 
     let reloading: Promise<void> = Promise.resolve();
     await act(async () => {
-      const outcome = await result.current.writer.write(rejectWith(409), messages);
+      const outcome = await result.current.writer.write(rejectWith(412), messages);
       if (outcome === 'conflict') reloading = result.current.writer.reload();
     });
     expect(result.current.resource.isLoading).toBe(true);
@@ -228,14 +234,14 @@ describe('useVersionedWrite', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('取り直しが終わるまでは、409 の後も 404 の後も次を送らない', async () => {
+  it('取り直しが終わるまでは、412 の後も 404 の後も次を送らない', async () => {
     let finishReload: () => void = () => {};
     const reloadTarget = jest.fn(() => new Promise<void>(resolve => (finishReload = resolve)));
     const { result } = renderHook(() => useVersionedWrite(reloadTarget));
     const send = jest.fn(async () => null);
 
     await act(async () => {
-      await result.current.write(rejectWith(409), messages);
+      await result.current.write(rejectWith(412), messages);
     });
     let reloading: Promise<void> = Promise.resolve();
     act(() => {
@@ -272,7 +278,7 @@ describe('useVersionedWrite', () => {
     const { result } = renderHook(() => useVersionedWrite(reloadTarget));
 
     await act(async () => {
-      await result.current.write(rejectWith(409), messages);
+      await result.current.write(rejectWith(412), messages);
     });
     const reloads: Promise<void>[] = [];
     act(() => {
