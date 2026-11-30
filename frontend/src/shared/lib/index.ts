@@ -11,6 +11,7 @@ export {
   ClientDataError,
   getApiErrorMessage,
   isConflict,
+  isPreconditionFailed,
   isBadRequest,
   isForbidden,
   isNotFound,

@@ -321,79 +321,47 @@ describe('完了後訂正のページ', () => {
     expect(screen.getByText(/会員コード 不明/)).toBeInTheDocument();
   });
 
-  it('409 では通知して入力を残し、読み込むと最新の内容でフォームを組み直すこと', async () => {
-    // 読み込まないと画面は古い版を持ったままで、その場の再送は何度でも 409 になる（死に筋）
-    mockedOrderApi.get.mockResolvedValueOnce(completedOrder()).mockResolvedValue(
-      completedOrder({
-        version: 9,
-        total_duration_minutes: 60,
-        total_remuneration: 7000,
-        course: {
-          ...{
-            service_id: 'course-1',
-            revision_id: 'r1',
-            revision_number: 1,
-            name: '基本',
-            duration_minutes: 60,
-            price: 12000,
-            remuneration: 7000,
-            adoption_basis: 'CURRENT_SETTING' as const,
-            adopted_at: '2026-09-15T00:00:00Z',
-          },
-          name: '90 分コース',
-        },
-      })
-    );
-    mockedOrderApi.correct.mockRejectedValue(
-      new AxiosError('conflict', undefined, undefined, undefined, {
-        status: 409,
-        data: { details: { expected_version: '最新の内容を読み直してください' } },
-        statusText: 'Conflict',
-        headers: {},
-        config: { headers: undefined as never },
-      })
-    );
-    render(<OrderCorrectionPage />);
-    await waitFor(() => expect(screen.getByText(/採用済み: 60 分コース/)).toBeInTheDocument());
-
-    fireEvent.change(screen.getByLabelText('理由'), { target: { value: '金額の誤記' } });
-    fireEvent.click(screen.getByRole('button', { name: '訂正する' }));
-    await confirmPreview();
-
-    const load = await screen.findByRole('button', { name: LOAD_LATEST_LABEL });
-    expect(notify.warning).toHaveBeenCalledWith(STALE_MESSAGE);
-    // busy が戻るまで、送信ボタンは「…中」を名乗る。名前が戻るのを待ってから位置を見る
-    const submit = await screen.findByRole('button', { name: '訂正する' });
-    expect(submit.closest('form')).toContainElement(load);
-    // 自動では取り直さない。入力は操作者が読み込みを選ぶまで画面に残り、訂正は押せない
-    expect(mockedOrderApi.get).toHaveBeenCalledTimes(1);
-    expect(screen.getByLabelText('理由')).toHaveValue('金額の誤記');
-    expect(await screen.findByRole('button', { name: '訂正する' })).toBeDisabled();
-
-    await waitFor(() => expect(load).toBeEnabled());
-    fireEvent.click(load);
-    await waitFor(() => expect(notify.success).toHaveBeenCalledWith(LATEST_LOADED_MESSAGE));
-    // 取り直した値で播き直る。入力は破棄され、頁は開いたまま
-    await waitFor(() => expect(screen.getByText(/採用済み: 90 分コース/)).toBeInTheDocument());
-    await waitFor(() =>
-      expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument()
-    );
-    expect(screen.getByLabelText('理由')).toHaveValue('');
-    expect(await screen.findByRole('button', { name: '訂正する' })).toBeInTheDocument();
-    expect(notify.error).not.toHaveBeenCalled();
-  });
-
-  // 版の照合を通った後の拒否。expected_version の食い違いではないので、入力を捨てさせない
   it.each([
-    [412, '他の操作と競合しました。最新の状態を取得してやり直してください'],
-    [409, 'この受注は現在の状態では処理できません'],
+    [
+      '版の照合で弾かれた 409',
+      409,
+      { details: { expected_version: '最新の内容を読み直してください' } },
+    ],
+    ['保存の直前に先を越された 412', 412, { error: '他の操作と競合しました' }],
   ])(
-    '%s の理由の付かない拒否はサーバの文言を出し、入力を残したまま版を取り直すこと',
-    async (status, message) => {
-      mockedOrderApi.get.mockResolvedValue(completedOrder());
-      mockedOrderApi.correct.mockRejectedValueOnce({
-        response: { status, data: { error: message } },
-      });
+    '%s では通知して入力を残し、読み込むと最新の内容でフォームを組み直すこと',
+    async (_name, status, data) => {
+      // 読み込まないと画面は古い版を持ったままで、その場の再送は何度でも 409 になる（死に筋）
+      mockedOrderApi.get.mockResolvedValueOnce(completedOrder()).mockResolvedValue(
+        completedOrder({
+          version: 9,
+          total_duration_minutes: 60,
+          total_remuneration: 7000,
+          course: {
+            ...{
+              service_id: 'course-1',
+              revision_id: 'r1',
+              revision_number: 1,
+              name: '基本',
+              duration_minutes: 60,
+              price: 12000,
+              remuneration: 7000,
+              adoption_basis: 'CURRENT_SETTING' as const,
+              adopted_at: '2026-09-15T00:00:00Z',
+            },
+            name: '90 分コース',
+          },
+        })
+      );
+      mockedOrderApi.correct.mockRejectedValue(
+        new AxiosError('conflict', undefined, undefined, undefined, {
+          status,
+          data,
+          statusText: 'Conflict',
+          headers: {},
+          config: { headers: undefined as never },
+        })
+      );
       render(<OrderCorrectionPage />);
       await waitFor(() => expect(screen.getByText(/採用済み: 60 分コース/)).toBeInTheDocument());
 
@@ -401,15 +369,52 @@ describe('完了後訂正のページ', () => {
       fireEvent.click(screen.getByRole('button', { name: '訂正する' }));
       await confirmPreview();
 
-      await waitFor(() => expect(notify.error).toHaveBeenCalledWith(message));
-      expect(notify.warning).not.toHaveBeenCalled();
-      await waitFor(() => expect(notify.success).toHaveBeenCalledWith(INPUT_KEPT_MESSAGE));
-      expect(mockedOrderApi.get).toHaveBeenCalledTimes(2);
+      const load = await screen.findByRole('button', { name: LOAD_LATEST_LABEL });
+      expect(notify.warning).toHaveBeenCalledWith(STALE_MESSAGE);
+      // busy が戻るまで、送信ボタンは「…中」を名乗る。名前が戻るのを待ってから位置を見る
+      const submit = await screen.findByRole('button', { name: '訂正する' });
+      expect(submit.closest('form')).toContainElement(load);
+      // 自動では取り直さない。入力は操作者が読み込みを選ぶまで画面に残り、訂正は押せない
+      expect(mockedOrderApi.get).toHaveBeenCalledTimes(1);
       expect(screen.getByLabelText('理由')).toHaveValue('金額の誤記');
-      expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
-      expect(await screen.findByRole('button', { name: '訂正する' })).toBeEnabled();
+      expect(await screen.findByRole('button', { name: '訂正する' })).toBeDisabled();
+
+      await waitFor(() => expect(load).toBeEnabled());
+      fireEvent.click(load);
+      await waitFor(() => expect(notify.success).toHaveBeenCalledWith(LATEST_LOADED_MESSAGE));
+      // 取り直した値で播き直る。入力は破棄され、頁は開いたまま
+      await waitFor(() => expect(screen.getByText(/採用済み: 90 分コース/)).toBeInTheDocument());
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument()
+      );
+      expect(screen.getByLabelText('理由')).toHaveValue('');
+      expect(await screen.findByRole('button', { name: '訂正する' })).toBeInTheDocument();
+      expect(notify.error).not.toHaveBeenCalled();
     }
   );
+
+  // 版の照合を通った後の、受注が変わっていない拒否。入力を捨てさせない
+  it('理由の付かない 409 はサーバの文言を出し、入力を残したまま版を取り直すこと', async () => {
+    const message = 'この受注は現在の状態では処理できません';
+    mockedOrderApi.get.mockResolvedValue(completedOrder());
+    mockedOrderApi.correct.mockRejectedValueOnce({
+      response: { status: 409, data: { error: message } },
+    });
+    render(<OrderCorrectionPage />);
+    await waitFor(() => expect(screen.getByText(/採用済み: 60 分コース/)).toBeInTheDocument());
+
+    fireEvent.change(screen.getByLabelText('理由'), { target: { value: '金額の誤記' } });
+    fireEvent.click(screen.getByRole('button', { name: '訂正する' }));
+    await confirmPreview();
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalledWith(message));
+    expect(notify.warning).not.toHaveBeenCalled();
+    await waitFor(() => expect(notify.success).toHaveBeenCalledWith(INPUT_KEPT_MESSAGE));
+    expect(mockedOrderApi.get).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText('理由')).toHaveValue('金額の誤記');
+    expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '訂正する' })).toBeEnabled();
+  });
 
   it('理由の無い訂正は送らないこと', async () => {
     mockedOrderApi.get.mockResolvedValue(completedOrder());

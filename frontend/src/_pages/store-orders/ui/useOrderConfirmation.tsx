@@ -4,15 +4,22 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useStoreContext } from '@/entities/user';
 import { OrderPreview } from '@/entities/order';
-import { getApiErrorMessage, isConflict, useKeyedResource } from '@/shared/lib';
+import {
+  getApiErrorMessage,
+  isConflict,
+  isPreconditionFailed,
+  useKeyedResource,
+} from '@/shared/lib';
 import { Button, Dialog, DialogFrame, RegionError, LOAD_LATEST_LABEL } from '@/shared/ui';
 import { OrderPreviewDetails } from './OrderPreviewDetails';
 
 /**
- * 409 の理由。受注が変わっていれば、サーバは必ず expected_version を返す。それ以外の 409 では
- * 受注は変わっておらず、画面は入力を残して版を取り直す。
+ * 競合の理由。受注が変わっていれば expected_version。版の照合で弾かれた 409 はサーバがその項目を返し、
+ * 照合を通った後に保存で先を越された 412 は項目を持たないが、受注は同じく変わっている。
+ * それ以外の 409 では受注は変わっておらず、画面は入力を残して版を取り直す。
  */
 export function orderConflictField(error: unknown): string | undefined {
+  if (isPreconditionFailed(error)) return 'expected_version';
   if (!isConflict(error)) return undefined;
   const details = (error as { response?: { data?: { details?: Record<string, unknown> } } })
     .response?.data?.details;
