@@ -135,6 +135,19 @@ describe('apiClient のリフレッシュ経路', () => {
     expect(server.calls('/customers').map(c => c.headers['X-Store-ID'])).toEqual(['1', '1']);
   });
 
+  it('再送は最初の要求の If-Match をそのまま送る', async () => {
+    // 版を落として再送すると 428 になり、表示中の版で書き込んだことにならない
+    storeSessionToken({ token: 'old', expires_at: 1, user_id: 7, refresh_expires_at: 1_000 });
+    const server = serve({
+      '/media/m1': [{ status: 401 }, { status: 200 }],
+      '/auth/refresh': [issued('new')],
+    });
+
+    await apiClient.put('/media/m1', { name: '求人誌' }, { headers: { 'If-Match': '"5"' } });
+
+    expect(server.calls('/media/m1').map(c => c.headers['If-Match'])).toEqual(['"5"', '"5"']);
+  });
+
   it('再送は変換済みの本文をそのまま送り、呼び出し元の transformRequest を二度かけない', async () => {
     storeSessionToken({ token: 'old', expires_at: 1, user_id: 7, refresh_expires_at: 1_000 });
     const server = serve({

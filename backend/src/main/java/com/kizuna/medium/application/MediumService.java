@@ -73,7 +73,7 @@ public class MediumService {
   public Medium stop(Long storeId, long actorId, String id, long version) {
     var medium = find(storeId, id, version);
     var before = snapshot(medium);
-    medium.stop();
+    if (!medium.stop()) return medium;
     media.flush();
     audit.record(
         actorId, storeId, "MEDIUM_STOPPED", TARGET, id, null, null, before, snapshot(medium));
@@ -84,7 +84,7 @@ public class MediumService {
   public Medium resume(Long storeId, long actorId, String id, long version) {
     var medium = find(storeId, id, version);
     var before = snapshot(medium);
-    medium.resume();
+    if (!medium.resume()) return medium;
     media.flush();
     audit.record(
         actorId, storeId, "MEDIUM_RESUMED", TARGET, id, null, null, before, snapshot(medium));

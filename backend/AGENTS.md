@@ -70,6 +70,7 @@ Two questions decide the boundaries:
 `If-Match`:
 
 - The version travels as `If-Match: "5"`. Read responses keep the version in the body.
+- A handler takes it as `@IfMatchVersion long version` (`shared/web`), which answers a missing header with 428 and a malformed one with 400; the domain compares it and throws `PreconditionFailedException` (412).
 - Required on every `PUT` / `PATCH` / `DELETE`, and on an action `POST` on an existing resource (`POST /orders/{id}/completion`). Creation, including adding under a parent, has no version to match.
 - Four kinds of write stay outside it:
   - A resend carrying an operation key: a receipt hit answers before the version is compared.

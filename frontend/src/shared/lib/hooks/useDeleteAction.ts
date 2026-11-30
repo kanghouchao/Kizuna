@@ -10,14 +10,14 @@ interface DeleteActionOptions<T> {
   successMessage: string;
   /** サーバが理由を返さなかったときの文言 */
   errorMessage: string;
-  /** 一覧の取り直し。成功・404・409 の後に走る */
+  /** 一覧の取り直し。成功・404・競合の後に走る */
   reload: () => void | Promise<void>;
 }
 
 /**
  * 一覧行の削除ライフサイクル（確認対象の保持・実行・トースト）。
  * 失敗理由はサーバだけが持つ（授与中ロールの 409 等）ため、文言は常に応答から取る。
- * 一覧の行には失われる入力が無いので、409 は案内を出さずにその場で取り直す。
+ * 一覧の行には失われる入力が無いので、競合（useVersionedWrite の conflict）はその場で取り直す。
  * 確認ダイアログの文言は対象に依存するため、描画は呼び出し側の責務（target を読んで組み立てる）。
  */
 export function useDeleteAction<T>({

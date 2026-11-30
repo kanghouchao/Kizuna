@@ -5,6 +5,7 @@ import {
   ClientDataError,
   requireId,
 } from '@/shared/lib';
+import { isPreconditionFailed } from '../apiError';
 
 describe('getApiErrorMessage', () => {
   it('error フィールドを優先して返す', () => {
@@ -29,11 +30,14 @@ describe('getApiErrorMessage', () => {
   });
 });
 
-describe('isConflict / isNotFound', () => {
+describe('isConflict / isNotFound / isPreconditionFailed', () => {
   it('該当する状態コードだけを真とする', () => {
     expect(isConflict({ response: { status: 409 } })).toBe(true);
     expect(isNotFound({ response: { status: 404 } })).toBe(true);
     expect(isConflict({ response: { status: 404 } })).toBe(false);
+    expect(isConflict({ response: { status: 412 } })).toBe(false);
+    expect(isPreconditionFailed({ response: { status: 412 } })).toBe(true);
+    expect(isPreconditionFailed({ response: { status: 409 } })).toBe(false);
     expect(isNotFound({ response: { status: 409 } })).toBe(false);
   });
 

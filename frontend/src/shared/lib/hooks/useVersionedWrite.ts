@@ -1,7 +1,7 @@
 'use client';
 
 import { startTransition, useRef, useState } from 'react';
-import { isConflict, isForbidden, isNotFound } from '../apiError';
+import { isConflict, isForbidden, isNotFound, isPreconditionFailed } from '../apiError';
 import { announceFailure, useWrite } from './useWrite';
 
 /** 失敗の種類。画面は状態コードを自分で見分けず、これで案内と表示を選ぶ。 */
@@ -22,15 +22,15 @@ interface VersionedWriteOptions<R> {
 }
 
 const failureKind = (error: unknown): WriteFailure => {
-  if (isConflict(error)) return 'conflict';
+  if (isPreconditionFailed(error) || isConflict(error)) return 'conflict';
   if (isNotFound(error)) return 'notFound';
   return isForbidden(error) ? 'forbidden' : 'failed';
 };
 
 /**
- * version を往復する書き込みのライフサイクル。409 は「表示中の対象が古いかもしれない」合図で、
- * 競合フラグを立て、取り直す（reload）まで次の書き込みを送らない。409 は業務上の競合でも返り
- * 応答では区別できないが、取り直しはどちらでも安全なので区別しない。404 は対象が消えたので即座に
+ * version を往復する書き込みのライフサイクル。412（If-Match の版が古い）と、版を本文で送るモジュールの
+ * 409 は「表示中の対象が古いかもしれない」合図で、競合フラグを立て、取り直す（reload）まで次を送らない。
+ * 409 は業務上の競合でも返り区別できないが、取り直しはどちらでも安全なので区別しない。404 は即座に
  * 取り直す。useOperation の 409（受領内容の不一致）は確定した結果で取り直さない。別物として扱う。
  */
 export function useVersionedWrite<T = void>(reloadTarget: () => T | Promise<T>) {
@@ -77,7 +77,7 @@ export function useVersionedWrite<T = void>(reloadTarget: () => T | Promise<T>) 
   /**
    * 取り直してから競合を畳む。取り直しはすべてこれを通す。畳むのが先だと取得中に古い版で送れる。
    * 重なったときは最後に始めた取り直しの完了で畳む。先のものは無効化されて反映されず、終わる順も決まらない。
-   * 409 の直後に取り直す画面は、反映の中ではなく write の結末を受けた後で呼ぶ。反映の中は transition で、
+   * 競合の直後に取り直す画面は、反映の中ではなく write の結末を受けた後で呼ぶ。反映の中は transition で、
    * 取得中の表示が描かれない。
    */
   const reload = async (): Promise<T> => {

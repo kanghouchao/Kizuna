@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.kizuna.medium.domain.Medium;
 import com.kizuna.medium.domain.MediumStatus;
-import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -18,24 +18,27 @@ class MediumDomainTest {
   }
 
   @Test
-  void newMediumIsActiveAndStopResumeRejectRepeats() {
+  void newMediumIsActiveAndStopResumeReportWhetherTheStateChanged() {
     var medium = Medium.builder().name("ヘブン").build();
     assertThat(medium.getStatus()).isEqualTo(MediumStatus.ACTIVE);
 
-    assertThatThrownBy(medium::resume).isInstanceOf(ConflictException.class);
-    medium.stop();
+    assertThat(medium.resume()).isFalse();
+    assertThat(medium.getStatus()).isEqualTo(MediumStatus.ACTIVE);
+    assertThat(medium.stop()).isTrue();
     assertThat(medium.getStatus()).isEqualTo(MediumStatus.STOPPED);
-    assertThatThrownBy(medium::stop).isInstanceOf(ConflictException.class);
-    medium.resume();
+    assertThat(medium.stop()).isFalse();
+    assertThat(medium.getStatus()).isEqualTo(MediumStatus.STOPPED);
+    assertThat(medium.resume()).isTrue();
     assertThat(medium.getStatus()).isEqualTo(MediumStatus.ACTIVE);
   }
 
   @Test
-  void staleVersionIsAConflict() {
+  void staleVersionIsAFailedPrecondition() {
     var medium = Medium.builder().name("ヘブン").build();
     ReflectionTestUtils.setField(medium, "version", 2L);
 
     medium.requireVersion(2);
-    assertThatThrownBy(() -> medium.requireVersion(1)).isInstanceOf(ConflictException.class);
+    assertThatThrownBy(() -> medium.requireVersion(1))
+        .isInstanceOf(PreconditionFailedException.class);
   }
 }

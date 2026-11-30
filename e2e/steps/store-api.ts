@@ -13,6 +13,8 @@ export const STORE1_ID = "1";
 export const STORE_HEADERS = { "X-Store-ID": STORE1_ID };
 export const ADMIN_EMAIL = "tanaka.hanako@kizuna.test";
 export const ADMIN_PASSWORD = "pass1234";
+// URL が指す資源の版は If-Match の強い entity-tag で送る。古ければ 412、無ければ 428。
+export const ifMatch = (version: number) => ({ "If-Match": `"${version}"` });
 
 /**
  * 店長（store1/store2 双方に授権。initial-setup プロジェクトが作成する）でログインし
@@ -1606,7 +1608,7 @@ export async function ensureMedium(
   expect(found, `媒体「${name}」が見つかりません`).toBeTruthy();
   if (found.status === 'STOPPED') {
     const resumed = await request.post(`/api/media/${found.id}/resume`, {
-      headers, data: { version: found.version },
+      headers: { ...headers, ...ifMatch(found.version) },
     });
     expect(resumed.status(), await resumed.text()).toBe(200);
   }

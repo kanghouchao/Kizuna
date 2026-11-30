@@ -1,4 +1,4 @@
-import { apiClient } from '@/shared/api';
+import { apiClient, ifMatch } from '@/shared/api';
 import { requireId } from '@/shared/lib';
 import type { MediumOption, MediumStatus, MediumSummary } from '../model/types';
 
@@ -22,21 +22,26 @@ export const mediumApi = {
     return response.data.id;
   },
   rename: async (id: string, name: string, version: number): Promise<MediumSummary> => {
-    const response = await apiClient.put<MediumSummary>(resource(id), {
-      name,
-      version,
-    });
+    const response = await apiClient.put<MediumSummary>(resource(id), { name }, ifMatch(version));
     return response.data;
   },
   stop: async (id: string, version: number): Promise<MediumSummary> => {
-    const response = await apiClient.post<MediumSummary>(`${resource(id)}/stop`, { version });
+    const response = await apiClient.post<MediumSummary>(
+      `${resource(id)}/stop`,
+      undefined,
+      ifMatch(version)
+    );
     return response.data;
   },
   resume: async (id: string, version: number): Promise<MediumSummary> => {
-    const response = await apiClient.post<MediumSummary>(`${resource(id)}/resume`, { version });
+    const response = await apiClient.post<MediumSummary>(
+      `${resource(id)}/resume`,
+      undefined,
+      ifMatch(version)
+    );
     return response.data;
   },
   delete: async (id: string, version: number): Promise<void> => {
-    await apiClient.delete(resource(id), { params: { version } });
+    await apiClient.delete(resource(id), ifMatch(version));
   },
 };

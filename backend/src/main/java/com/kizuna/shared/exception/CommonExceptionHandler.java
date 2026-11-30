@@ -320,13 +320,27 @@ public class CommonExceptionHandler {
         && "23505".equals(cause.getSQLState());
   }
 
-  /** JPA @Version の楽観ロック競合（並行トランザクションの敗者）を 500 でなく 409 へ映射する。 */
+  /** JPA @Version の楽観ロック競合（並行トランザクションの敗者）を 412 へ写像する。 */
   @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
   public ResponseEntity<Map<String, Object>> handle(ObjectOptimisticLockingFailureException ex) {
     log.warn(ex.getMessage());
     Map<String, Object> body = new HashMap<>();
     body.put("error", "他の操作と競合しました。最新の状態を取得してやり直してください");
-    return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    return ResponseEntity.status(HttpStatus.PRECONDITION_FAILED).body(body);
+  }
+
+  @ExceptionHandler(PreconditionFailedException.class)
+  public ResponseEntity<Map<String, Object>> handle(PreconditionFailedException ex) {
+    log.warn(ex.getMessage());
+    return ResponseEntity.status(HttpStatus.PRECONDITION_FAILED)
+        .body(Map.of("error", ex.getMessage()));
+  }
+
+  @ExceptionHandler(PreconditionRequiredException.class)
+  public ResponseEntity<Map<String, Object>> handle(PreconditionRequiredException ex) {
+    log.warn(ex.getMessage());
+    return ResponseEntity.status(HttpStatus.PRECONDITION_REQUIRED)
+        .body(Map.of("error", ex.getMessage()));
   }
 
   /** JSON 本文を要求する端点へのフォーム・平文の送信（ログインの偽装送信を含む）を、汎用の 500 ではなく 415 で拒否する。 */

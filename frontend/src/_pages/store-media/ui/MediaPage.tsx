@@ -49,7 +49,7 @@ function MediaList({ manage }: { manage: boolean }) {
   const [renaming, setRenaming] = useState<MediumSummary | null>(null);
   const renamingNow = renaming && items.find(row => row.id === renaming.id);
   const writer = useVersionedWrite(reload);
-  // 一覧の行には失われる入力が無いので、409 は案内を出さずにその場で取り直す
+  // 一覧の行には失われる入力が無いので、競合は取り直しの案内を出さずにその場で取り直す
   const resync = (outcome: WriteOutcome) => {
     if (outcome === 'conflict') void writer.reload();
     return outcome;
@@ -78,7 +78,7 @@ function MediaList({ manage }: { manage: boolean }) {
     );
   };
 
-  // 409 は名前の重複でも返るので、入力を残すためにダイアログは開いたままにする
+  // 版の食い違い（412）でも名前の重複（409）でも、入力を残すためにダイアログは開いたままにする
   const submitName = async (name: string) => {
     let outcome: WriteOutcome = 'refused';
     if (renaming === null)

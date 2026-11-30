@@ -1,6 +1,6 @@
 package com.kizuna.medium.domain;
 
-import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -38,20 +38,24 @@ public class Medium extends StoreScopedEntity {
   }
 
   public void requireVersion(long expected) {
-    if (!getVersion().equals(expected)) throw new ConflictException("媒体が更新されています。再読み込みしてください");
+    if (!getVersion().equals(expected))
+      throw new PreconditionFailedException("媒体が他の操作で更新されています。最新の状態を取得してやり直してください");
   }
 
   public void rename(String name) {
     this.name = name;
   }
 
-  public void stop() {
-    if (status == MediumStatus.STOPPED) throw new ConflictException("この媒体は既に停止しています");
+  /** 停止と再開は状態の指定だけを持つ操作なので、既にその状態なら成功として何も変えない。戻り値は状態が変わったか。 */
+  public boolean stop() {
+    if (status == MediumStatus.STOPPED) return false;
     status = MediumStatus.STOPPED;
+    return true;
   }
 
-  public void resume() {
-    if (status == MediumStatus.ACTIVE) throw new ConflictException("この媒体は既に有効です");
+  public boolean resume() {
+    if (status == MediumStatus.ACTIVE) return false;
     status = MediumStatus.ACTIVE;
+    return true;
   }
 }

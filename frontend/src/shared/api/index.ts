@@ -13,6 +13,7 @@ export {
 } from './session';
 export type { EndReason, SessionAlert, SessionKind } from './session';
 export { fileApi } from './file';
+export { ifMatch } from './ifMatch';
 export { fetchBlob, spreadsheetTypes } from './blob';
 export type { BlobRequest } from './blob';
 export * from './types';

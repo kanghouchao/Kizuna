@@ -80,9 +80,12 @@ describe.each([
     [400, true],
     [404, true],
     [409, true],
+    [412, true],
     [422, true],
+    [428, true],
     [401, !replay],
     [403, !replay],
+    [423, false],
     [500, false],
     [undefined, false],
   ])('%s → 忘れる: %s', async (status, settled) => {
