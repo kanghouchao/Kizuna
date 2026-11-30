@@ -102,6 +102,13 @@ const conflict = {
     },
   },
 };
+// 版の照合を通った後、保存の直前に他の操作に先を越された要求。受注は変わっている
+const lostLock = {
+  response: {
+    status: 412,
+    data: { error: '他の操作と競合しました。最新の状態を取得してやり直してください' },
+  },
+};
 
 /** 会計の内訳を 1 行だけ入れて完了する（各テストの本題は入力側なので、送信までを 1 つにまとめる）。 */
 const completeWith = async (amount: string) => {
@@ -649,87 +656,88 @@ describe('受注の完了画面', () => {
     expect(mockedComplete.mock.calls[0][1].expected_version).toBe(7);
   });
 
-  it('版の食い違いは通知して入力を残し、読み込むと取り直した内容と版で播き直す', async () => {
-    // 読み込まないと画面は古い版を持ったままで、その場の再送は何度でも 409 になる（行き止まり）
-    mockedGet
-      .mockResolvedValueOnce({
-        ...confirmedOrder,
-        version: 3,
-        fee_lines: [
-          {
-            kind: 'CREDIT_SURCHARGE',
-            name: '古い明細',
-            amount: 1000,
-            remuneration: 0,
-            system_owned: false,
-          },
-        ],
-      })
-      .mockResolvedValueOnce({
-        ...confirmedOrder,
-        version: 4,
-        fee_lines: [
-          {
-            kind: 'CREDIT_SURCHARGE',
-            name: '他の操作者が直した明細',
-            amount: 5000,
-            remuneration: 0,
-            system_owned: false,
-          },
-        ],
-      });
-    mockedComplete.mockRejectedValueOnce(conflict);
-    renderPage();
-
-    expect(await screen.findByLabelText('明細1の名称')).toHaveValue('古い明細');
-    fireEvent.click(screen.getByRole('button', { name: '完了する' }));
-    await confirmPreview();
-
-    const load = await screen.findByRole('button', { name: LOAD_LATEST_LABEL });
-    expect(notify.warning).toHaveBeenCalledWith(STALE_MESSAGE);
-    // busy が戻るまで、送信ボタンは「…中」を名乗る。名前が戻るのを待ってから位置を見る
-    const submit = await screen.findByRole('button', { name: '完了する' });
-    expect(submit.closest('form')).toContainElement(load);
-    // 自動では取り直さない。入力は操作者が読み込みを選ぶまで画面に残り、完了は押せない
-    expect(mockedGet).toHaveBeenCalledTimes(1);
-    expect(screen.getByLabelText('明細1の名称')).toHaveValue('古い明細');
-    expect(await screen.findByRole('button', { name: '完了する' })).toBeDisabled();
-    expect(notify.success).not.toHaveBeenCalled();
-
-    await waitFor(() => expect(load).toBeEnabled());
-    fireEvent.click(load);
-    await waitFor(() => expect(notify.success).toHaveBeenCalledWith(LATEST_LOADED_MESSAGE));
-    expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
-    await waitFor(() =>
-      expect(screen.getByLabelText('明細1の名称')).toHaveValue('他の操作者が直した明細')
-    );
-    fireEvent.click(await screen.findByRole('button', { name: '完了する' }));
-    await confirmPreview();
-    await waitFor(() => expect(mockedComplete).toHaveBeenCalledTimes(2));
-    expect(mockedComplete.mock.calls[1][1].expected_version).toBe(4);
-  });
-
-  // 版の照合を通った後の拒否。expected_version の食い違いではないので、入力を捨てさせない
   it.each([
-    [412, '他の操作と競合しました。最新の状態を取得してやり直してください'],
-    [409, 'この受注は現在の状態では処理できません'],
+    ['版の照合で弾かれた 409', conflict],
+    ['保存の直前に先を越された 412', lostLock],
   ])(
-    '%s の理由の付かない拒否はサーバの文言を出し、入力を残したまま版を取り直す',
-    async (status, message) => {
-      mockedComplete.mockRejectedValueOnce({ response: { status, data: { error: message } } });
+    '%s は通知して入力を残し、読み込むと取り直した内容と版で播き直す',
+    async (_name, rejection) => {
+      // 読み込まないと画面は古い版を持ったままで、その場の再送は何度でも 409 になる（行き止まり）
+      mockedGet
+        .mockResolvedValueOnce({
+          ...confirmedOrder,
+          version: 3,
+          fee_lines: [
+            {
+              kind: 'CREDIT_SURCHARGE',
+              name: '古い明細',
+              amount: 1000,
+              remuneration: 0,
+              system_owned: false,
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          ...confirmedOrder,
+          version: 4,
+          fee_lines: [
+            {
+              kind: 'CREDIT_SURCHARGE',
+              name: '他の操作者が直した明細',
+              amount: 5000,
+              remuneration: 0,
+              system_owned: false,
+            },
+          ],
+        });
+      mockedComplete.mockRejectedValueOnce(rejection);
       renderPage();
 
-      await completeWith('8000');
+      expect(await screen.findByLabelText('明細1の名称')).toHaveValue('古い明細');
+      fireEvent.click(screen.getByRole('button', { name: '完了する' }));
+      await confirmPreview();
 
-      await waitFor(() => expect(notify.error).toHaveBeenCalledWith(message));
-      expect(notify.warning).not.toHaveBeenCalled();
-      await waitFor(() => expect(notify.success).toHaveBeenCalledWith(INPUT_KEPT_MESSAGE));
-      expect(mockedGet).toHaveBeenCalledTimes(2);
-      expect(screen.getByLabelText('明細1の金額')).toHaveValue(8000);
+      const load = await screen.findByRole('button', { name: LOAD_LATEST_LABEL });
+      expect(notify.warning).toHaveBeenCalledWith(STALE_MESSAGE);
+      // busy が戻るまで、送信ボタンは「…中」を名乗る。名前が戻るのを待ってから位置を見る
+      const submit = await screen.findByRole('button', { name: '完了する' });
+      expect(submit.closest('form')).toContainElement(load);
+      // 自動では取り直さない。入力は操作者が読み込みを選ぶまで画面に残り、完了は押せない
+      expect(mockedGet).toHaveBeenCalledTimes(1);
+      expect(screen.getByLabelText('明細1の名称')).toHaveValue('古い明細');
+      expect(await screen.findByRole('button', { name: '完了する' })).toBeDisabled();
+      expect(notify.success).not.toHaveBeenCalled();
+
+      await waitFor(() => expect(load).toBeEnabled());
+      fireEvent.click(load);
+      await waitFor(() => expect(notify.success).toHaveBeenCalledWith(LATEST_LOADED_MESSAGE));
       expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
-      expect(await screen.findByRole('button', { name: '完了する' })).toBeEnabled();
+      await waitFor(() =>
+        expect(screen.getByLabelText('明細1の名称')).toHaveValue('他の操作者が直した明細')
+      );
+      fireEvent.click(await screen.findByRole('button', { name: '完了する' }));
+      await confirmPreview();
+      await waitFor(() => expect(mockedComplete).toHaveBeenCalledTimes(2));
+      expect(mockedComplete.mock.calls[1][1].expected_version).toBe(4);
     }
   );
+
+  // 版の照合を通った後の、受注が変わっていない拒否。入力を捨てさせない
+  it('理由の付かない 409 はサーバの文言を出し、入力を残したまま版を取り直す', async () => {
+    const message = 'この受注は現在の状態では処理できません';
+    mockedComplete.mockRejectedValueOnce({ response: { status: 409, data: { error: message } } });
+    renderPage();
+
+    await completeWith('8000');
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalledWith(message));
+    expect(notify.warning).not.toHaveBeenCalled();
+    await waitFor(() => expect(notify.success).toHaveBeenCalledWith(INPUT_KEPT_MESSAGE));
+    expect(mockedGet).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText('明細1の金額')).toHaveValue(8000);
+    expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '完了する' })).toBeEnabled();
+  });
 
   it('読み込んだ受注が終端なら、フォームを畳んで終端を名乗り、一覧へ帰す', async () => {
     // 終端の受注を播き直すと、一致する版で再送できて今度は 400 の行き止まりに変わる

@@ -22,6 +22,7 @@ import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
+import com.kizuna.shared.persistence.RowLockProbe;
 import com.kizuna.shared.storescope.CurrentStoreArgumentResolver;
 import com.kizuna.shared.storescope.StoreScopeHolder;
 import com.kizuna.shared.web.JwtClaims;
@@ -318,22 +319,13 @@ class MediumIntegrationTest {
   void overHttpALostOptimisticLockAtFlushIsPreconditionFailed() throws Exception {
     long store = store();
     String id = media.create(store, actorId, "競合前");
-    var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
-    var held = new CountDownLatch(1);
+    var probe =
+        new RowLockProbe(
+            jdbc, new TransactionTemplate(context.getBean(PlatformTransactionManager.class)));
     var release = new CountDownLatch(1);
     var pool = Executors.newFixedThreadPool(3);
     try {
-      var holder =
-          pool.submit(
-              () ->
-                  transactions.executeWithoutResult(
-                      tx -> {
-                        jdbc.queryForObject(
-                            "select id from t_media where id = ? for update", String.class, id);
-                        held.countDown();
-                        await(release);
-                      }));
-      await(held);
+      var holder = probe.hold(pool, "t_media", id, release);
       var first =
           pool.submit(() -> respond(put("/media/" + id), store, "\"0\"", "{\"name\":\"甲\"}"));
       var second =

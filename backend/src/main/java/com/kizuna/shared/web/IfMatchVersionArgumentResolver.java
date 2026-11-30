@@ -2,6 +2,7 @@ package com.kizuna.shared.web;
 
 import com.kizuna.shared.exception.PreconditionRequiredException;
 import com.kizuna.shared.exception.ServiceException;
+import java.util.Map;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -46,6 +47,7 @@ public class IfMatchVersionArgumentResolver implements HandlerMethodArgumentReso
   }
 
   private static ServiceException malformed() {
-    return new ServiceException("対象の版の形式が正しくありません");
+    return new ServiceException(
+        "対象の版の形式が正しくありません", Map.of(HttpHeaders.IF_MATCH, "引用符で囲んだ版を一つだけ指定してください"));
   }
 }

@@ -196,12 +196,14 @@ class MediumControllerTest {
       for (var request : versionedWrites()) {
         mvc.perform(request.header("If-Match", value).with(manage))
             .andExpect(status().isBadRequest())
-            .andExpect(jsonPath("$.error").isNotEmpty());
+            .andExpect(jsonPath("$.error").isNotEmpty())
+            .andExpect(jsonPath("$.details['If-Match']").isNotEmpty());
       }
     }
     for (var request : versionedWrites()) {
       mvc.perform(request.header("If-Match", "\"5\"").header("If-Match", "\"6\"").with(manage))
-          .andExpect(status().isBadRequest());
+          .andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.details['If-Match']").isNotEmpty());
     }
     verifyNoInteractions(service);
   }
