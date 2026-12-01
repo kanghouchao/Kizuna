@@ -27,7 +27,7 @@ jobs:
 
       # ベースイメージは dhi.io（Docker Hardened Images）から取るため、Docker Hub の資格情報でログインする
       - name: Log in to dhi.io
-        uses: docker/login-action@v4.7.0
+        uses: docker/login-action@v4.8.0
         with:
           registry: dhi.io
           username: ${{ secrets.DHI_USERNAME }}
@@ -64,7 +64,7 @@ jobs:
 
       - name: Log in to dhi.io
         if: steps.diff.outputs.docs_only != 'true'
-        uses: docker/login-action@v4.7.0
+        uses: docker/login-action@v4.8.0
         with:
           registry: dhi.io
           username: ${{ secrets.DHI_USERNAME }}
@@ -125,7 +125,7 @@ jobs:
 
       - name: Log in to dhi.io
         if: steps.diff.outputs.docs_only != 'true'
-        uses: docker/login-action@v4.7.0
+        uses: docker/login-action@v4.8.0
         with:
           registry: dhi.io
           username: ${{ secrets.DHI_USERNAME }}
@@ -184,7 +184,7 @@ jobs:
 
       - name: Log in to dhi.io
         if: steps.diff.outputs.docs_only != 'true'
-        uses: docker/login-action@v4.7.0
+        uses: docker/login-action@v4.8.0
         with:
           registry: dhi.io
           username: ${{ secrets.DHI_USERNAME }}
