@@ -27,7 +27,11 @@ public class EmailVerificationConfirmation {
   private final UserRepository userRepository;
   private final Clock clock;
 
-  /** トークンを消費して、発行時の宛先を検証済みにする。宛先が変わっていれば古い宛先のトークンでは検証しない。 */
+  /**
+   * トークンを消費して、発行時の宛先を検証済みにする。宛先が変わっていれば古い宛先のトークンでは検証しない。
+   *
+   * <p>利用者行はトークン行の後にロック付きで読む。ついでに書く行なので、本人の並行する変更とは版で争わず待って直列化する。
+   */
   @Transactional
   public void confirm(String token) {
     EmailVerificationToken verification =
@@ -37,7 +41,7 @@ public class EmailVerificationConfirmation {
             .orElseThrow(() -> new ServiceException(REJECTED));
     User user =
         userRepository
-            .findById(verification.getUserId())
+            .findByIdForUpdate(verification.getUserId())
             .filter(found -> !found.isWithdrawn())
             .filter(found -> verification.getEmail().equals(found.getEmail()))
             .orElseThrow(() -> new ServiceException(REJECTED));
