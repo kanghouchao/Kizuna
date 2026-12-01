@@ -1,8 +1,8 @@
 package com.kizuna.advertising.application;
 
 import com.kizuna.shared.config.AppProperties;
+import com.kizuna.shared.exception.ResourceBusyException;
 import com.kizuna.shared.exception.ServiceException;
-import com.kizuna.shared.exception.ServiceUnavailableException;
 import com.kizuna.shared.export.DocumentBudget;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -45,7 +45,7 @@ public class AdvertisingExportService {
     AdvertisingInput.month(month);
     if (!"csv".equals(format) && !"xlsx".equals(format))
       throw new ServiceException("出力形式はcsvまたはxlsxで指定してください");
-    if (!slot.tryAcquire()) throw new ServiceUnavailableException("広告費を出力中です。しばらくして再試行してください");
+    if (!slot.tryAcquire()) throw new ResourceBusyException("広告費を出力中です。しばらくして再試行してください");
     try {
       return AdvertisingFailures.run(
           () -> {

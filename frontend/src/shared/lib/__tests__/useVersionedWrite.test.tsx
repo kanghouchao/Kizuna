@@ -119,6 +119,29 @@ describe('useVersionedWrite', () => {
     expect(result.current.conflict).toBe(false);
   });
 
+  it('423 はサーバの文言を出し、競合を立てず取り直さず、もう一度送れる', async () => {
+    const { result, reloadTarget } = setup();
+    const send = jest
+      .fn()
+      .mockRejectedValueOnce({ response: { status: 423, data: { error: '処理中です' } } })
+      .mockResolvedValueOnce(undefined);
+
+    let first;
+    await act(async () => {
+      first = await result.current.write(send, messages);
+    });
+    let second;
+    await act(async () => {
+      second = await result.current.write(send, messages);
+    });
+
+    expect(first).toBe('failed');
+    expect(notify.error).toHaveBeenCalledWith('処理中です');
+    expect(reloadTarget).not.toHaveBeenCalled();
+    expect(second).toBe('success');
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     [412, 'conflict', true],
     [409, 'conflict', true],

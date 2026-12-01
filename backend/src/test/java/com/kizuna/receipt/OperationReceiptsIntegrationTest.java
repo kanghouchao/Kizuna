@@ -9,7 +9,7 @@ import com.kizuna.receipt.once.Receipt;
 import com.kizuna.receipt.once.ReceiptKey;
 import com.kizuna.shared.config.AppProperties;
 import com.kizuna.shared.exception.ConflictException;
-import com.kizuna.shared.exception.ResourceBusyException;
+import com.kizuna.shared.exception.ResourceLockedException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
 import com.kizuna.store.StoreShortNames;
@@ -257,7 +257,7 @@ class OperationReceiptsIntegrationTest {
         assertThatThrownBy(() -> waiter.get(5, TimeUnit.SECONDS))
             .isInstanceOf(ExecutionException.class)
             .cause()
-            .isInstanceOf(ResourceBusyException.class);
+            .isInstanceOf(ResourceLockedException.class);
       } finally {
         release.countDown();
       }

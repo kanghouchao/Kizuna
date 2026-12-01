@@ -6,8 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 
 import com.kizuna.customer.domain.Customer;
 import com.kizuna.customer.domain.CustomerRepository;
-import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.ResourceLockedException;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -80,8 +80,8 @@ class CustomerReferenceResolverTest {
   }
 
   @Test
-  @DisplayName("統合先を待たずに取れなかったら、やり直しの判る 409 になること")
-  void resolveReportsAConflictWhenTheTargetIsHeldByAMerge() {
+  @DisplayName("統合先を待たずに取れなかったら、待ちの打ち切りの 423 になること")
+  void resolveReportsLockedWhenTheTargetIsHeldByAMerge() {
     Mockito.when(customerRepository.findMergedIntoId(STORE_ID, CUSTOMER_ID))
         .thenReturn(Optional.empty())
         .thenReturn(Optional.of(SURVIVING_CUSTOMER_ID));
@@ -92,7 +92,25 @@ class CustomerReferenceResolverTest {
         .thenThrow(new CannotAcquireLockException("statement timeout"));
 
     assertThatThrownBy(() -> resolver.resolveForWrite(STORE_ID, CUSTOMER_ID))
-        .isInstanceOf(ConflictException.class)
+        .isInstanceOf(ResourceLockedException.class)
+        .hasMessageContaining("統合中の顧客です");
+  }
+
+  @Test
+  @DisplayName("待たずに取れた統合先が更に統合済みなら、追い続けずに 423 になること")
+  void resolveStopsWhenTheTargetWasMergedAgain() {
+    Mockito.when(customerRepository.findMergedIntoId(STORE_ID, CUSTOMER_ID))
+        .thenReturn(Optional.empty())
+        .thenReturn(Optional.of(SURVIVING_CUSTOMER_ID));
+    Mockito.when(customerRepository.findByIdAndStoreIdForUpdate(CUSTOMER_ID, STORE_ID))
+        .thenReturn(Optional.of(Customer.builder().build()));
+    Mockito.when(
+            customerRepository.findByIdAndStoreIdForUpdateNoWait(SURVIVING_CUSTOMER_ID, STORE_ID))
+        .thenReturn(Optional.of(Customer.builder().build()));
+    Mockito.when(customerRepository.isMerged(STORE_ID, SURVIVING_CUSTOMER_ID)).thenReturn(true);
+
+    assertThatThrownBy(() -> resolver.resolveForWrite(STORE_ID, CUSTOMER_ID))
+        .isInstanceOf(ResourceLockedException.class)
         .hasMessageContaining("統合中の顧客です");
   }
 

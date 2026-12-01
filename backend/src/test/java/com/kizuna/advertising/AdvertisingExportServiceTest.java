@@ -16,6 +16,7 @@ import com.kizuna.advertising.application.AdvertisingOrderCostService;
 import com.kizuna.advertising.application.AdvertisingRenderer;
 import com.kizuna.advertising.application.AdvertisingService;
 import com.kizuna.shared.config.AppProperties;
+import com.kizuna.shared.exception.ResourceBusyException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.exception.ServiceUnavailableException;
 import java.io.IOException;
@@ -56,11 +57,11 @@ class AdvertisingExportServiceTest {
       var first = pool.submit(() -> service.export(1L, "2026-09", "csv"));
       assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
       assertThatThrownBy(() -> service.export(1L, "2026-09", "csv"))
-          .isInstanceOf(ServiceUnavailableException.class);
+          .isInstanceOf(ResourceBusyException.class);
       assertThatThrownBy(() -> service.exportMedia(1L, "2026-09", "csv"))
-          .isInstanceOf(ServiceUnavailableException.class);
+          .isInstanceOf(ResourceBusyException.class);
       assertThatThrownBy(() -> service.exportOrderCost(1L, "2026-09", "csv"))
-          .isInstanceOf(ServiceUnavailableException.class);
+          .isInstanceOf(ResourceBusyException.class);
       release.countDown();
       assertThatThrownBy(() -> first.get(5, TimeUnit.SECONDS))
           .hasCauseInstanceOf(ServiceUnavailableException.class);

@@ -4,6 +4,7 @@ import com.kizuna.reporting.domain.OperationalReport;
 import com.kizuna.reporting.domain.ReportCriteria;
 import com.kizuna.reporting.infrastructure.ReportRenderer;
 import com.kizuna.shared.config.AppProperties;
+import com.kizuna.shared.exception.ResourceBusyException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.exception.ServiceUnavailableException;
 import com.kizuna.shared.storescope.StoreScope;
@@ -116,7 +117,7 @@ public class OperationalReportService {
       Render<T> render)
       throws IOException {
     var criteria = ReportCriteria.parse(from, to, groupBy);
-    if (!slot.tryAcquire()) throw new ServiceUnavailableException("集計を生成中です。しばらくしてから再試行してください");
+    if (!slot.tryAcquire()) throw new ResourceBusyException("集計を生成中です。しばらくしてから再試行してください");
     try {
       var budget = new ReportBudget(properties.getOperationalReport());
       var report = read.apply(criteria);

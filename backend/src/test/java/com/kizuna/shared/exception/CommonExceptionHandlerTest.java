@@ -162,6 +162,28 @@ class CommonExceptionHandlerTest {
   }
 
   @Test
+  @DisplayName("処理枠の満杯は 503 と Retry-After: 1")
+  void resourceBusyReturns503WithRetryAfter() {
+    ResponseEntity<Map<String, Object>> response =
+        handler.handle(new ResourceBusyException("混み合っています"));
+
+    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("1");
+    assertThat(response.getBody()).containsEntry("error", "混み合っています");
+  }
+
+  @Test
+  @DisplayName("ロックの待ちの打ち切りは 423 と Retry-After: 1")
+  void resourceLockedReturns423WithRetryAfter() {
+    ResponseEntity<Map<String, Object>> response =
+        handler.handle(new ResourceLockedException("処理中です"));
+
+    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.LOCKED);
+    assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("1");
+    assertThat(response.getBody()).isEqualTo(Map.of("error", "処理中です"));
+  }
+
+  @Test
   @DisplayName("楽観ロックの負けは 412 で、取り直しを案内する")
   void optimisticLockLossReturns412() {
     ResponseEntity<Map<String, Object>> response =

@@ -4,7 +4,7 @@ import com.kizuna.receipt.domain.OperationReceipt;
 import com.kizuna.receipt.domain.OperationReceiptRepository;
 import com.kizuna.shared.config.AppProperties;
 import com.kizuna.shared.exception.ConflictException;
-import com.kizuna.shared.exception.ResourceBusyException;
+import com.kizuna.shared.exception.ResourceLockedException;
 import jakarta.persistence.EntityManager;
 import java.sql.SQLException;
 import java.util.function.Function;
@@ -60,7 +60,7 @@ public class OperationReceipts {
   }
 
   // 待ちの上限は助言ロックだけに掛け、取得後は既定へ戻して呼出側の行ロックの待ち方を変えない。
-  // 打ち切りは保持者が成立するかについて何も語らないので、画面が操作を保持したまま再送する 503 にする。
+  // 打ち切りは保持者が成立するかについて何も語らないので、画面が操作を保持したまま再送する 423 にする。
   private void lock(ReceiptKey key) {
     em.createNativeQuery(
             "set local lock_timeout = '" + properties.getReceipt().getLockTimeoutSeconds() + "s'")
@@ -73,7 +73,8 @@ public class OperationReceipts {
               "key", (key.storeId() + ":" + key.actorId() + ":" + key.operationKey()).hashCode())
           .getSingleResult();
     } catch (RuntimeException failure) {
-      if (lockNotAvailable(failure)) throw new ResourceBusyException("同じ操作を処理中です。時間をおいて再試行してください");
+      if (lockNotAvailable(failure))
+        throw new ResourceLockedException("同じ操作を処理中です。時間をおいて再試行してください");
       throw failure;
     }
     em.createNativeQuery("set local lock_timeout to default").executeUpdate();
