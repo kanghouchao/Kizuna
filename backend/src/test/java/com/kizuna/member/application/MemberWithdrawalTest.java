@@ -71,7 +71,7 @@ class MemberWithdrawalTest {
   void withdrawSelfLocksMemberAndStopsUser() {
     User user = memberUser();
     Member member = member();
-    when(userRepository.findById(10L)).thenReturn(Optional.of(user));
+    when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(user));
     when(memberRepository.findByUserIdForUpdate(10L)).thenReturn(Optional.of(member));
 
     givenFlushBumpsVersion(member);
@@ -97,7 +97,7 @@ class MemberWithdrawalTest {
   void secondWithdrawalConflicts() {
     Member member = member();
     member.withdraw("一度目", 10L, OffsetDateTime.now());
-    when(userRepository.findById(10L)).thenReturn(Optional.of(memberUser()));
+    when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(memberUser()));
     when(memberRepository.findByUserIdForUpdate(10L)).thenReturn(Optional.of(member));
 
     assertThatThrownBy(() -> withdrawal.withdrawSelf(10L, "二度目"))
@@ -108,11 +108,11 @@ class MemberWithdrawalTest {
   @Test
   @DisplayName("主体や会員が無い（退会済みの旧トークン等）はセッション無効として 401")
   void missingPrincipalOrMemberIsStaleSession() {
-    when(userRepository.findById(99L)).thenReturn(Optional.empty());
+    when(userRepository.findByIdForUpdate(99L)).thenReturn(Optional.empty());
     assertThatThrownBy(() -> withdrawal.withdrawSelf(99L, "理由"))
         .isInstanceOf(StaleSessionException.class);
 
-    when(userRepository.findById(10L)).thenReturn(Optional.of(memberUser()));
+    when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(memberUser()));
     when(memberRepository.findByUserIdForUpdate(10L)).thenReturn(Optional.empty());
     assertThatThrownBy(() -> withdrawal.withdrawSelf(10L, "理由"))
         .isInstanceOf(StaleSessionException.class);
@@ -124,7 +124,7 @@ class MemberWithdrawalTest {
     User user = memberUser();
     Member member = member();
     when(memberRepository.findByIdForUpdate(77L)).thenReturn(Optional.of(member));
-    when(userRepository.findById(10L)).thenReturn(Optional.of(user));
+    when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(user));
 
     givenFlushBumpsVersion(member);
 
@@ -152,7 +152,7 @@ class MemberWithdrawalTest {
     Member member = member();
     member.withdraw("一度目", 10L, OffsetDateTime.now());
     when(memberRepository.findByIdForUpdate(77L)).thenReturn(Optional.of(member));
-    when(userRepository.findById(10L)).thenReturn(Optional.of(memberUser()));
+    when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(memberUser()));
     assertThatThrownBy(() -> withdrawal.withdrawByStaff(77L, 42L, "二度目"))
         .isInstanceOf(MemberAlreadyWithdrawnException.class);
     verify(credentialOperations, never()).withdraw(any(), any());

@@ -39,6 +39,7 @@ import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
+import com.kizuna.shared.persistence.RowLockProbe;
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.store.StoreShortNames;
 import com.kizuna.user.application.BusinessAudit;
@@ -53,6 +54,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.AfterAll;
@@ -582,6 +586,84 @@ class MemberWithdrawalIntegrationTest {
         .containsExactly(
             tuple("WITHDRAWAL_CLEAR", -300, "検証職員"), tuple("MANUAL_ADJUST", 300, "検証職員"));
     assertThat(entries.getContent().getFirst().reason()).isEqualTo("会員退会");
+  }
+
+  @Test
+  void staffWithdrawalWaitsForTheMembersOwnPasswordChangeInsteadOfLosingToIt() throws Exception {
+    var member = member();
+    var console = context.getBean(MemberConsoleService.class);
+
+    withdrawWhileAPasswordChangeIsUncommitted(
+        member, () -> console.withdraw(member.memberId, staff, "本人からの電話依頼"));
+  }
+
+  @Test
+  void selfWithdrawalWaitsForTheMembersOwnPasswordChangeInsteadOfLosingToIt() throws Exception {
+    var member = member();
+
+    withdrawWhileAPasswordChangeIsUncommitted(
+        member, () -> service.withdrawSelf(member.userId, "利用しなくなった"));
+  }
+
+  /**
+   * 本人のパスワード変更が利用者行の版を進めて未確定のうちに退会を始め、退会が行ロックで待ってから変更を確定させる。
+   * 退会が利用者行を版の照合に任せていれば、ここで負けて例外になる。待ってから読むので、退会は成立する。
+   */
+  private void withdrawWhileAPasswordChangeIsUncommitted(MemberFixture member, Runnable withdrawal)
+      throws Exception {
+    var probe = new RowLockProbe(jdbc, tx);
+    var changed = new CountDownLatch(1);
+    var commit = new CountDownLatch(1);
+    var pool = Executors.newFixedThreadPool(2);
+    try {
+      var change =
+          pool.submit(
+              () ->
+                  tx.executeWithoutResult(
+                      status -> {
+                        jdbc.update(
+                            "update t_users set password=?, credential_version=credential_version+1, version=version+1 where id=?",
+                            HASH,
+                            member.userId);
+                        changed.countDown();
+                        await(commit);
+                      }));
+      assertThat(changed.await(10, TimeUnit.SECONDS)).isTrue();
+      var withdrawing = pool.submit(withdrawal);
+      try {
+        assertThat(probe.awaitBlockedStatement()).contains("t_users");
+      } finally {
+        commit.countDown();
+      }
+      change.get(10, TimeUnit.SECONDS);
+      withdrawing.get(10, TimeUnit.SECONDS);
+    } finally {
+      commit.countDown();
+      pool.shutdownNow();
+    }
+    assertThat(
+            jdbc.queryForMap(
+                "select enabled, withdrawn_at is not null as withdrawn, credential_version from t_users where id=?",
+                member.userId))
+        .as("変更の版の上に停止の版が積まれる")
+        .containsEntry("enabled", false)
+        .containsEntry("withdrawn", true)
+        .containsEntry("credential_version", 2L);
+    assertThat(
+            jdbc.queryForObject(
+                "select withdrawn_at is not null from t_members where id=?",
+                Boolean.class,
+                member.memberId))
+        .isTrue();
+  }
+
+  private static void await(CountDownLatch latch) {
+    try {
+      if (!latch.await(10, TimeUnit.SECONDS)) throw new AssertionError("待ち合わせが時間切れです");
+    } catch (InterruptedException ex) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError(ex);
+    }
   }
 
   private record MemberFixture(long memberId, long userId, String email, String memberCode) {}
