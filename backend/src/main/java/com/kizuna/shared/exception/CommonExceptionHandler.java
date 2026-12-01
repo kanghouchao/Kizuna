@@ -266,6 +266,14 @@ public class CommonExceptionHandler {
     return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(body);
   }
 
+  @ExceptionHandler(ResourceLockedException.class)
+  public ResponseEntity<Map<String, Object>> handle(ResourceLockedException ex) {
+    log.warn(ex.getMessage());
+    return ResponseEntity.status(HttpStatus.LOCKED)
+        .header("Retry-After", "1")
+        .body(Map.of("error", ex.getMessage()));
+  }
+
   @ExceptionHandler(ResourceBusyException.class)
   public ResponseEntity<Map<String, Object>> handle(ResourceBusyException ex) {
     return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)

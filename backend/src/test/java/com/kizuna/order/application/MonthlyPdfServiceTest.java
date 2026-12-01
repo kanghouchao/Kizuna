@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import com.kizuna.order.infrastructure.MonthlyPdfRenderer;
 import com.kizuna.shared.config.AppProperties;
+import com.kizuna.shared.exception.ResourceBusyException;
 import com.kizuna.shared.exception.ServiceUnavailableException;
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.QueryTimeoutException;
@@ -44,7 +45,7 @@ class MonthlyPdfServiceTest {
       try {
         assertThat(reading.await(5, TimeUnit.SECONDS)).isTrue();
         assertThatThrownBy(() -> service.generate(budget -> null))
-            .isInstanceOf(ServiceUnavailableException.class);
+            .isInstanceOf(ResourceBusyException.class);
       } finally {
         release.countDown();
       }

@@ -1,8 +1,8 @@
 package com.kizuna.customer.application;
 
 import com.kizuna.customer.domain.CustomerRepository;
-import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.ResourceLockedException;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.CannotAcquireLockException;
@@ -54,17 +54,17 @@ public class CustomerReferenceResolver {
         .orElseThrow(() -> new NotFoundException("顧客が見つかりません"));
   }
 
-  /** 待たずに取れなければ競合として返す。取れた行が更に統合済みなら、追い続けずに同じ競合として返す（環を作らない）。 */
+  /** 待たずに取れなければ 423 で返す。取れた行が更に統合済みなら、追い続けずに同じ 423 で返す（順序を守れないので環を作らない）。 */
   private String lockWithoutWaiting(Long storeId, String customerId) {
     try {
       customerRepository
           .findByIdAndStoreIdForUpdateNoWait(customerId, storeId)
           .orElseThrow(() -> new NotFoundException("顧客が見つかりません"));
     } catch (CannotAcquireLockException contended) {
-      throw new ConflictException(MERGE_IN_FLIGHT);
+      throw new ResourceLockedException(MERGE_IN_FLIGHT);
     }
     if (customerRepository.isMerged(storeId, customerId)) {
-      throw new ConflictException(MERGE_IN_FLIGHT);
+      throw new ResourceLockedException(MERGE_IN_FLIGHT);
     }
     return customerId;
   }
