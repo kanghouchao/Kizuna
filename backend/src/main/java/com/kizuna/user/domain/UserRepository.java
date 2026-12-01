@@ -69,8 +69,8 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
   /**
    * id でユーザーを取得し、行に悲観排他ロック（SELECT ... FOR NO KEY UPDATE）を掛ける。
    *
-   * <p>店長の任命・解任はロール集合と授権店舗集合の read-modify-write だが、要求は版を運ばない（画面に編集フォームが無い）。
-   * 版の照合で撥ねると利用者に再試行の手立てが無いため、直列化して待たせる。
+   * <p>要求が版を運ばない書き込み（店長の任命・解任）と、利用者が要求の宛先でない書き込み（会員退会）が使う。
+   * どちらも版の照合で撥ねると呼び出し側に再試行の手立てが無いため、直列化して待たせる。
    */
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select u from User u where u.id = :id")

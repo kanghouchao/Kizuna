@@ -9,6 +9,7 @@ import com.kizuna.user.application.CredentialOperations;
 import com.kizuna.user.domain.User;
 import com.kizuna.user.domain.UserRepository;
 import java.time.OffsetDateTime;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -19,6 +20,8 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>ポイント消去・関連解除・予約申請の取り下げは point / customer / order が持ち、それらを一つの取引に束ねる編排は member の上位の
  * モジュールが行う（member はそれらに依存できない）。本サービスは編排の取引へ合流するだけで、自分では取引を始めない。
+ *
+ * <p>利用者行は会員行の後にロック付きで読む（両方の入口で同じ順）。ついでに書く行なので、本人の並行する変更とは版で争わず待って直列化する。
  */
 @Service
 @RequiredArgsConstructor
@@ -46,15 +49,13 @@ public class MemberWithdrawal {
    * {@code MemberRepository#lockIdForBalanceConfirmation} で載せる。
    */
   public WithdrawnMember withdrawSelf(long userId, String reason) {
+    Optional<Member> member = memberRepository.findByUserIdForUpdate(userId);
     User user =
         userRepository
-            .findById(userId)
+            .findByIdForUpdate(userId)
             .orElseThrow(() -> new StaleSessionException("認証セッションの主体が存在しません"));
-    Member member =
-        memberRepository
-            .findByUserIdForUpdate(user.getId())
-            .orElseThrow(() -> new StaleSessionException("会員情報が存在しません"));
-    return applyWithdrawal(member, user, user.getId(), reason);
+    return applyWithdrawal(
+        member.orElseThrow(() -> new StaleSessionException("会員情報が存在しません")), user, userId, reason);
   }
 
   /** 職員による代行退会。対象は会員 ID で名指しし、操作者は職員の利用者 ID で記録する。効果と直列化は本人退会と同じで、 存在しない会員は 404、退会済みは 409。 */
@@ -65,7 +66,7 @@ public class MemberWithdrawal {
             .orElseThrow(() -> new NotFoundException("会員が見つかりません"));
     User user =
         userRepository
-            .findById(member.getUserId())
+            .findByIdForUpdate(member.getUserId())
             .orElseThrow(() -> new NotFoundException("会員の利用者が見つかりません"));
     return applyWithdrawal(member, user, actorUserId, reason);
   }
