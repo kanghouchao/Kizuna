@@ -11,6 +11,7 @@ import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.exception.TooManyRequestsException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
+import com.kizuna.shared.persistence.RowLockProbe;
 import com.kizuna.user.domain.UserRepository;
 import jakarta.persistence.EntityManagerFactory;
 import java.sql.Connection;
@@ -26,6 +27,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -293,6 +295,56 @@ class MemberEmailVerificationIntegrationTest {
     } finally {
       pool.shutdownNow();
     }
+  }
+
+  /**
+   * 本人のパスワード変更が利用者行の版を進めて未確定のうちに確認を始め、確認が行ロックで待ってから変更を確定させる。
+   * 確認が利用者行を版の照合に任せていれば、ここで負けて例外になる。待ってから読むので、確認は成立する。
+   */
+  @Test
+  void 本人の並行する変更があっても確認は待ってから成立する() throws Exception {
+    String email = email();
+    String token = registerAndCaptureToken(email);
+    var probe = new RowLockProbe(jdbc, tx);
+    var changed = new CountDownLatch(1);
+    var commit = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> change =
+          pool.submit(
+              () ->
+                  tx.executeWithoutResult(
+                      status -> {
+                        jdbc.update(
+                            "update t_users set credential_version=credential_version+1, version=version+1 where email=?",
+                            email);
+                        changed.countDown();
+                        try {
+                          commit.await(10, TimeUnit.SECONDS);
+                        } catch (InterruptedException ex) {
+                          Thread.currentThread().interrupt();
+                        }
+                      }));
+      assertThat(changed.await(10, TimeUnit.SECONDS)).isTrue();
+      Future<Throwable> confirming = pool.submit(() -> attempt(token));
+      try {
+        assertThat(probe.awaitBlockedStatement()).contains("t_users");
+      } finally {
+        commit.countDown();
+      }
+      change.get(10, TimeUnit.SECONDS);
+      assertThat(confirming.get(10, TimeUnit.SECONDS)).isNull();
+    } finally {
+      commit.countDown();
+      pool.shutdownNow();
+    }
+    Map<String, Object> row =
+        jdbc.queryForMap(
+            "select u.email_verified_at, t.consumed_at from t_users u"
+                + " join t_email_verification_tokens t on t.user_id = u.id where u.email = ?",
+            email);
+    assertThat(row.get("email_verified_at")).isNotNull();
+    assertThat(row.get("consumed_at")).isNotNull();
   }
 
   @Test
