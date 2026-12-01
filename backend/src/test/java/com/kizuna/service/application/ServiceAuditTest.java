@@ -25,7 +25,6 @@ import com.kizuna.service.domain.ServiceRevision;
 import com.kizuna.service.domain.ServiceRevisionRepository;
 import com.kizuna.service.domain.ServiceTerms;
 import com.kizuna.store.domain.StoreRepository;
-import com.kizuna.user.application.ActorIdentityService;
 import com.kizuna.user.application.BusinessAudit;
 import com.kizuna.user.domain.User;
 import com.kizuna.user.domain.UserRepository;
@@ -174,7 +173,6 @@ class ServiceAuditTest {
     var enrollments = mock(CastEnrollmentRepository.class);
     var consents = mock(ServiceConsentRepository.class);
     var consentEvents = mock(ServiceConsentEventRepository.class);
-    var actors = new ActorIdentityService(users);
     var rejection =
         new OrderSpecialServices(
             new OrderSpecialServiceCatalog(items, revisions, consents, consentEvents, enrollments),

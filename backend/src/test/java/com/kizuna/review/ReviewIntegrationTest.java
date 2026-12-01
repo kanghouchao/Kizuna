@@ -87,6 +87,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.PropertyNamingStrategies;
@@ -484,7 +485,8 @@ class ReviewIntegrationTest {
     without("PERM_ORDER_MANAGE");
     send("", input, 403);
     read("/" + received.get("review").get("id").asString(), 200);
-    Map<String, Object> unlinked = new HashMap<>(json.readValue(input, Map.class));
+    Map<String, Object> unlinked =
+        new HashMap<>(json.readValue(input, new TypeReference<Map<String, Object>>() {}));
     unlinked.remove("origin_order_id");
     unlinked.put("dedupe_key", "unlinked-intake");
     send("", json.writeValueAsString(unlinked), 201);
