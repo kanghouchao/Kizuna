@@ -3,7 +3,7 @@ plugins {
     id 'io.spring.dependency-management' version '1.1.7'
     id 'java'
     id 'jacoco'
-    id 'com.diffplug.spotless' version '8.10.4'
+    id 'com.diffplug.spotless' version '8.12.0'
 }
 
 group = 'com.kizuna'
@@ -26,7 +26,7 @@ dependencyManagement {
     imports {
         mavenBom "org.springframework.boot:spring-boot-dependencies:4.2.0"
         mavenBom "org.springframework.modulith:spring-modulith-bom:2.2.0"
-        mavenBom "software.amazon.awssdk:bom:2.57.7"
+        mavenBom "software.amazon.awssdk:bom:2.59.11"
     }
 }
 
@@ -47,7 +47,7 @@ configurations.configureEach {
 dependencies {
     implementation 'org.apache.poi:poi-ooxml:6.0.0'
     implementation 'org.apache.pdfbox:pdfbox:3.0.8'
-    implementation 'com.googlecode.libphonenumber:libphonenumber:9.0.42'
+    implementation 'com.googlecode.libphonenumber:libphonenumber:9.0.44'
     implementation 'org.springframework.boot:spring-boot-starter-web'
     implementation 'org.springframework.boot:spring-boot-starter-mail'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
