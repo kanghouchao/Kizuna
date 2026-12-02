@@ -131,7 +131,7 @@ app:
   scheme: http
   timezone: Asia/Tokyo
   receipt:
-    # 操作の受領のキーの助言ロックを待つ上限。超えたら何も確定せず 503 で再送を促す。
+    # 操作の受領のキーの助言ロックを待つ上限。超えたら何も確定せず 423 で再送を促す。
     lock-timeout-seconds: 5
   # secret は既定値を持たない（APP_JWT_SECRET が無ければ起動を拒む）
   jwt:
