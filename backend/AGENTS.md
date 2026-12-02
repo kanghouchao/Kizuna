@@ -60,7 +60,7 @@ This section is the normative source for all HTTP endpoint additions and changes
 | A request that needs `If-Match` arrives without it | **428** |
 | The resource is already in the requested state and the request carries nothing but that state (suspend, resume) | **200** or **204** |
 | The request is correct but incompatible with stored data (duplicate value, conditions changed after a preview, a changed version of a prerequisite object) | **409**; `details` names the field when it is known |
-| A lock wait was cut off | **423** with `Retry-After: 1`; the screen keeps the input and never resends by itself |
+| A lock wait was cut off, a lock taken without waiting was held, or the next row cannot be locked without breaking the lock order (ADR 0016) | **423** with `Retry-After: 1`; the screen keeps the input and never resends by itself |
 
 Two questions decide the boundaries:
 
