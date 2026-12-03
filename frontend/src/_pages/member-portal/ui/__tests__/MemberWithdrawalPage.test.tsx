@@ -86,19 +86,23 @@ describe('MemberWithdrawalPage', () => {
     expect(screen.getByRole('button', { name: '手続き中...' })).toBeDisabled();
   });
 
-  it('失敗したらサーバの文言で知らせ、ログアウトせず画面に入力を残す', async () => {
-    mockedWithdraw.mockRejectedValue({
-      response: { status: 409, data: { error: 'この会員は既に退会しています' } },
-    });
-    render(<MemberWithdrawalPage />);
-    typeReason('やめる');
-    acknowledge();
+  it.each([
+    [409, 'この会員は既に退会しています'],
+    [423, '予約申請の確定処理と競合しました。しばらくしてからやり直してください'],
+  ])(
+    '%i で失敗したらサーバの文言で知らせ、ログアウトせず画面に入力を残して、もう一度押せる',
+    async (status, message) => {
+      mockedWithdraw.mockRejectedValue({ response: { status, data: { error: message } } });
+      render(<MemberWithdrawalPage />);
+      typeReason('やめる');
+      acknowledge();
 
-    fireEvent.click(submitButton());
+      fireEvent.click(submitButton());
 
-    await waitFor(() => expect(notify.error).toHaveBeenCalledWith('この会員は既に退会しています'));
-    expect(mockLogout).not.toHaveBeenCalled();
-    expect(screen.getByLabelText('退会理由')).toHaveValue('やめる');
-    await waitFor(() => expect(submitButton()).toBeEnabled());
-  });
+      await waitFor(() => expect(notify.error).toHaveBeenCalledWith(message));
+      expect(mockLogout).not.toHaveBeenCalled();
+      expect(screen.getByLabelText('退会理由')).toHaveValue('やめる');
+      await waitFor(() => expect(submitButton()).toBeEnabled());
+    }
+  );
 });

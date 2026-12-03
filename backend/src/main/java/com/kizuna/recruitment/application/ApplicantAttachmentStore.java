@@ -15,6 +15,7 @@ import com.kizuna.recruitment.infrastructure.RasterImageNormalizer;
 import com.kizuna.shared.config.AppProperties;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.ResourceLockedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.exception.ServiceUnavailableException;
 import com.kizuna.store.domain.StoreRepository;
@@ -288,13 +289,13 @@ public class ApplicantAttachmentStore {
     }
   }
 
-  // 同じ行の並行処理は NOWAIT で 409 に、DB・監査の障害は保存の失敗として記録する（予約があれば回復待ちにする）。
+  // 同じ行の並行処理は NOWAIT で 423 に、DB・監査の障害は保存の失敗として記録する（予約があれば回復待ちにする）。
   // 業務の拒否と Failed はそのまま通す。
   private <T> T write(TransactionCallback<T> step) {
     try {
       return writing.execute(step);
     } catch (PessimisticLockingFailureException busy) {
-      throw new ConflictException("同じアップロードを処理中です。時間をおいて再試行してください");
+      throw new ResourceLockedException("同じアップロードを処理中です。時間をおいて再試行してください");
     } catch (DataAccessException | TransactionException databaseFailure) {
       throw new Failed(AttachmentUpload.Failure.STORAGE_UNAVAILABLE, unavailable());
     }

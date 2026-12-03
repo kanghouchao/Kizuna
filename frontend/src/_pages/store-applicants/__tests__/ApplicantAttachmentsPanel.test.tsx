@@ -464,27 +464,56 @@ test('回復の原画像不一致409は予約を照合して正しい原画像�
   expect(upload.mock.calls[1][2]).toBe('original-key');
 });
 
-test.each(['同じ画像を処理中です', '元の画像変換方式を利用できません。回復を待ってください'])(
-  '409の%sでは原Fileを置換しない',
-  async message => {
-    uploads.mockResolvedValue(page([pending]));
-    operation.mockResolvedValue({ ...pending, status: 'PENDING', failure_code: undefined });
-    upload.mockRejectedValue({ response: { status: 409, data: { error: message } } });
-    render(<ApplicantAttachmentsPanel id="a" canManage editable />);
-    const original = file();
-    const input = await select('最初に送信した画像', original);
-    send(input);
-    await waitFor(() => expect(operation).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(resend(input)).toBeEnabled());
-    expect(input).toBeDisabled();
-    fireEvent.change(input, {
-      target: { files: [new File(['other'], 'other.png', { type: 'image/png' })] },
-    });
-    send(input);
-    await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
-    expect(upload.mock.calls[1][1]).toBe(original);
-  }
-);
+test.each([
+  [423, '同じアップロードを処理中です。時間をおいて再試行してください'],
+  [409, '元の画像変換方式を利用できません。回復を待ってください'],
+])('%iの「%s」では原Fileを置換せず同じキーで再送する', async (status, message) => {
+  uploads.mockResolvedValue(page([pending]));
+  operation.mockResolvedValue({ ...pending, status: 'PENDING', failure_code: undefined });
+  upload.mockRejectedValue({ response: { status, data: { error: message } } });
+  render(<ApplicantAttachmentsPanel id="a" canManage editable />);
+  const original = file();
+  const input = await select('最初に送信した画像', original);
+  send(input);
+  await waitFor(() => expect(operation).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(resend(input)).toBeEnabled());
+  expect(input).toBeDisabled();
+  fireEvent.change(input, {
+    target: { files: [new File(['other'], 'other.png', { type: 'image/png' })] },
+  });
+  send(input);
+  await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+  expect(upload.mock.calls[1][1]).toBe(original);
+  expect(upload.mock.calls[1][2]).toBe('original-key');
+});
+
+test('新規の送信が423なら操作と元Fileとキーを保持し、同じキーで再送できる', async () => {
+  upload
+    .mockRejectedValueOnce({
+      response: {
+        status: 423,
+        data: { error: '同じアップロードを処理中です。時間をおいて再試行してください' },
+      },
+    })
+    .mockResolvedValue({ id: 'ready' });
+  operation.mockImplementation(async (_id, key) => ({
+    ...pending,
+    idempotency_key: key,
+    status: 'PENDING',
+    failure_code: undefined,
+  }));
+  render(<ApplicantAttachmentsPanel id="a" canManage editable />);
+  const original = file();
+  const input = await select('追加する画像', original);
+  send(input);
+  await waitFor(() => expect(resend(input)).toBeEnabled());
+  expect(input).toBeDisabled();
+  fireEvent.click(resend(input));
+  await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+  expect(upload.mock.calls[1][1]).toBe(original);
+  expect(upload.mock.calls[1][2]).toBe(upload.mock.calls[0][2]);
+  await waitFor(() => expect(input).toBeEnabled());
+});
 
 test('添付画像一覧はページ送りで次のページを取り直す', async () => {
   readyList

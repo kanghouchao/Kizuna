@@ -312,7 +312,8 @@ function AttachmentUploadForm({
       const rejected = {
         ...current,
         inputRejected: isBadRequest(failure),
-        // 同じ409でも処理中の競合は原画像の拒否ではないため、明示された照合拒否だけを訂正可能にする。
+        // 409 には上限や変換方式の拒否も含まれ、原画像の拒否ではないため、明示された照合拒否だけを訂正可能にする。
+        // 処理中の行ロック（423）はどちらにも当たらず、同じ原画像とキーで送り直させる。
         originalRejected:
           isConflict(failure) &&
           getApiErrorMessage(failure, '') ===
