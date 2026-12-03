@@ -89,6 +89,7 @@ Already-done counts as success only for a request without content. A transition 
 ### Pagination
 
 - Every paged list takes Spring `Pageable` and returns Spring `Page`, work queues and growing history included. Declare a total order ending in the unique key with `@PageableDefault` (omitting `id` makes the tiebreaker resolver append `id ASC`); a query that owns a computed `ORDER BY` declares `sort = {}`.
+- On the wire a `Page` — top-level or nested in a DTO — is Spring Data's `PagedModel` (`spring.data.web.pageable.serialization-mode: via-dto`): `{ "content": [...], "page": { "size", "number", "total_elements", "total_pages" } }`; the frontend `Page<T>` mirrors it. A test that serializes through its own `JsonMapper` (`standaloneSetup` + `setMessageConverters`) does not see that setting and must add `new PageModule(new SpringDataWebSettings(PageSerializationMode.VIA_DTO))`, or it asserts a shape production never sends.
 - Page size (max 100, `spring.data.web.pageable.max-page-size`) and offset range (beyond int → 400) are enforced once at binding by the shared resolvers in `shared/web`. Services never re-check page or size.
 - A bare `List` is only for a small, explainably bounded collection. Growing history is not bounded. State the bound when introducing a list endpoint.
 
