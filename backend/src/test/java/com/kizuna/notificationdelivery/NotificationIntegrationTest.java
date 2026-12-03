@@ -101,7 +101,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.modulith.events.IncompleteEventPublications;
+import org.springframework.modulith.events.FailedEventPublications;
+import org.springframework.modulith.events.ResubmissionOptions;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -535,9 +536,7 @@ class NotificationIntegrationTest {
     long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
     while (transport.results.isEmpty() && System.nanoTime() < deadline) Thread.sleep(20);
     transport.crash = false;
-    context
-        .getBean(IncompleteEventPublications.class)
-        .resubmitIncompletePublicationsOlderThan(Duration.ZERO);
+    context.getBean(FailedEventPublications.class).resubmit(ResubmissionOptions.defaults());
     drain();
     await(row.id(), "UNKNOWN");
     assertThat(transport.results).hasSize(1);
@@ -581,9 +580,7 @@ class NotificationIntegrationTest {
     } finally {
       jdbc.execute("alter table t_notification_deliveries drop constraint test_result_failure");
     }
-    context
-        .getBean(IncompleteEventPublications.class)
-        .resubmitIncompletePublicationsOlderThan(Duration.ZERO);
+    context.getBean(FailedEventPublications.class).resubmit(ResubmissionOptions.defaults());
     drain();
     var unknown = await(row.id(), "UNKNOWN");
     assertThat(transport.results).hasSize(1);
