@@ -90,7 +90,7 @@ export function Pager({ basePath, result }: { basePath: string; result: Page<unk
 
   return (
     <div className="mt-8 flex flex-col items-center gap-3 sm:flex-row sm:justify-between">
-      <p className="m-sub text-sm font-bold">{`${result.total_elements} 件中 ${from}-${to} を表示`}</p>
+      <p className="m-sub text-sm font-bold">{`${result.page.total_elements} 件中 ${from}-${to} を表示`}</p>
       <nav aria-label="ページネーション" className="flex flex-wrap items-center gap-2">
         <PagerStep basePath={basePath} index={page - 1} enabled={hasPrev}>
           <ChevronLeftIcon className="size-4" aria-hidden />

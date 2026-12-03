@@ -6,13 +6,17 @@ export interface PaginationParams {
   search?: string;
 }
 
-// Spring Data の Page レスポンス（JSON キーは Jackson グローバル SNAKE_CASE）
+// Spring Data の PagedModel 応答。件数・位置は page に入れ子で届く（JSON キーは Jackson グローバル SNAKE_CASE）
 export interface Page<T> {
   content: T[];
-  total_pages: number;
-  total_elements: number;
+  page: PageMetadata;
+}
+
+export interface PageMetadata {
   size: number;
   number: number;
+  total_elements: number;
+  total_pages: number;
 }
 
 // 公開設定。記事と口コミが同じ形で持つ値オブジェクト（日時は ISO 8601 の瞬間）

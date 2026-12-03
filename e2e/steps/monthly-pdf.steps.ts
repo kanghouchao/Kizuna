@@ -75,7 +75,7 @@ Then('月次画面から全月PDFを保存し同じ形式を開いて印刷で�
       total += row.accrued_remuneration;
       count++;
     }
-    if (body.orders.last) { expect(total).toBe(body[totalKey]); break; }
+    if (number + 1 >= body.orders.page.total_pages) { expect(total).toBe(body[totalKey]); break; }
   }
   expect(compact).toContain(`全${count}件`);
   await testInfo.attach('月次PDF', { path: output, contentType: 'application/pdf' });

@@ -178,7 +178,7 @@ function Statement({ scope, month }: { scope: StoreScope; month: string }) {
           </TableCard>
           <Paging
             page={orderPage}
-            total={data.orders.total_pages}
+            total={data.orders.page.total_pages}
             label="受注"
             onPage={setOrderPage}
           />
@@ -212,7 +212,7 @@ function Statement({ scope, month }: { scope: StoreScope; month: string }) {
           )}
           <Paging
             page={bonusPage}
-            total={data.bonus_awards.total_pages}
+            total={data.bonus_awards.page.total_pages}
             label="ボーナス"
             onPage={setBonusPage}
           />

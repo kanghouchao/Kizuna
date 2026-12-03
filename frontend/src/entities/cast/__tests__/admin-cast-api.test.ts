@@ -7,9 +7,11 @@ it('本人検索の Spring Page を正規化する', async () => {
   jest.mocked(apiClient.get).mockResolvedValueOnce({
     data: {
       content: [{ id: 1, display_name: '花', real_name: null }],
-      total_pages: 2,
-      total_elements: 21,
-      number: 1,
+      page: {
+        total_pages: 2,
+        total_elements: 21,
+        number: 1,
+      },
     },
   });
   expect(await adminCastApi.list({ page: 1, size: 20, search: '花' })).toEqual({
@@ -37,9 +39,9 @@ it('本人詳細を取得する', async () => {
 });
 
 it('在籍の次ページを取得する', async () => {
-  jest
-    .mocked(apiClient.get)
-    .mockResolvedValueOnce({ data: { content: [], total_pages: 0, total_elements: 0, number: 0 } });
+  jest.mocked(apiClient.get).mockResolvedValueOnce({
+    data: { content: [], page: { total_pages: 0, total_elements: 0, number: 0 } },
+  });
   expect(await adminCastApi.enrollments(1, { page: 0, size: 20 })).toEqual({
     rows: [],
     page: 0,

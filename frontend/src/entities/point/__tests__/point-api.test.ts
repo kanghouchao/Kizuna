@@ -25,7 +25,7 @@ describe('memberPointApi', () => {
 
   it('entries は明細をページ番号で GET し、ページを正規化する', async () => {
     mockedGet.mockResolvedValueOnce({
-      data: { content: [{ amount: 100 }], number: 1, total_pages: 3, total_elements: 41 },
+      data: { content: [{ amount: 100 }], page: { number: 1, total_pages: 3, total_elements: 41 } },
     });
 
     await expect(memberPointApi.entries(1)).resolves.toEqual({

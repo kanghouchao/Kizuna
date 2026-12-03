@@ -47,7 +47,7 @@ export function Pager({ basePath, result }: { basePath: string; result: Page<unk
 
   return (
     <div className="sfd-pager">
-      <p className="sfd-pager-range">{`${result.total_elements} 件中 ${from}–${to} を表示`}</p>
+      <p className="sfd-pager-range">{`${result.page.total_elements} 件中 ${from}–${to} を表示`}</p>
       <nav aria-label="ページネーション" className="sfd-pager-nav">
         <Step href={hasPrev ? pageHref(basePath, page - 1) : null}>前へ</Step>
         <ol className="sfd-pager-pages">

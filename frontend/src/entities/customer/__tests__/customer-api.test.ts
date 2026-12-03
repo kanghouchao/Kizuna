@@ -27,10 +27,12 @@ describe('customerApi', () => {
     mockedGet.mockResolvedValueOnce({
       data: {
         content: [{ id: 'c1' }],
-        total_pages: 2,
-        total_elements: 21,
-        size: 20,
-        number: 0,
+        page: {
+          total_pages: 2,
+          total_elements: 21,
+          size: 20,
+          number: 0,
+        },
       },
     });
 
@@ -52,10 +54,12 @@ describe('customerApi', () => {
     mockedGet.mockResolvedValueOnce({
       data: {
         content: [{ phone_number: '090-1111-2222', customers: [] }],
-        number: 1,
-        size: 20,
-        total_pages: 2,
-        total_elements: 21,
+        page: {
+          number: 1,
+          size: 20,
+          total_pages: 2,
+          total_elements: 21,
+        },
       },
     });
 
@@ -86,10 +90,12 @@ describe('customerApi', () => {
     mockedGet.mockResolvedValueOnce({
       data: {
         content: [{ id: 'm1', direction: 'SURVIVING' }],
-        number: 1,
-        size: 20,
-        total_pages: 2,
-        total_elements: 21,
+        page: {
+          number: 1,
+          size: 20,
+          total_pages: 2,
+          total_elements: 21,
+        },
       },
     });
 
@@ -142,10 +148,12 @@ describe('customerApi', () => {
     mockedGet.mockResolvedValueOnce({
       data: {
         content: [{ id: 'l1', status: 'ACTIVE' }],
-        number: 1,
-        size: 20,
-        total_pages: 2,
-        total_elements: 21,
+        page: {
+          number: 1,
+          size: 20,
+          total_pages: 2,
+          total_elements: 21,
+        },
       },
     });
 

@@ -89,7 +89,7 @@ class MemberOrderApplicationControllerTest {
     mockMvc
         .perform(get("/me/order-applications").with(jwtUser(USER_ID, "ROLE_MEMBER")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
     assertThat(pageable.getValue().getSort())
         .isEqualTo(
             Sort.by(

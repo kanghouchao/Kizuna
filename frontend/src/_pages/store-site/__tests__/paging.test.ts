@@ -3,10 +3,12 @@ import { memberReservationUrl } from '../lib/memberReservation';
 
 const result = (number: number, totalPages: number, contentLength = 10) => ({
   content: Array.from({ length: contentLength }),
-  number,
-  size: 10,
-  total_pages: totalPages,
-  total_elements: totalPages * 10,
+  page: {
+    number,
+    size: 10,
+    total_pages: totalPages,
+    total_elements: totalPages * 10,
+  },
 });
 
 describe('pageHref', () => {

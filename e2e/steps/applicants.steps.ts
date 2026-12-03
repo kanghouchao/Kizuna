@@ -495,7 +495,7 @@ Then(
     });
     const first = await history.json();
     expect(first.content).toHaveLength(1);
-    expect(first.total_pages).toBeGreaterThan(1);
+    expect(first.page.total_pages).toBeGreaterThan(1);
     const next = await request.get(`${path()}/history`, {
       headers: headers(),
       params: { size: 1, page: 1 },

@@ -28,7 +28,7 @@ export default function ClassicReviewsPage({
           <>
             <ul className="c-voices">
               {reviews.content.map((review, index) => (
-                <li key={`${reviews.number}-${index}`}>
+                <li key={`${reviews.page.number}-${index}`}>
                   <article className="c-voice">
                     <p className="c-voice-body">{review.body}</p>
                     <p className="c-voice-by">
@@ -39,9 +39,9 @@ export default function ClassicReviewsPage({
                 </li>
               ))}
             </ul>
-            {reviews.total_pages > 1 && <Pager basePath={BASE_PATH} result={reviews} />}
+            {reviews.page.total_pages > 1 && <Pager basePath={BASE_PATH} result={reviews} />}
           </>
-        ) : reviews.total_elements > 0 ? (
+        ) : reviews.page.total_elements > 0 ? (
           // 掲出が減ってページ数が縮むと、開いていたページだけが空になる
           <Notice
             message="このページに口コミはありません"

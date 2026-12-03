@@ -127,7 +127,7 @@ class CustomerMemberLinkControllerTest {
     mockMvc
         .perform(storeGet("/customers/c1/member-link/history", "PERM_CUSTOMER_MANAGE"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(pageable.getValue().getSort())
         .isEqualTo(

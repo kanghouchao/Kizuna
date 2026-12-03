@@ -24,7 +24,10 @@ describe('admin store api wrappers', () => {
   it('adminStoreApi basic CRUD', async () => {
     // 一覧は他一覧と同形の Spring Page 形（0 起点）
     mockGet.mockResolvedValueOnce({
-      data: { content: [{ id: '1' }], total_pages: 4, total_elements: 35, size: 10, number: 1 },
+      data: {
+        content: [{ id: '1' }],
+        page: { total_pages: 4, total_elements: 35, size: 10, number: 1 },
+      },
     });
     const list = await adminStoreApi.getList({ page: 1, size: 10 });
     expect(list).toEqual({ rows: [{ id: '1' }], page: 1, pageCount: 4, total: 35 });

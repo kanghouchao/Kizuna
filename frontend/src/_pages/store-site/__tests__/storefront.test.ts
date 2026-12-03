@@ -90,7 +90,10 @@ describe('storefrontService', () => {
 
   describe('fetchReviews', () => {
     it('ページ条件を付けて公開口コミを取得すること', async () => {
-      const page = { content: [], total_pages: 0, total_elements: 0, size: 10, number: 1 };
+      const page = {
+        content: [],
+        page: { total_pages: 0, total_elements: 0, size: 10, number: 1 },
+      };
       (serverClient.get as jest.Mock).mockResolvedValue(page);
 
       const result = await storefrontService.fetchReviews('7', 1, 10);

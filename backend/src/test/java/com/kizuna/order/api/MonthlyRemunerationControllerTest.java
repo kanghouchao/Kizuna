@@ -152,8 +152,8 @@ class MonthlyRemunerationControllerTest {
                 .param("size", "0")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.number").value(0))
-        .andExpect(jsonPath("$.size").value(20));
+        .andExpect(jsonPath("$.page.number").value(0))
+        .andExpect(jsonPath("$.page.size").value(20));
     verify(rows).setFirstResult(0);
     verify(rows).setMaxResults(20);
   }

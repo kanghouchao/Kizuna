@@ -23,10 +23,12 @@ function change(id: string): Change {
 function page(rows: Change[], number: number, totalPages: number) {
   return {
     content: rows,
-    number,
-    size: 20,
-    total_pages: totalPages,
-    total_elements: rows.length,
+    page: {
+      number,
+      size: 20,
+      total_pages: totalPages,
+      total_elements: rows.length,
+    },
   };
 }
 beforeEach(() => jest.clearAllMocks());

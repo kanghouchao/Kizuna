@@ -109,7 +109,7 @@ class ApplicantControllerTest {
                 .header("X-Store-ID", "1")
                 .with(jwtUser(42L, "PERM_RECRUITMENT_VIEW")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
     assertThat(pageable.getValue().getSort())
         .isEqualTo(
             Sort.by(

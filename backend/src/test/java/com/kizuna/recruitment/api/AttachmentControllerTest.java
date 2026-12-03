@@ -80,7 +80,7 @@ class AttachmentControllerTest {
                           "PERM_RECRUITMENT_ATTACHMENT_VIEW",
                           "PERM_RECRUITMENT_ATTACHMENT_MANAGE")))
           .andExpect(status().isOk())
-          .andExpect(jsonPath("$.total_elements").value(0));
+          .andExpect(jsonPath("$.page.total_elements").value(0));
     }
     var newestFirst =
         Sort.by(Sort.Direction.DESC, AttachmentUpload::getCreatedAt, AttachmentUpload::getId);

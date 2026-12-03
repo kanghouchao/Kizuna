@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { guestOrderApplicationApi } from '@/entities/order';
-import type { Page } from '@/shared/api';
+import type { Page, PageMetadata } from '@/shared/api';
 import { STORE_SITE_NAV_PAGES } from '../model/navigation';
 import type { SiteConfig } from '../model/types';
 import ModernCastDetailPage from '../templates/modern/cast-detail';
@@ -38,13 +38,9 @@ const casts = [
   { id: 'c2', name: 'ひなた' },
 ];
 
-const pageOf = <T,>(content: T[], overrides: Partial<Page<T>> = {}): Page<T> => ({
+const pageOf = <T,>(content: T[], overrides: Partial<PageMetadata> = {}): Page<T> => ({
   content,
-  total_pages: 1,
-  total_elements: content.length,
-  size: 10,
-  number: 0,
-  ...overrides,
+  page: { total_pages: 1, total_elements: content.length, size: 10, number: 0, ...overrides },
 });
 
 const hrefsOf = (name: string) =>

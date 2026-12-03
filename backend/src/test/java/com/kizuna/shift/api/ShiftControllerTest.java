@@ -127,7 +127,7 @@ class ShiftControllerTest {
                 .header("X-Store-ID", STORE_ID.toString())
                 .with(jwtUser(ACTOR_ID, "PERM_SHIFT_MANAGE")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(pageable.getValue().getSort())
         .isEqualTo(Sort.by(Sort.Direction.DESC, ShiftRequest::getCreatedAt, ShiftRequest::getId));

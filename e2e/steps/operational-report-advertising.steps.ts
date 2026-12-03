@@ -149,7 +149,7 @@ Then('広告費帳票は整月と閏年と登録なしを日割りせず区別�
   expect(crossing.advertising).toEqual(recorded(4, 1400, 600));
   const page = await report(request, { size: 1, page: 1 });
   expect(page.rows.content).toHaveLength(1);
-  expect(page.rows.total_elements).toBe(2);
+  expect(page.rows.page.total_elements).toBe(2);
   expect(page.advertising).toEqual(data.advertising);
 });
 

@@ -452,7 +452,7 @@ class OperationalReportControllerTest {
   void outOfRangePagingIsNormalizedOrRejectedAndOversizeNeverSetsAttachment() throws Exception {
     mvc.perform(report("admin", "", "VIEW").param("size", "101"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.rows.size").value(100));
+        .andExpect(jsonPath("$.rows.page.size").value(100));
     mvc.perform(report("admin", "", "VIEW").param("page", "99999999").param("size", "100"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.error").isString());

@@ -42,7 +42,7 @@ const meAs = (userId: number, permissions: PermissionCode[]) => {
   });
 };
 const statement = jest.mocked(remunerationApi.statement);
-const page = { content: [], number: 0, size: 20, total_elements: 0, total_pages: 0 };
+const page = { content: [], page: { number: 0, size: 20, total_elements: 0, total_pages: 0 } };
 const data: Statement = {
   store_id: 1,
   store_name: '店舗',
@@ -199,10 +199,12 @@ it('履歴を開き直すと同一記録でも先頭ページへ戻り別記録�
   const changes = jest.mocked(remunerationApi.changes);
   changes.mockImplementation(async (_kind, _id, number = 0) => ({
     content: [],
-    number,
-    size: 20,
-    total_pages: 2,
-    total_elements: 21,
+    page: {
+      number,
+      size: 20,
+      total_pages: 2,
+      total_elements: 21,
+    },
   }));
   render(
     <RemunerationManagement

@@ -48,6 +48,9 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.data.web.PageableHandlerMethodArgumentResolver;
+import org.springframework.data.web.config.EnableSpringDataWebSupport.PageSerializationMode;
+import org.springframework.data.web.config.SpringDataJackson3Configuration.PageModule;
+import org.springframework.data.web.config.SpringDataWebSettings;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -76,7 +79,10 @@ class ArticleIntegrationTest {
   private JdbcTemplate jdbc;
   private MockMvc mvc;
   private final JsonMapper json =
-      JsonMapper.builder().propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE).build();
+      JsonMapper.builder()
+          .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+          .addModule(new PageModule(new SpringDataWebSettings(PageSerializationMode.VIA_DTO)))
+          .build();
   private Long storeId, otherStore, currentStore;
   private long actorId;
   private Authentication auth;
@@ -423,7 +429,7 @@ class ArticleIntegrationTest {
     assertThat(all.get("content"))
         .extracting(r -> r.get("title").asString())
         .containsExactly("先頭", "次");
-    assertThat(all.get("total_elements").asLong()).isEqualTo(2);
+    assertThat(all.get("page").get("total_elements").asLong()).isEqualTo(2);
     var first = all.get("content").get(0);
     assertThat(first.propertyNames())
         .containsExactlyInAnyOrder("id", "title", "cover_image_url", "publish_from");
@@ -433,7 +439,7 @@ class ArticleIntegrationTest {
     assertThat(secondPage.get("content"))
         .extracting(r -> r.get("title").asString())
         .containsExactly("次");
-    assertThat(secondPage.get("total_elements").asLong()).isEqualTo(2);
+    assertThat(secondPage.get("page").get("total_elements").asLong()).isEqualTo(2);
     assertThat(publicArticles(otherStore, "/articles/public", 200).get("content"))
         .extracting(r -> r.get("title").asString())
         .containsExactly("foreign");

@@ -15,7 +15,10 @@ describe('staffApi', () => {
   // 一覧は他一覧と同形の Spring Page 形（0 起点）
   it('list は /staff を page/size/search 付きで GET し正規化ページを返す', async () => {
     (apiClient.get as jest.Mock).mockResolvedValueOnce({
-      data: { content: [{ id: 1 }], total_pages: 3, total_elements: 21, size: 10, number: 1 },
+      data: {
+        content: [{ id: 1 }],
+        page: { total_pages: 3, total_elements: 21, size: 10, number: 1 },
+      },
     });
 
     const res = await staffApi.list({ page: 1, size: 10, search: '山田' });
@@ -28,7 +31,7 @@ describe('staffApi', () => {
   // 店舗絞り込みはバックエンドの @RequestParam 名に合わせて storeId（クエリはキャメルのまま）
   it('list は storeId をそのままの名前でクエリへ載せる', async () => {
     (apiClient.get as jest.Mock).mockResolvedValueOnce({
-      data: { content: [], total_pages: 0, total_elements: 0, size: 10, number: 0 },
+      data: { content: [], page: { total_pages: 0, total_elements: 0, size: 10, number: 0 } },
     });
 
     await staffApi.list({ page: 0, size: 10, storeId: 9 });

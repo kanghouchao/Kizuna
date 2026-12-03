@@ -122,7 +122,7 @@ class ServiceSettingsControllerTest {
                 .header("X-Store-ID", STORE_ID.toString())
                 .with(jwtUser(OPERATOR_ID, "PERM_SERVICE_MANAGE")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(pageable.getValue().getSort())
         .isEqualTo(

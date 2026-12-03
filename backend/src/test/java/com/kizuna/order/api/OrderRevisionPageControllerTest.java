@@ -90,7 +90,7 @@ class OrderRevisionPageControllerTest {
                   .header("X-Store-ID", "1")
                   .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE", "PERM_ORDER_CORRECT")))
           .andExpect(status().isOk())
-          .andExpect(jsonPath("$.total_elements").value(0));
+          .andExpect(jsonPath("$.page.total_elements").value(0));
       assertThat(pageable.getValue().getSort()).isEqualTo(NEWEST_FIRST);
     }
   }
@@ -109,13 +109,13 @@ class OrderRevisionPageControllerTest {
                 .header("X-Store-ID", "1")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE", "PERM_ORDER_CORRECT")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
     mvc.perform(
             get("/orders/o1/special-service-events")
                 .header("X-Store-ID", "1")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE", "PERM_ORDER_CORRECT")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(revisions.getValue().getSort()).isEqualTo(NEWEST_FIRST);
     assertThat(events.getValue().getSort())
@@ -147,7 +147,7 @@ class OrderRevisionPageControllerTest {
                   .header("X-Store-ID", "1")
                   .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE", "PERM_ORDER_CORRECT")))
           .andExpect(status().isOk())
-          .andExpect(jsonPath("$.total_elements").value(0));
+          .andExpect(jsonPath("$.page.total_elements").value(0));
       assertThat(selections.getValue()).isEqualTo(PageRequest.of(0, 20, byName));
     }
     mvc.perform(
@@ -157,7 +157,7 @@ class OrderRevisionPageControllerTest {
                 .header("X-Store-ID", "1")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE", "PERM_ORDER_CORRECT")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
     assertThat(specialCandidates.getValue()).isEqualTo(PageRequest.of(0, 100, byName));
   }
 

@@ -213,7 +213,7 @@ class MemberConsoleControllerTest {
     mockMvc
         .perform(get("/members/7/point-entries").with(staff("PERM_MEMBER_VIEW")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(pageable.getValue().getPageSize()).isEqualTo(20);
     assertThat(pageable.getValue().getSort())

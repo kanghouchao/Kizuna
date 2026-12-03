@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { guestOrderApplicationApi } from '@/entities/order';
-import type { Page } from '@/shared/api';
+import type { Page, PageMetadata } from '@/shared/api';
 import type { PublicArticleSummary, PublicReview, SiteConfig } from '../model/types';
 import DefaultAboutPage from '../templates/default/about';
 import DefaultMenuPage from '../templates/default/menu';
@@ -23,14 +23,10 @@ const mockedRequest = guestOrderApplicationApi.request as jest.Mock;
 const store = { id: '7', name: '店舗A' };
 const siteConfig: SiteConfig = {};
 
-function pageOf<T>(content: T[], overrides: Partial<Page<T>> = {}): Page<T> {
+function pageOf<T>(content: T[], overrides: Partial<PageMetadata> = {}): Page<T> {
   return {
     content,
-    number: 0,
-    size: 10,
-    total_pages: 1,
-    total_elements: content.length,
-    ...overrides,
+    page: { number: 0, size: 10, total_pages: 1, total_elements: content.length, ...overrides },
   };
 }
 

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { guestOrderApplicationApi } from '@/entities/order';
-import type { Page } from '@/shared/api';
+import type { Page, PageMetadata } from '@/shared/api';
 import type { PublicArticleSummary, PublicReview, SiteConfig } from '../model/types';
 import ClassicAboutPage from '../templates/classic/about';
 import ClassicMenuPage from '../templates/classic/menu';
@@ -22,8 +22,11 @@ const store = { id: '7', name: '店舗A' };
 const siteConfig: SiteConfig = {};
 const main = () => within(screen.getByRole('main'));
 
-function pageOf<T>(overrides: Partial<Page<T>> = {}): Page<T> {
-  return { content: [], total_pages: 0, total_elements: 0, size: 10, number: 0, ...overrides };
+function pageOf<T>({
+  content = [],
+  ...page
+}: { content?: T[] } & Partial<PageMetadata> = {}): Page<T> {
+  return { content, page: { total_pages: 0, total_elements: 0, size: 10, number: 0, ...page } };
 }
 
 describe('classic テンプレートの後半のページ', () => {

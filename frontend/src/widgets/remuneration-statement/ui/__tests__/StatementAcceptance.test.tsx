@@ -13,7 +13,7 @@ jest.mock('@/entities/user/model/StoreContext', () => ({
   useStoreContext: () => ({ currentStoreId: '1' }),
 }));
 const statement = jest.mocked(remunerationApi.statement);
-const page = { content: [], number: 0, size: 20, total_elements: 0, total_pages: 0 };
+const page = { content: [], page: { number: 0, size: 20, total_elements: 0, total_pages: 0 } };
 const base: Omit<Day, 'business_date' | 'acceptance_state'> = {
   order_amount: 7000,
   daily_amount: 10000,

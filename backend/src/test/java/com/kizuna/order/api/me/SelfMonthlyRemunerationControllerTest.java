@@ -119,7 +119,7 @@ class SelfMonthlyRemunerationControllerTest {
                 .param("size", String.valueOf(size))
                 .with(jwtUser(USER_ID, "ROLE_CAST")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.size").value(effective))
+        .andExpect(jsonPath("$.page.size").value(effective))
         .andExpect(jsonPath("$.content[0].store_name").value("歴史店舗"));
   }
 
@@ -135,6 +135,6 @@ class SelfMonthlyRemunerationControllerTest {
         .andExpect(status().isBadRequest());
     mvc.perform(request(BASE + "/stores").param("page", "-1").with(jwtUser(USER_ID, "ROLE_CAST")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.number").value(0));
+        .andExpect(jsonPath("$.page.number").value(0));
   }
 }

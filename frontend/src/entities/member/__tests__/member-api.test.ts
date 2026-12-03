@@ -50,7 +50,7 @@ describe('admin member api', () => {
 
   it('list GETs /members with status, search and paging, and normalizes the page', async () => {
     client().get.mockResolvedValueOnce({
-      data: { content: [{ id: 1 }], number: 0, total_pages: 1, total_elements: 1 },
+      data: { content: [{ id: 1 }], page: { number: 0, total_pages: 1, total_elements: 1 } },
     });
     const { adminMemberApi } = await import('@/entities/member');
     const page = await adminMemberApi.list({ page: 0, size: 20, status: 'WITHDRAWN', search: 'x' });
@@ -62,7 +62,7 @@ describe('admin member api', () => {
 
   it('pointEntries GETs the paged sub-resource and withdraw POSTs the reason', async () => {
     client().get.mockResolvedValueOnce({
-      data: { content: [], number: 1, total_pages: 2, total_elements: 21 },
+      data: { content: [], page: { number: 1, total_pages: 2, total_elements: 21 } },
     });
     const { adminMemberApi } = await import('@/entities/member');
     const page = await adminMemberApi.pointEntries(7, { page: 1, size: 20 });

@@ -161,7 +161,7 @@ class ReviewControllerTest {
                 .header("X-Store-ID", STORE_ID.toString())
                 .with(jwtUser(42L, "PERM_REVIEW_VIEW")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(pageable.getValue().getSort())
         .isEqualTo(Sort.by(Sort.Direction.DESC, ReviewHistory::getId));
@@ -183,7 +183,7 @@ class ReviewControllerTest {
                 .header("X-Store-ID", STORE_ID.toString())
                 .with(jwtUser(42L, "PERM_REVIEW_VIEW")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(search.getValue().pageable())
         .isEqualTo(

@@ -63,10 +63,12 @@ beforeEach(() => {
   jest.mocked(mediumApi.options).mockResolvedValue([{ id: 'medium-a', name: '求人媒体A' }]);
   api.list.mockResolvedValue({
     content: [cost],
-    number: 0,
-    size: 20,
-    total_pages: 1,
-    total_elements: 1,
+    page: {
+      number: 0,
+      size: 20,
+      total_pages: 1,
+      total_elements: 1,
+    },
   });
   api.month.mockResolvedValue({
     store_id: 1,

@@ -43,10 +43,12 @@ function report(month = '2026-09', name = '媒体', count: number | null = 0): M
           inquiry_status: count === null ? 'UNRECORDED' : 'PARTIAL',
         },
       ],
-      number: 0,
-      size: 20,
-      total_pages: 1,
-      total_elements: 1,
+      page: {
+        number: 0,
+        size: 20,
+        total_pages: 1,
+        total_elements: 1,
+      },
     },
   };
 }
@@ -119,10 +121,10 @@ it('出力の連打を一要求にまとめ、切月後の古いファイルを�
 
 it('空になった二ページ目を月全体の未登録と表示しない', async () => {
   const first = report();
-  first.rows.total_pages = 2;
-  first.rows.total_elements = 21;
+  first.rows.page.total_pages = 2;
+  first.rows.page.total_elements = 21;
   const second = report();
-  second.rows = { content: [], number: 1, size: 20, total_pages: 1, total_elements: 20 };
+  second.rows = { content: [], page: { number: 1, size: 20, total_pages: 1, total_elements: 20 } };
   jest.mocked(advertisingApi.media).mockResolvedValueOnce(first).mockResolvedValueOnce(second);
   render(<MediaSummaryPage store="1" month="2026-09" canExport={false} />);
   await screen.findByRole('cell', { name: '媒体' });

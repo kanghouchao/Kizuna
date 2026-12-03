@@ -4,10 +4,12 @@ describe('fromSpringPage', () => {
   it('0 起点の Spring Data Page をそのまま正規化する', () => {
     const raw: Page<{ id: string }> = {
       content: [{ id: 'a' }, { id: 'b' }],
-      total_pages: 5,
-      total_elements: 42,
-      size: 10,
-      number: 0,
+      page: {
+        total_pages: 5,
+        total_elements: 42,
+        size: 10,
+        number: 0,
+      },
     };
 
     expect(fromSpringPage(raw)).toEqual({
@@ -21,10 +23,12 @@ describe('fromSpringPage', () => {
   it('途中ページの number をそのまま page として渡す', () => {
     const raw: Page<{ id: string }> = {
       content: [{ id: 'c' }],
-      total_pages: 5,
-      total_elements: 42,
-      size: 10,
-      number: 3,
+      page: {
+        total_pages: 5,
+        total_elements: 42,
+        size: 10,
+        number: 3,
+      },
     };
 
     expect(fromSpringPage(raw).page).toBe(3);

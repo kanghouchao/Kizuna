@@ -100,7 +100,7 @@ let otherStoreId = "";
 let statementPages: {
   total_remuneration: number;
   orders: {
-    total_elements: number;
+    page: { total_elements: number };
     content: {
       order_id: string;
       business_date: string;
@@ -267,7 +267,7 @@ Then(
   async ({ request, page }) => {
     for (const result of statementPages) {
       expect(result.total_remuneration).toBe(147000);
-      expect(result.orders.total_elements).toBe(21);
+      expect(result.orders.page.total_elements).toBe(21);
     }
     expect(statementPages[0].orders.content).toHaveLength(20);
     expect(statementPages[1].orders.content).toHaveLength(1);
@@ -320,7 +320,7 @@ Then(
   async ({ request, page }) => {
     const result = await monthly(request, 0, 100);
     expect(result.total_remuneration).toBe(147000);
-    expect(result.orders.total_elements).toBe(22);
+    expect(result.orders.page.total_elements).toBe(22);
     expect(
       result.orders.content.find(
         (row: { order_id: string }) => row.order_id === originalOrderId,
@@ -432,7 +432,7 @@ Then("店舗スタッフは自店の月次給与明細を照会できる", async
   expect(response.status()).toBe(200);
   expect(await response.json()).toMatchObject({
     total_remuneration: 0,
-    orders: { content: [], total_elements: 0 },
+    orders: { content: [], page: { total_elements: 0 } },
   });
 });
 
@@ -571,7 +571,7 @@ Then(
     });
     const result = await invalidated.json();
     expect(result.total_remuneration).toBe(147000);
-    expect(result.orders.total_elements).toBe(22);
+    expect(result.orders.page.total_elements).toBe(22);
     expect(
       result.orders.content.find(
         (r: { order_id: string }) => r.order_id === originalOrderId,
@@ -675,8 +675,7 @@ Then(
     });
     expect(normalized.status()).toBe(200);
     expect((await normalized.json()).orders).toMatchObject({
-      number: 0,
-      size: 20,
+      page: { number: 0, size: 20 },
     });
   },
 );

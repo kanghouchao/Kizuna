@@ -27,7 +27,7 @@ export default function ModernNewsPage({
         />
       ) : articles.content.length === 0 ? (
         // 掲出が減ってページ数が縮むと、開いていたページだけが空になる
-        articles.total_elements > 0 ? (
+        articles.page.total_elements > 0 ? (
           <Notice
             title="このページにお知らせはありません"
             link={{ href: pageHref(BASE_PATH, 0), label: '最初のページへ' }}
@@ -80,7 +80,7 @@ export default function ModernNewsPage({
               </li>
             ))}
           </ul>
-          {articles.total_pages > 1 && <Pager basePath={BASE_PATH} result={articles} />}
+          {articles.page.total_pages > 1 && <Pager basePath={BASE_PATH} result={articles} />}
         </>
       )}
     </Frame>

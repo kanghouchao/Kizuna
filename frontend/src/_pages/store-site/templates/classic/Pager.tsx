@@ -24,7 +24,7 @@ export default function Pager({ basePath, result }: PagerProps) {
 
   return (
     <div className="c-pager">
-      <p className="c-quiet">{`${result.total_elements} 件中 ${from}-${to} を表示`}</p>
+      <p className="c-quiet">{`${result.page.total_elements} 件中 ${from}-${to} を表示`}</p>
       <nav aria-label="ページネーション" className="c-pager-nav">
         {step('前へ', page - 1, hasPrev)}
         <ol>

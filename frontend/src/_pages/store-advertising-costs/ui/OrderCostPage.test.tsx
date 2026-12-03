@@ -42,10 +42,12 @@ function report(month = '2026-09', name = '既知零'): OrderCostReport {
           calculation_status: 'NO_COST_RECORDS',
         },
       ],
-      number: 0,
-      size: 20,
-      total_pages: 1,
-      total_elements: 2,
+      page: {
+        number: 0,
+        size: 20,
+        total_pages: 1,
+        total_elements: 2,
+      },
     },
   };
 }
@@ -77,8 +79,8 @@ it('小数文字列を浮動小数へ変換せず表示する', async () => {
 });
 it('ページ失敗で行と総計を消し、初頁から再試行する', async () => {
   const r = report();
-  r.rows.total_pages = 2;
-  r.rows.total_elements = 21;
+  r.rows.page.total_pages = 2;
+  r.rows.page.total_elements = 21;
   jest
     .mocked(advertisingApi.orderCosts)
     .mockResolvedValueOnce(r)

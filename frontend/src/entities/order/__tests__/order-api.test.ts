@@ -26,10 +26,12 @@ describe('orderApi', () => {
     mockedGet.mockResolvedValueOnce({
       data: {
         content: [{ id: 'o1' }],
-        total_pages: 3,
-        total_elements: 25,
-        size: 10,
-        number: 1,
+        page: {
+          total_pages: 3,
+          total_elements: 25,
+          size: 10,
+          number: 1,
+        },
       },
     });
 
@@ -65,7 +67,7 @@ describe('orderApi', () => {
   });
   it('adminList は全店横断の受注一覧 /orders/cross-store を GET する', async () => {
     mockedGet.mockResolvedValueOnce({
-      data: { content: [], total_pages: 0, total_elements: 0, size: 20, number: 0 },
+      data: { content: [], page: { total_pages: 0, total_elements: 0, size: 20, number: 0 } },
     });
     await orderApi.adminList(0);
     expect(mockedGet).toHaveBeenCalledWith('/orders/cross-store', {
@@ -74,7 +76,7 @@ describe('orderApi', () => {
   });
   it('correctionHistory は横断一覧の行の店舗を X-Store-ID で名指す', async () => {
     mockedGet.mockResolvedValueOnce({
-      data: { content: [], total_pages: 0, total_elements: 0, size: 20, number: 0 },
+      data: { content: [], page: { total_pages: 0, total_elements: 0, size: 20, number: 0 } },
     });
     await orderApi.correctionHistory('o1', 0, 2);
     expect(mockedGet).toHaveBeenCalledWith('/orders/o1/corrections', {
@@ -97,7 +99,10 @@ describe('orderApi', () => {
   });
   it('listWorkQueue は群読み口を GET し、ページを正規化する', async () => {
     mockedGet.mockResolvedValueOnce({
-      data: { content: [{ id: 'o1' }], total_pages: 3, total_elements: 41, size: 20, number: 1 },
+      data: {
+        content: [{ id: 'o1' }],
+        page: { total_pages: 3, total_elements: 41, size: 20, number: 1 },
+      },
     });
 
     // 絞り込みは専用読み口の責務。受注一覧を取って手元で選り分ける形へは戻さない。
@@ -122,7 +127,7 @@ describe('orderApi', () => {
   });
   it('listWorkQueue は空欄の検索条件を要求から落とす', async () => {
     mockedGet.mockResolvedValueOnce({
-      data: { content: [], total_pages: 0, total_elements: 0, size: 20, number: 0 },
+      data: { content: [], page: { total_pages: 0, total_elements: 0, size: 20, number: 0 } },
     });
 
     await orderApi.listWorkQueue({
@@ -139,7 +144,10 @@ describe('orderApi', () => {
   });
   it('listArchive はアーカイブを GET し、Spring Page を PageResult へ正規化する', async () => {
     mockedGet.mockResolvedValueOnce({
-      data: { content: [{ id: 'o1' }], total_pages: 2, total_elements: 7, size: 5, number: 1 },
+      data: {
+        content: [{ id: 'o1' }],
+        page: { total_pages: 2, total_elements: 7, size: 5, number: 1 },
+      },
     });
 
     await expect(
@@ -179,7 +187,10 @@ describe('orderApi', () => {
 describe('orderApplicationApi', () => {
   it('list は受付箱を GET し、状態をカンマ区切りで送ってページを正規化する', async () => {
     mockedGet.mockResolvedValueOnce({
-      data: { content: [{ id: 'a1' }], total_pages: 3, total_elements: 41, size: 20, number: 1 },
+      data: {
+        content: [{ id: 'a1' }],
+        page: { total_pages: 3, total_elements: 41, size: 20, number: 1 },
+      },
     });
 
     await expect(
@@ -218,7 +229,10 @@ describe('orderApplicationApi', () => {
 describe('memberOrderApplicationApi', () => {
   it('list は /me/order-applications をページ番号で GET し、ページを正規化する', async () => {
     mockedGet.mockResolvedValueOnce({
-      data: { content: [{ id: 'a1' }], total_pages: 1, total_elements: 1, size: 20, number: 0 },
+      data: {
+        content: [{ id: 'a1' }],
+        page: { total_pages: 1, total_elements: 1, size: 20, number: 0 },
+      },
     });
 
     await expect(memberOrderApplicationApi.list(0)).resolves.toEqual({
@@ -251,10 +265,12 @@ describe('memberVisitApi', () => {
     mockedGet.mockResolvedValueOnce({
       data: {
         content: [{ granted_points: 120 }],
-        total_pages: 3,
-        total_elements: 41,
-        size: 20,
-        number: 1,
+        page: {
+          total_pages: 3,
+          total_elements: 41,
+          size: 20,
+          number: 1,
+        },
       },
     });
 
