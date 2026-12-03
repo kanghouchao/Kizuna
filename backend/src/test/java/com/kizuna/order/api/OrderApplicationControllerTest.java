@@ -114,7 +114,7 @@ class OrderApplicationControllerTest {
             storeGet("/order-applications?statuses=PENDING&page=1&size=5")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(statusesCaptor.getValue()).containsExactly(OrderApplicationStatus.PENDING);
     assertThat(pageableCaptor.getValue().getPageNumber()).isEqualTo(1);

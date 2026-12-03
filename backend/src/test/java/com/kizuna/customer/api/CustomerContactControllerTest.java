@@ -93,7 +93,7 @@ class CustomerContactControllerTest {
         .perform(
             get("/customers/c1/contacts").header("X-Store-ID", STORE_ID.toString()).with(manager()))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
     assertThat(pageable.getValue().getSort())
         .isEqualTo(Sort.by(Sort.Direction.ASC, CustomerContact::getId));
   }
@@ -110,7 +110,7 @@ class CustomerContactControllerTest {
                 .header("X-Store-ID", STORE_ID.toString())
                 .with(manager()))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
     assertThat(pageable.getValue().getSort())
         .isEqualTo(
             Sort.by(

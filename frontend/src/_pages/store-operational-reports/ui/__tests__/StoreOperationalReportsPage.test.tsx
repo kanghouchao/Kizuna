@@ -62,14 +62,12 @@ function report(total: number): OperationalReport {
     total_remuneration: 7000,
     rows: {
       content: [],
-      total_elements: 0,
-      total_pages: 0,
-      size: 20,
-      number: 0,
-      first: true,
-      last: true,
-      number_of_elements: 0,
-      empty: true,
+      page: {
+        total_elements: 0,
+        total_pages: 0,
+        size: 20,
+        number: 0,
+      },
     },
   } as OperationalReport;
 }
@@ -157,8 +155,11 @@ function remunerationReport(): OperationalReport {
         remuneration: data.remuneration,
       },
     ],
-    total_elements: 1,
-    total_pages: 1,
+    page: {
+      ...data.rows.page,
+      total_elements: 1,
+      total_pages: 1,
+    },
   };
   return data;
 }
@@ -297,8 +298,11 @@ function advertisingReport(
         advertising: data.advertising,
       },
     ],
-    total_elements: 1,
-    total_pages: 1,
+    page: {
+      ...data.rows.page,
+      total_elements: 1,
+      total_pages: 1,
+    },
   };
   return data;
 }

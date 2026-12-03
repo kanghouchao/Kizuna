@@ -80,7 +80,7 @@ class TaskExecutionControllerTest {
     mockMvc
         .perform(get("/task-executions").with(jwtUser(9L, "PERM_TASK_MANAGE")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(pageable.getValue().getPageSize()).isEqualTo(50);
     assertThat(pageable.getValue().getSort())
@@ -152,7 +152,7 @@ class TaskExecutionControllerTest {
     mockMvc
         .perform(get("/task-executions/service-identities").with(auth))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
     mockMvc
         .perform(
             get("/task-executions/service-identities")

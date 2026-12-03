@@ -28,9 +28,11 @@ describe('benefitRuleApi', () => {
     mockedGet.mockResolvedValueOnce({
       data: {
         content: [{ id: 1, name: '来店ボーナス', store_count: 0, enabled: true }],
-        number: 0,
-        total_pages: 1,
-        total_elements: 1,
+        page: {
+          number: 0,
+          total_pages: 1,
+          total_elements: 1,
+        },
       },
     });
 

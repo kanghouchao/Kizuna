@@ -80,12 +80,9 @@ const order = (d: number, id: string, amount: number, name = `${id} のコース
   accrued_remuneration: amount,
   completion_invalidated: false,
 });
-const page = <T,>(content: T[], total_pages = 1) => ({
+const page = <T,>(content: T[], total_pages = 1, total_elements = content.length) => ({
   content,
-  number: 0,
-  size: 100,
-  total_elements: content.length,
-  total_pages,
+  page: { number: 0, size: 100, total_elements, total_pages },
 });
 
 const longCourse = 'ロングコース 120分＋延長30分（指名・オプション込み）';
@@ -419,7 +416,7 @@ it('「承諾待ち」で承諾待ち・再承諾が必要な日だけに絞る'
 });
 
 it('受注とボーナスのページを最後まで読み、各日へ割り振る', async () => {
-  const twoPages = <T,>(content: T[]) => ({ ...page(content, 2), total_elements: 4 });
+  const twoPages = <T,>(content: T[]) => page(content, 2, 4);
   jest.mocked(remunerationApi.statement).mockImplementation(async (_scope, _month, orderPage) =>
     orderPage === 0
       ? statement({
@@ -445,7 +442,7 @@ it('受注とボーナスのページを最後まで読み、各日へ割り振�
 
 it('ページの間で受注が変わって根拠が合わなければ、全体を取り直す', async () => {
   const first = statement({
-    orders: { ...page([order(3, 'order-3', 21000)], 2), total_elements: 2 },
+    orders: page([order(3, 'order-3', 21000)], 2, 2),
     days: [day(3, { order_amount: 21000, acceptance_state: 'NOT_ACCEPTED', content_digest: 'd' })],
     bonus_awards: page([]),
   });
@@ -455,7 +452,7 @@ it('ページの間で受注が変わって根拠が合わなければ、全体�
     .mockResolvedValueOnce(first)
     .mockResolvedValueOnce({
       ...first,
-      orders: { ...page([order(3, 'order-3', 21000)], 2), total_elements: 2 },
+      orders: page([order(3, 'order-3', 21000)], 2, 2),
     })
     .mockResolvedValue({
       ...first,

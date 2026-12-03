@@ -84,11 +84,11 @@ export function CopyPreview({
                 前のページ
               </Button>
               <span>
-                {page + 1} / {Math.max(1, data.rows.total_pages)}
+                {page + 1} / {Math.max(1, data.rows.page.total_pages)}
               </span>
               <Button
                 variant="outline"
-                disabled={page + 1 >= data.rows.total_pages}
+                disabled={page + 1 >= data.rows.page.total_pages}
                 onClick={() => setPage(p => p + 1)}
               >
                 次のページ

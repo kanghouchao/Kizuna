@@ -112,7 +112,7 @@ class AdvertisingControllerTest {
                 .header("X-Store-ID", "1")
                 .with(permissions("VIEW")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
     assertThat(pageable.getValue().getSort())
         .isEqualTo(
             Sort.by(
@@ -291,7 +291,7 @@ class AdvertisingControllerTest {
             .andExpect(jsonPath("$.media_matching").value("MEDIUM_ID"))
             .andExpect(jsonPath("$.rows.content[0].medium.id").value("m1"))
             .andExpect(jsonPath("$.rows.content[0].medium.name").value("媒体"))
-            .andExpect(jsonPath("$.rows.size").value(20))
+            .andExpect(jsonPath("$.rows.page.size").value(20))
             .andReturn();
     assertThat(result.getResponse().getContentAsString())
         .contains("\"recorded_inquiry_count_sum\":null");
@@ -303,7 +303,7 @@ class AdvertisingControllerTest {
                 .header("X-Store-ID", "1")
                 .with(permissions("VIEW")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.rows.size").value(100));
+        .andExpect(jsonPath("$.rows.page.size").value(100));
     mvc.perform(query.param("page", "2147483647").param("size", "1000"))
         .andExpect(status().isBadRequest());
     for (var normalized : List.of("page=-1", "page=0.1", "size=0", "size=")) {
@@ -315,8 +315,8 @@ class AdvertisingControllerTest {
                   .header("X-Store-ID", "1")
                   .with(permissions("VIEW")))
           .andExpect(status().isOk())
-          .andExpect(jsonPath("$.rows.number").value(0))
-          .andExpect(jsonPath("$.rows.size").value(20));
+          .andExpect(jsonPath("$.rows.page.number").value(0))
+          .andExpect(jsonPath("$.rows.page.size").value(20));
     }
     for (var invalid : List.of("sort=amount", "month=2026-09", "page=0&page=1")) {
       var request =
@@ -399,7 +399,7 @@ class AdvertisingControllerTest {
                     .header("X-Store-ID", "1")
                     .with(orderPermissions("ADVERTISING_COST_VIEW", "ORDER_MANAGE")))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.rows.size").value(20))
+            .andExpect(jsonPath("$.rows.page.size").value(20))
             .andExpect(jsonPath("$.rows.content[0].calculation_status").value("NO_COST_RECORDS"))
             .andExpect(jsonPath("$.rows.content[0].medium.id").value("m9"))
             .andExpect(jsonPath("$.rows.content[0].medium.name").value("注文だけ"))
@@ -424,8 +424,8 @@ class AdvertisingControllerTest {
                   .header("X-Store-ID", "1")
                   .with(orderPermissions("ADVERTISING_COST_VIEW", "ORDER_MANAGE")))
           .andExpect(status().isOk())
-          .andExpect(jsonPath("$.rows.number").value(0))
-          .andExpect(jsonPath("$.rows.size").value(20));
+          .andExpect(jsonPath("$.rows.page.number").value(0))
+          .andExpect(jsonPath("$.rows.page.size").value(20));
     }
     for (var invalid : List.of("sort=amount", "month=2026-09")) {
       var pair = invalid.split("=", -1);

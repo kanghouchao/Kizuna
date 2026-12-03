@@ -12,9 +12,9 @@ export interface PageResult<T, M = undefined> {
 export function fromSpringPage<T>(raw: Page<T>): PageResult<T> {
   return {
     rows: raw.content,
-    page: raw.number,
-    pageCount: raw.total_pages,
-    total: raw.total_elements,
+    page: raw.page.number,
+    pageCount: raw.page.total_pages,
+    total: raw.page.total_elements,
   };
 }
 

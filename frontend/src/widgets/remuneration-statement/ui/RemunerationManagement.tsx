@@ -159,7 +159,7 @@ export function RemunerationManagement({
           ))}
           <Paging
             page={guaranteePage}
-            total={g.entries.total_pages}
+            total={g.entries.page.total_pages}
             label="保証条件"
             onPage={setGuaranteePage}
           />
@@ -214,7 +214,12 @@ export function RemunerationManagement({
               </div>
             </article>
           ))}
-          <Paging page={bonusPage} total={b.total_pages} label="付与記録" onPage={setBonusPage} />
+          <Paging
+            page={bonusPage}
+            total={b.page.total_pages}
+            label="付与記録"
+            onPage={setBonusPage}
+          />
         </div>
       )}
       {editor && (

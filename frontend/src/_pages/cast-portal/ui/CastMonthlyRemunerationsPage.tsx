@@ -50,7 +50,7 @@ const ATTEMPTS = 3;
 async function readPages(storeId: number, month: string): Promise<FullStatement> {
   const scope = { scope: 'self', storeId } as const;
   const first = await remunerationApi.statement(scope, month, 0, 0, PAGE_SIZE);
-  const pages = Math.max(first.orders.total_pages, first.bonus_awards.total_pages);
+  const pages = Math.max(first.orders.page.total_pages, first.bonus_awards.page.total_pages);
   const rest = await Promise.all(
     Array.from({ length: Math.max(pages - 1, 0) }, (_, i) =>
       remunerationApi.statement(scope, month, i + 1, i + 1, PAGE_SIZE)
@@ -70,8 +70,8 @@ async function fullStatement(storeId: number, month: string): Promise<FullStatem
     const read = await readPages(storeId, month);
     const { statement } = read;
     const totals = {
-      orders: statement.orders.total_elements,
-      bonuses: statement.bonus_awards.total_elements,
+      orders: statement.orders.page.total_elements,
+      bonuses: statement.bonus_awards.page.total_elements,
     };
     if (pagesAgree(statement.days, totals, read.orders, read.bonuses)) return read;
   }

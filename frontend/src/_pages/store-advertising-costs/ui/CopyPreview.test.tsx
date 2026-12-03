@@ -22,7 +22,7 @@ it('明細取得後に元月の版を確認し、途中更新ならコピーを�
   render(<CopyPreview month="2026-10" disabled={false} onSubmit={jest.fn()} />);
   await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
   expect(month.mock.calls).toEqual([['2026-09'], ['2026-10']]);
-  await act(async () => resolve({ content: [], total_pages: 1 } as never));
+  await act(async () => resolve({ content: [], page: { total_pages: 1 } } as never));
   expect(
     await screen.findByText('前月が更新されたか、取得に失敗しました。先頭から再確認してください。')
   ).toBeVisible();

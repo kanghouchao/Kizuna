@@ -149,7 +149,7 @@ Then('受注照会の月次合計は同店の再入店を含み他店と未完�
   const second = await monthly(request, firstReader, STORE1_ID, 1, 1);
   for (const result of [first, second]) {
     expect(result).toMatchObject({ person_id: personId, name: name + '-新名', month: originalMonth,
-      total_remuneration: 14000, orders: { total_elements: 2 } });
+      total_remuneration: 14000, orders: { page: { total_elements: 2 } } });
     expect(result).not.toHaveProperty('store_id');
   }
   expect([first.orders.content[0].order_id, second.orders.content[0].order_id].sort())
@@ -236,10 +236,10 @@ Then('月次受注照会は異なる授権集合と直接HTTP要求を検証す�
   }
   for (const size of [0, -1, 101]) {
     const result = await monthly(request, firstReader, STORE1_ID, 0, size);
-    expect(result.orders.size).toBe(size < 1 ? 20 : Math.min(size, 100));
+    expect(result.orders.page.size).toBe(size < 1 ? 20 : Math.min(size, 100));
     expect(result.total_remuneration).toBe(14000);
   }
-  expect((await monthly(request, firstReader, STORE1_ID, -1)).orders.number).toBe(0);
+  expect((await monthly(request, firstReader, STORE1_ID, -1)).orders.page.number).toBe(0);
   const beyond = await monthly(request, firstReader, STORE1_ID, 99, 1);
   expect(beyond.orders.content).toHaveLength(0);
   expect(beyond.total_remuneration).toBe(14000);

@@ -64,6 +64,9 @@ spring:
       pageable:
         # 全一覧で共通の 1 回の取得件数の上限
         max-page-size: 100
+        # Page は PagedModel として {content, page:{size, number, total_elements, total_pages}} で返す。
+        # PageImpl をそのまま書くと構造が Spring Data の版で変わりうる。
+        serialization-mode: via-dto
     redis:
       host: localhost
       port: 6379

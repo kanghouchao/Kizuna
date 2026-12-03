@@ -49,14 +49,12 @@ function report(total: number): OperationalReport {
     total_remuneration: 7000,
     rows: {
       content: [],
-      total_elements: 0,
-      total_pages: 0,
-      size: 20,
-      number: 0,
-      first: true,
-      last: true,
-      number_of_elements: 0,
-      empty: true,
+      page: {
+        total_elements: 0,
+        total_pages: 0,
+        size: 20,
+        number: 0,
+      },
     },
   } as OperationalReport;
 }

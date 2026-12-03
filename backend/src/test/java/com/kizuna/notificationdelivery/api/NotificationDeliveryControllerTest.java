@@ -216,7 +216,7 @@ class NotificationDeliveryControllerTest {
                 .header("X-Store-ID", STORE_ID.toString())
                 .with(jwtUser(42L, "PERM_NOTIFICATION_VIEW")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(pageable.getValue().getPageSize()).isEqualTo(50);
     assertThat(pageable.getValue().getSort())
@@ -237,7 +237,7 @@ class NotificationDeliveryControllerTest {
                 .header("X-Store-ID", STORE_ID.toString())
                 .with(jwtUser(42L, "PERM_NOTIFICATION_VIEW")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(pageable.getValue().getSort())
         .isEqualTo(Sort.by(Sort.Direction.DESC, DeliveryAttempt::getId));

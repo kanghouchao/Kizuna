@@ -84,7 +84,10 @@ describe('shiftApi', () => {
   });
   it('myShiftRequests は /me/shift-requests をページ番号で GET し、Spring の Page を正規化する', async () => {
     mockedGet.mockResolvedValueOnce({
-      data: { content: [{ id: 'r1' }], number: 1, size: 20, total_pages: 3, total_elements: 41 },
+      data: {
+        content: [{ id: 'r1' }],
+        page: { number: 1, size: 20, total_pages: 3, total_elements: 41 },
+      },
     });
 
     await expect(shiftApi.myShiftRequests(1)).resolves.toEqual({

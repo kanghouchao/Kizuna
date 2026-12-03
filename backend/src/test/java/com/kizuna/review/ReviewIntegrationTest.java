@@ -72,6 +72,9 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.data.web.PageableHandlerMethodArgumentResolver;
+import org.springframework.data.web.config.EnableSpringDataWebSupport.PageSerializationMode;
+import org.springframework.data.web.config.SpringDataJackson3Configuration.PageModule;
+import org.springframework.data.web.config.SpringDataWebSettings;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -105,6 +108,7 @@ class ReviewIntegrationTest {
           .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
           .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
           .addModule(new StrictScalarJsonModule())
+          .addModule(new PageModule(new SpringDataWebSettings(PageSerializationMode.VIA_DTO)))
           .build();
   private Long storeId, otherStore, actorId, roleId;
   private String email;
@@ -444,7 +448,7 @@ class ReviewIntegrationTest {
     var events = read("/" + id + "/history?size=2", 200);
     assertThat(events.get("content").size()).isEqualTo(2);
     assertThat(events.get("content").get(0).get("type").asString()).isEqualTo("CORRECTION_LINKED");
-    assertThat(events.get("total_pages").asInt()).isGreaterThan(1);
+    assertThat(events.get("page").get("total_pages").asInt()).isGreaterThan(1);
     var earlier = read("/" + id + "/history?size=2&page=1", 200);
     assertThat(earlier.get("content").get(0).get("permission_record_id").asString())
         .isEqualTo(old.get("permission").get("id").asString());
@@ -519,7 +523,7 @@ class ReviewIntegrationTest {
                 .andReturn()
                 .getResponse()
                 .getContentAsString());
-    assertThat(searched.get("total_elements").asLong()).isEqualTo(1);
+    assertThat(searched.get("page").get("total_elements").asLong()).isEqualTo(1);
     assertThat(searched.get("content").get(0).get("id").asString()).isEqualTo(firstId);
     assertThat(searched.get("content").get(0).properties())
         .extracting(Map.Entry::getKey)
@@ -535,7 +539,7 @@ class ReviewIntegrationTest {
             "version",
             "publication",
             "displayed");
-    assertThat(read("?q=秘密の本文", 200).get("total_elements").asLong()).isZero();
+    assertThat(read("?q=秘密の本文", 200).get("page").get("total_elements").asLong()).isZero();
     assertThat(read("?sort=RECEIVED_ASC&size=1", 200).get("content").get(0).get("id").asString())
         .isEqualTo(firstId);
     assertThat(
@@ -552,11 +556,14 @@ class ReviewIntegrationTest {
     assertThat(read("?sort=CREATED_ASC", 200).get("content").get(0).get("id").asString())
         .isEqualTo(firstId);
     assertThat(
-            read("?review_id=" + firstId + "&status=APPROVED", 200).get("total_elements").asLong())
+            read("?review_id=" + firstId + "&status=APPROVED", 200)
+                .get("page")
+                .get("total_elements")
+                .asLong())
         .isZero();
     var normalized = read("?page=-1&size=0", 200);
-    assertThat(normalized.get("number").asInt()).isZero();
-    assertThat(normalized.get("size").asInt()).isEqualTo(20);
+    assertThat(normalized.get("page").get("number").asInt()).isZero();
+    assertThat(normalized.get("page").get("size").asInt()).isEqualTo(20);
     for (String bad :
         List.of(
             "?page=99999999&size=100",
@@ -564,7 +571,7 @@ class ReviewIntegrationTest {
             "?status=WRONG",
             "/" + firstId + "/history?page=99999999&size=100")) read(bad, 400);
     currentStore = otherStore;
-    assertThat(read("", 200).get("total_elements").asLong()).isZero();
+    assertThat(read("", 200).get("page").get("total_elements").asLong()).isZero();
     currentStore = storeId;
   }
 
@@ -921,7 +928,7 @@ class ReviewIntegrationTest {
     assertThat(all.get("content"))
         .extracting(r -> r.get("body").asString())
         .containsExactly("first", "next");
-    assertThat(all.get("total_elements").asLong()).isEqualTo(2);
+    assertThat(all.get("page").get("total_elements").asLong()).isEqualTo(2);
     assertThat(publicReviews(storeId, "?page=1&size=1").get("content"))
         .extracting(r -> r.get("body").asString())
         .containsExactly("next");

@@ -349,7 +349,7 @@ Then(
     expect(history.status()).toBe(200);
     const firstPage = await history.json();
     expect(firstPage.content[0].change_type).toBe("COMPLETION_INVALIDATION");
-    expect(firstPage.total_pages).toBeGreaterThan(1);
+    expect(firstPage.page.total_pages).toBeGreaterThan(1);
     const next = await request.get(
       `/api/me/remunerations/${firstOrder}/changes`,
       {
@@ -431,7 +431,7 @@ Then("本人の店舗候補は重複せず退店と停止の両方を含む", as
   expect(first.status()).toBe(200);
   expect(second.status()).toBe(200);
   const pages = [await first.json(), await second.json()];
-  expect(pages[0].total_elements).toBe(2);
+  expect(pages[0].page.total_elements).toBe(2);
   expect(pages.flatMap((p) => p.content)).toEqual(
     [
       { store_id: Number(STORE1_ID), store_name: storeName },

@@ -57,7 +57,7 @@ class SelfShiftRequestControllerTest {
     mockMvc
         .perform(get("/me/shift-requests").with(jwtUser(42L, "ROLE_CAST")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(pageable.getValue().getSort())
         .isEqualTo(Sort.by(Sort.Direction.DESC, ShiftRequest::getCreatedAt, ShiftRequest::getId));

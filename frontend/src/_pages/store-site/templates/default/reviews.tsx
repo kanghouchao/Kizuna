@@ -18,7 +18,9 @@ export default function DefaultReviewsPage({
       <header className="sfd-pagehead">
         <p className="sfd-label">Reviews</p>
         <h1 className="sfd-h1">口コミ</h1>
-        {!!reviews?.content.length && <p className="sfd-count">全 {reviews.total_elements} 件</p>}
+        {!!reviews?.content.length && (
+          <p className="sfd-count">全 {reviews.page.total_elements} 件</p>
+        )}
       </header>
 
       <div className="sfd-page">
@@ -32,7 +34,7 @@ export default function DefaultReviewsPage({
           <>
             <ul className="sfd-reviews">
               {reviews.content.map((review, i) => (
-                <li key={`${reviews.number}-${i}`}>
+                <li key={`${reviews.page.number}-${i}`}>
                   <article className="sfd-review">
                     <p className="sfd-review-body">{review.body}</p>
                     <p className="sfd-review-by">
@@ -43,9 +45,9 @@ export default function DefaultReviewsPage({
                 </li>
               ))}
             </ul>
-            {reviews.total_pages > 1 && <Pager basePath={BASE_PATH} result={reviews} />}
+            {reviews.page.total_pages > 1 && <Pager basePath={BASE_PATH} result={reviews} />}
           </>
-        ) : reviews.total_elements > 0 ? (
+        ) : reviews.page.total_elements > 0 ? (
           // 掲出が減ってページ数が縮むと、開いていたページだけが空になる
           <Notice
             message="このページに口コミはありません"

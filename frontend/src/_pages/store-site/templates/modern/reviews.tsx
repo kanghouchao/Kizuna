@@ -24,7 +24,11 @@ export default function ModernReviewsPage({
       <PageHead
         en="VOICE"
         title="口コミ"
-        chip={reviews && reviews.total_elements > 0 ? `全 ${reviews.total_elements}件` : undefined}
+        chip={
+          reviews && reviews.page.total_elements > 0
+            ? `全 ${reviews.page.total_elements}件`
+            : undefined
+        }
       />
       {reviews === null ? (
         <Notice
@@ -34,7 +38,7 @@ export default function ModernReviewsPage({
         />
       ) : reviews.content.length === 0 ? (
         // 掲出が減ってページ数が縮むと、開いていたページだけが空になる
-        reviews.total_elements > 0 ? (
+        reviews.page.total_elements > 0 ? (
           <Notice
             title="このページに口コミはありません"
             link={{ href: pageHref(BASE_PATH, 0), label: '最初のページへ' }}
@@ -48,7 +52,10 @@ export default function ModernReviewsPage({
             {reviews.content.map((review, i) => {
               const name = review.display_name || '匿名';
               return (
-                <li key={`${reviews.number}-${i}`} className="mb-5 break-inside-avoid pr-1 pb-1">
+                <li
+                  key={`${reviews.page.number}-${i}`}
+                  className="mb-5 break-inside-avoid pr-1 pb-1"
+                >
                   <article>
                     <p className="m-bg-card m-sticker rounded-[24px] rounded-bl-md p-5 text-[15px] leading-8 break-words whitespace-pre-wrap">
                       {review.body}
@@ -70,7 +77,7 @@ export default function ModernReviewsPage({
               );
             })}
           </ul>
-          {reviews.total_pages > 1 && <Pager basePath={BASE_PATH} result={reviews} />}
+          {reviews.page.total_pages > 1 && <Pager basePath={BASE_PATH} result={reviews} />}
         </>
       )}
     </Frame>

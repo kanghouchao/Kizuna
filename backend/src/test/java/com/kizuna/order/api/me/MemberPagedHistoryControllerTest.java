@@ -59,7 +59,7 @@ class MemberPagedHistoryControllerTest {
 
     mvc.perform(get("/me/visits").with(jwtUser(USER_ID, "ROLE_MEMBER")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(pageable.getValue().getSort())
         .isEqualTo(
@@ -74,7 +74,7 @@ class MemberPagedHistoryControllerTest {
 
     mvc.perform(get("/me/remunerations/o1/changes").with(jwtUser(USER_ID, "ROLE_CAST")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(pageable.getValue().getSort())
         .isEqualTo(
@@ -92,10 +92,10 @@ class MemberPagedHistoryControllerTest {
 
     mvc.perform(get("/me/remuneration-enrollments").with(jwtUser(USER_ID, "ROLE_CAST")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
     mvc.perform(get("/me/remunerations").with(jwtUser(USER_ID, "ROLE_CAST")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(enrollments.getValue().getSort())
         .isEqualTo(

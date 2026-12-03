@@ -19,10 +19,12 @@ describe('castApi', () => {
     mockedGet.mockResolvedValueOnce({
       data: {
         content: [{ id: 'c1' }],
-        total_pages: 5,
-        total_elements: 100,
-        size: 20,
-        number: 2,
+        page: {
+          total_pages: 5,
+          total_elements: 100,
+          size: 20,
+          number: 2,
+        },
       },
     });
 
@@ -129,7 +131,10 @@ it.each([
   ['snapshots', 'snapshots'],
 ] as const)('%s は履歴のページ番号を渡し、Spring の Page を正規化する', async (method, path) => {
   mockedGet.mockResolvedValueOnce({
-    data: { content: [{ id: 'h1' }], number: 1, size: 20, total_pages: 2, total_elements: 21 },
+    data: {
+      content: [{ id: 'h1' }],
+      page: { number: 1, size: 20, total_pages: 2, total_elements: 21 },
+    },
   });
   await expect(castApi[method]('c1', 1)).resolves.toEqual({
     rows: [{ id: 'h1' }],

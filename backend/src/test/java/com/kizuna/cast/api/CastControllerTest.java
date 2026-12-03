@@ -155,14 +155,14 @@ class CastControllerTest {
                 .with(jwtUser(42L, "PERM_CAST_MANAGE"))
                 .header("X-Store-ID", "1"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
     mockMvc
         .perform(
             get("/casts/e1/snapshots")
                 .with(jwtUser(42L, "PERM_CAST_MANAGE"))
                 .header("X-Store-ID", "1"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(histories.getValue().getSort())
         .isEqualTo(

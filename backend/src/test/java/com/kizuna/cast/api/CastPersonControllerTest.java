@@ -50,7 +50,7 @@ class CastPersonControllerTest {
             get("/cast-persons").with(jwtUser(42L, "PERM_CAST_PERSON_VIEW")).param("search", "花"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.content").isEmpty())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
     assertThat(pageable.getValue()).isEqualTo(PageRequest.of(0, 20, Sort.by(Cast::getId)));
   }
 
@@ -63,7 +63,7 @@ class CastPersonControllerTest {
                 .with(jwtUser(42L, "PERM_CAST_PERSON_VIEW"))
                 .param("size", "0"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
     assertThat(pageable.getValue())
         .isEqualTo(
             PageRequest.of(

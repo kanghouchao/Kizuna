@@ -109,10 +109,12 @@ const statement = {
         completion_invalidated: false,
       },
     ],
-    number: 0,
-    size: 1,
-    total_elements: 3,
-    total_pages: 3,
+    page: {
+      number: 0,
+      size: 1,
+      total_elements: 3,
+      total_pages: 3,
+    },
   },
 };
 const blob = () => new Blob(['pdf'], { type: 'application/pdf' });
@@ -191,7 +193,10 @@ describe.each(scopes)('$scope の月次 PDF ライフサイクル', ({ scope, Pa
       expect(signal.aborted).toBe(false);
       expect(popup.close).not.toHaveBeenCalled();
       await act(async () =>
-        page.resolve({ ...statement, orders: { ...statement.orders, number: 1 } })
+        page.resolve({
+          ...statement,
+          orders: { ...statement.orders, page: { ...statement.orders.page, number: 1 } },
+        })
       );
       expect(signal.aborted).toBe(false);
       await act(async () => pdf.resolve(blob()));
@@ -207,7 +212,10 @@ describe.each(scopes)('$scope の月次 PDF ライフサイクル', ({ scope, Pa
       expect(screen.getByRole('link', { name: '保存する' })).toBeInTheDocument();
       expect(URL.revokeObjectURL).not.toHaveBeenCalled();
       await act(async () =>
-        third.resolve({ ...statement, orders: { ...statement.orders, number: 2 } })
+        third.resolve({
+          ...statement,
+          orders: { ...statement.orders, page: { ...statement.orders.page, number: 2 } },
+        })
       );
     }
   );
@@ -284,7 +292,10 @@ describe.each(scopes)('$scope の月次 PDF ライフサイクル', ({ scope, Pa
     fireEvent.click(screen.getByRole('button', { name: 'PDF ダウンロード' }));
     await screen.findByText('PDF を生成中です。再試行してください');
     await act(async () =>
-      page.resolve({ ...statement, orders: { ...statement.orders, number: 1 } })
+      page.resolve({
+        ...statement,
+        orders: { ...statement.orders, page: { ...statement.orders.page, number: 1 } },
+      })
     );
     expect(screen.getByText('PDF を生成中です。再試行してください')).toBeInTheDocument();
     jest.mocked(fetchMonthlyPdf).mockResolvedValueOnce(blob());
@@ -297,7 +308,7 @@ describe.each(scopes)('$scope の月次 PDF ライフサイクル', ({ scope, Pa
 
 const thisMonth = tokyoDate(new Date()).slice(0, 7);
 function selfStatement(storeId: number, month: string): Statement {
-  const empty = { content: [], number: 0, size: 100, total_elements: 0, total_pages: 0 };
+  const empty = { content: [], page: { number: 0, size: 100, total_elements: 0, total_pages: 0 } };
   return {
     store_id: storeId,
     store_name: stores.find(store => store.store_id === storeId)?.store_name ?? '',
@@ -336,8 +347,11 @@ function selfStatement(storeId: number, month: string): Statement {
           completion_invalidated: false,
         },
       ],
-      total_elements: 1,
-      total_pages: 1,
+      page: {
+        ...empty.page,
+        total_elements: 1,
+        total_pages: 1,
+      },
     },
     bonus_awards: empty,
   };

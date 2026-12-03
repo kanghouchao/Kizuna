@@ -204,7 +204,7 @@ class OrderControllerTest {
                 .header("X-Store-ID", STORE_ID.toString())
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(pageable.getValue().getSort())
         .isEqualTo(
@@ -246,7 +246,7 @@ class OrderControllerTest {
                 .header("X-Store-ID", "1")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(criteriaCaptor.getValue().statuses())
         .containsExactlyInAnyOrder(OrderStatus.CONFIRMED, OrderStatus.COMPLETED);
@@ -1018,7 +1018,7 @@ class OrderControllerTest {
             storeGet("/orders/customer-candidates?search=090")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     verify(orderQueryService).customerCandidates(any(), eq("090"), eq(false), any());
     assertThat(pageable.getValue().getSort()).isEqualTo(Sort.by(Customer::getId));
@@ -1053,7 +1053,7 @@ class OrderControllerTest {
             storeGet("/orders/o1/business-contact-permission-history")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(pageable.getValue().getSort())
         .isEqualTo(Sort.by(Sort.Direction.DESC, BusinessContactHistory::getId));

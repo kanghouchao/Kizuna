@@ -58,9 +58,9 @@ export default function ClassicNewsPage({
                 </li>
               ))}
             </ul>
-            {articles.total_pages > 1 && <Pager basePath={BASE_PATH} result={articles} />}
+            {articles.page.total_pages > 1 && <Pager basePath={BASE_PATH} result={articles} />}
           </>
-        ) : articles.total_elements > 0 ? (
+        ) : articles.page.total_elements > 0 ? (
           // 掲出が減ってページ数が縮むと、開いていたページだけが空になる
           <Notice
             message="このページにお知らせはありません"

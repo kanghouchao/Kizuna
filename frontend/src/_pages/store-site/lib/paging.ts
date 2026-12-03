@@ -15,9 +15,9 @@ export function pageIndexOf(page: string | string[] | undefined): number {
 
 /** ページ送りが描く範囲: 表示中の件の位置、最大 5 件の番号窓、前後へ進めるか。 */
 export function pagerRange(result: Page<unknown>) {
-  const page = result.number;
-  const pageCount = result.total_pages;
-  const from = page * result.size + 1;
+  const page = result.page.number;
+  const pageCount = result.page.total_pages;
+  const from = page * result.page.size + 1;
   const windowSize = Math.min(5, pageCount);
   const windowStart = Math.max(
     0,

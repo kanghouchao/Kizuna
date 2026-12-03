@@ -66,7 +66,7 @@ class AuditEventControllerTest {
     mockMvc
         .perform(get("/audit-events").with(jwtUser(9L, "PERM_AUDIT_VIEW")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(pageable.getValue().getPageSize()).isEqualTo(50);
     assertThat(pageable.getValue().getSort())

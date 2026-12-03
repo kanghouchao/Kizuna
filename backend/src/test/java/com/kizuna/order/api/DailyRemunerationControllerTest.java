@@ -96,7 +96,7 @@ class DailyRemunerationControllerTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.business_date").value("2026-09-30"))
         .andExpect(jsonPath("$.total_remuneration").value(14000))
-        .andExpect(jsonPath("$.orders.total_elements").value(2))
+        .andExpect(jsonPath("$.orders.page.total_elements").value(2))
         .andExpect(jsonPath("$.orders.content.length()").value(1))
         .andExpect(jsonPath("$.orders.content[0].service_summary").value("保存済みコース"))
         .andExpect(jsonPath("$.orders.content[0].customer_name").doesNotExist())
@@ -143,7 +143,7 @@ class DailyRemunerationControllerTest {
     mvc.perform(
             request("2026-09-30").param("page", "-1").with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.orders.number").value(0));
+        .andExpect(jsonPath("$.orders.page.number").value(0));
   }
 
   @ParameterizedTest
@@ -174,7 +174,7 @@ class DailyRemunerationControllerTest {
                 .param("size", Integer.toString(requested))
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.orders.size").value(expected));
+        .andExpect(jsonPath("$.orders.page.size").value(expected));
   }
 
   @Test

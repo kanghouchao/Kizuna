@@ -541,7 +541,7 @@ class RemunerationControllerTest {
                 .param("person_id", "34")
                 .param("month", "2026-09"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
     assertThat(pageable.getValue().getPageNumber()).isZero();
     assertThat(pageable.getValue().getPageSize()).isEqualTo(20);
   }
@@ -558,7 +558,7 @@ class RemunerationControllerTest {
     for (String base : List.of("/bonus-awards/b", "/remuneration-guarantees/g"))
       mvc.perform(get(base + "/changes").with(person()).header("X-Store-ID", "1"))
           .andExpect(status().isOk())
-          .andExpect(jsonPath("$.total_elements").value(0));
+          .andExpect(jsonPath("$.page.total_elements").value(0));
     verify(changes).findByStoreIdAndResourceTypeAndResourceId(eq(1L), eq("BONUS"), eq("b"), any());
     verify(changes)
         .findByStoreIdAndResourceTypeAndResourceId(eq(1L), eq("GUARANTEE"), eq("g"), any());

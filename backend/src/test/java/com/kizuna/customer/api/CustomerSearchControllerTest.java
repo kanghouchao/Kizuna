@@ -135,7 +135,7 @@ class CustomerSearchControllerTest {
                 .value("+819012345678"))
         .andExpect(jsonPath("$.content[0].customers[0].member_linked").value(false))
         .andExpect(jsonPath("$.content[0].customers[0].order_count").value(0))
-        .andExpect(jsonPath("$.total_elements").value(2));
+        .andExpect(jsonPath("$.page.total_elements").value(2));
     assertThat(pageable.getValue().getPageNumber()).isEqualTo(1);
     assertThat(pageable.getValue().getPageSize()).isEqualTo(1);
   }
@@ -158,8 +158,8 @@ class CustomerSearchControllerTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.content.length()").value(1))
         .andExpect(jsonPath("$.content[0].id").value("2"))
-        .andExpect(jsonPath("$.total_elements").value(2))
-        .andExpect(jsonPath("$.total_pages").value(2));
+        .andExpect(jsonPath("$.page.total_elements").value(2))
+        .andExpect(jsonPath("$.page.total_pages").value(2));
     assertThat(pageable.getValue().getPageNumber()).isEqualTo(1);
   }
 

@@ -1356,7 +1356,7 @@ export async function listAuditEvents(
   request: APIRequestContext,
   token: string,
   action: string,
-): Promise<{ content: AuditEventSummary[]; total_elements: number }> {
+): Promise<{ content: AuditEventSummary[]; page: { total_elements: number } }> {
   const response = await request.get("/api/audit-events", {
     headers: { Authorization: `Bearer ${token}` },
     params: { action, size: 100 },

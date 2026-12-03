@@ -227,7 +227,7 @@ function MonthlyStatement() {
                     ¥{result.total_remuneration.toLocaleString('ja-JP')}
                   </p>
                   <p className="text-sm text-muted-foreground">
-                    全 {result.orders.total_elements}{' '}
+                    全 {result.orders.page.total_elements}{' '}
                     件の合計。完了・訂正・無効化後は再照会すると反映されます。
                   </p>
                 </section>

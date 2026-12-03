@@ -167,14 +167,14 @@ class SurveyControllerTest {
                 .header("X-Store-ID", STORE_ID.toString())
                 .with(jwtUser(42L, "PERM_SURVEY_VIEW")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
     mockMvc
         .perform(
             get("/survey-responses/101/history")
                 .header("X-Store-ID", STORE_ID.toString())
                 .with(jwtUser(42L, "PERM_SURVEY_VIEW")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     Sort newestFirst = Sort.by(Sort.Direction.DESC, SurveyHistory::getId);
     assertThat(revisions.getValue().getSort()).isEqualTo(newestFirst);
@@ -205,7 +205,7 @@ class SurveyControllerTest {
                 .header("X-Store-ID", STORE_ID.toString())
                 .with(jwtUser(42L, "PERM_SURVEY_VIEW")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
     mockMvc
         .perform(
             get("/surveys/s1/revisions/r1/responses")
@@ -214,7 +214,7 @@ class SurveyControllerTest {
                 .header("X-Store-ID", STORE_ID.toString())
                 .with(jwtUser(42L, "PERM_SURVEY_VIEW")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
     mockMvc
         .perform(
             get("/surveys/s1/revisions")

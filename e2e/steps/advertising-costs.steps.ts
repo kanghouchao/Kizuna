@@ -284,7 +284,7 @@ Then("広告費の履歴と冪等性と店舗分離が守られる", async ({ re
   expect(history.status(), await history.text()).toBe(200);
   const page = await history.json();
   expect(page.content).toHaveLength(2);
-  expect(page.total_pages).toBeGreaterThan(1);
+  expect(page.page.total_pages).toBeGreaterThan(1);
   const detail = await request.get(
     `${months}/${month}/changes/${page.content[0].id}`,
     { headers: h() },
@@ -803,8 +803,7 @@ Then(
       const normalized = await request.get(mediaBase, { headers: h(), params });
       expect(normalized.status()).toBe(200);
       expect((await normalized.json()).rows).toMatchObject({
-        number: 0,
-        size: 20,
+        page: { number: 0, size: 20 },
       });
     }
     const invalidQueries: Record<string, string | number | boolean>[] = [

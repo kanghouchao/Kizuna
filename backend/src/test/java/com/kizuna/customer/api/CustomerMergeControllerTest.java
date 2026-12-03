@@ -115,7 +115,7 @@ class CustomerMergeControllerTest {
     mockMvc
         .perform(storeGet("/customers/c1/merges", "PERM_CUSTOMER_MERGE"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total_elements").value(0));
+        .andExpect(jsonPath("$.page.total_elements").value(0));
 
     assertThat(pageable.getValue().getSort())
         .isEqualTo(Sort.by(Sort.Direction.DESC, CustomerMerge::getMergedAt, CustomerMerge::getId));

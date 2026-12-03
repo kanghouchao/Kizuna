@@ -63,10 +63,12 @@ function report(): RecruitmentEffectReport {
           ],
         },
       ],
-      number: 0,
-      size: 20,
-      total_pages: 1,
-      total_elements: 3,
+      page: {
+        number: 0,
+        size: 20,
+        total_pages: 1,
+        total_elements: 3,
+      },
     },
   };
 }

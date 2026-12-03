@@ -76,7 +76,7 @@ const base = {
   person_id: 1,
   name: '本人1',
   total_remuneration: 14000,
-  orders: { content: [row], number: 0, size: 1, total_elements: 2, total_pages: 2 },
+  orders: { content: [row], page: { number: 0, size: 1, total_elements: 2, total_pages: 2 } },
 };
 const daily = { ...base, business_date: '2026-09-30' };
 const monthly = { ...base, month: '2026-09' };
