@@ -3,6 +3,7 @@ package com.kizuna.task.api;
 import static com.kizuna.shared.web.JwtRequests.jwtUser;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -38,6 +40,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -218,6 +221,27 @@ class TaskExecutionControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body.formatted(",\"store_id\":\"1\"")))
         .andExpect(status().isBadRequest());
+  }
+
+  @Test
+  @DisplayName("中断の記録で実行中の処理が行を押さえていれば、423 と Retry-After: 1 で返し details を付けないこと")
+  void interruptOnALockedExecutionIsReportedAsLocked() throws Exception {
+    var actor = new AuditActor(9L, "STAFF", "運用担当");
+    when(identities.requireActor(9L)).thenReturn(actor);
+    when(properties.getTasks()).thenReturn(new AppProperties.Tasks());
+    when(lifecycle.interrupt(eq(1L), eq("確認"), eq(actor), anyInt()))
+        .thenThrow(new CannotAcquireLockException("locked"));
+
+    mockMvc
+        .perform(
+            post("/task-executions/1/interruption")
+                .with(jwtUser(9L, "PERM_TASK_MANAGE"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"確認\"}"))
+        .andExpect(status().isLocked())
+        .andExpect(header().string("Retry-After", "1"))
+        .andExpect(jsonPath("$.error").value("処理が実行中のため中断として記録できません"))
+        .andExpect(jsonPath("$.details").doesNotExist());
   }
 
   @Test

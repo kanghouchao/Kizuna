@@ -10,7 +10,7 @@ import static org.mockito.Mockito.when;
 import com.kizuna.order.domain.OrderApplication;
 import com.kizuna.order.domain.OrderApplicationRepository;
 import com.kizuna.order.domain.OrderApplicationStatus;
-import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.ResourceLockedException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -53,13 +53,14 @@ class MemberWithdrawalApplicationsTest {
   }
 
   @Test
-  @DisplayName("確定処理が押さえている申請があれば待たずに競合（409）として撥ね、何も書かないこと")
-  void lockedApplicationIsReportedAsConflict() {
+  @DisplayName("確定処理が押さえている申請があれば待たずにロック中（423）として撥ね、何も書かないこと")
+  void lockedApplicationIsReportedAsLocked() {
     when(applications.lockPendingByRequesterMemberIdWithoutWaiting(7L))
         .thenThrow(new CannotAcquireLockException("locked"));
 
     assertThatThrownBy(() -> withdrawal.withdrawPending(7L, 10L, OffsetDateTime.now()))
-        .isInstanceOf(ConflictException.class);
+        .isInstanceOf(ResourceLockedException.class)
+        .hasMessage("予約申請の確定処理と競合しました。しばらくしてからやり直してください");
     verify(applications, never()).save(any());
   }
 }

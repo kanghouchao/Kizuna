@@ -194,6 +194,69 @@ it('理由が空のまま「退会」と打って押すと入力横に不備を�
   expect(api.withdraw).not.toHaveBeenCalled();
 });
 
+const fillWithdrawal = async (reason: string) => {
+  fireEvent.click(screen.getByRole('button', { name: '退会させる' }));
+  fireEvent.change(await screen.findByLabelText('退会理由'), { target: { value: reason } });
+  fireEvent.change(screen.getByLabelText('確認のため「退会」と入力'), {
+    target: { value: '退会' },
+  });
+  await waitFor(() => expect(screen.getByRole('button', { name: '退会させる' })).toBeEnabled());
+};
+
+it('退会の 409 は既に退会済みと案内し、ダイアログを閉じて詳細を取り直す', async () => {
+  meWith(['MEMBER_WITHDRAW']);
+  api.withdraw.mockRejectedValue({
+    response: { status: 409, data: { error: 'この会員は既に退会しています' } },
+  });
+  render(<AdminMemberDetailPage />);
+  await screen.findByText('会員 花子');
+  await fillWithdrawal('本人からの電話依頼');
+
+  fireEvent.click(screen.getByRole('button', { name: '退会させる' }));
+
+  await waitFor(() =>
+    expect(notify.warning).toHaveBeenCalledWith(
+      'この会員は既に退会しています。最新の内容を確認してください'
+    )
+  );
+  await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryByLabelText('退会理由')).not.toBeInTheDocument());
+  expect(notify.error).not.toHaveBeenCalled();
+});
+
+it('退会の 423 はサーバの文言を出し、ダイアログを閉じず入力を残して、もう一度押せる', async () => {
+  meWith(['MEMBER_WITHDRAW']);
+  api.withdraw
+    .mockRejectedValueOnce({
+      response: {
+        status: 423,
+        data: { error: '予約申請の確定処理と競合しました。しばらくしてからやり直してください' },
+      },
+    })
+    .mockResolvedValueOnce(undefined);
+  render(<AdminMemberDetailPage />);
+  await screen.findByText('会員 花子');
+  await fillWithdrawal('本人からの電話依頼');
+
+  fireEvent.click(screen.getByRole('button', { name: '退会させる' }));
+
+  await waitFor(() =>
+    expect(notify.error).toHaveBeenCalledWith(
+      '予約申請の確定処理と競合しました。しばらくしてからやり直してください'
+    )
+  );
+  expect(notify.warning).not.toHaveBeenCalled();
+  expect(api.get).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText('退会理由')).toHaveValue('本人からの電話依頼');
+  expect(screen.getByLabelText('確認のため「退会」と入力')).toHaveValue('退会');
+  await waitFor(() => expect(screen.getByRole('button', { name: '退会させる' })).toBeEnabled());
+
+  fireEvent.click(screen.getByRole('button', { name: '退会させる' }));
+  await waitFor(() => expect(api.withdraw).toHaveBeenCalledTimes(2));
+  expect(api.withdraw).toHaveBeenLastCalledWith(7, { reason: '本人からの電話依頼' });
+  await waitFor(() => expect(notify.success).toHaveBeenCalledWith('会員を退会させました'));
+});
+
 it('存在しない会員は一覧への導線だけを出す', async () => {
   api.get.mockRejectedValue({ response: { status: 404 } });
   render(<AdminMemberDetailPage />);

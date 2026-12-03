@@ -1,7 +1,7 @@
 package com.kizuna.task.api;
 
 import com.kizuna.shared.config.AppProperties;
-import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.ResourceLockedException;
 import com.kizuna.shared.storescope.StoreScopeHolder;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.task.api.dto.ExecutionReasonRequest;
@@ -119,7 +119,7 @@ public class TaskExecutionController {
           lifecycle.interrupt(
               id, req.reason(), actor, properties.getTasks().getInterruptionMinimumAgeSeconds()));
     } catch (PessimisticLockingFailureException busy) {
-      throw new ConflictException("処理が実行中のため中断として記録できません");
+      throw new ResourceLockedException("処理が実行中のため中断として記録できません");
     }
   }
 }

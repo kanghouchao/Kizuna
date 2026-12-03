@@ -31,6 +31,7 @@ import com.kizuna.shared.config.AppProperties;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ResourceBusyException;
+import com.kizuna.shared.exception.ResourceLockedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.exception.ServiceUnavailableException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
@@ -357,7 +358,7 @@ class AttachmentIntegrationTest {
       try {
         assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
         assertThatThrownBy(() -> complete(applicant, upload, image))
-            .isInstanceOf(ConflictException.class)
+            .isInstanceOf(ResourceLockedException.class)
             .hasMessage("同じアップロードを処理中です。時間をおいて再試行してください");
       } finally {
         release.countDown();
@@ -632,7 +633,7 @@ class AttachmentIntegrationTest {
               });
       holder.awaitHeld();
       assertThatThrownBy(() -> receive(applicant, upload, image))
-          .isInstanceOf(ConflictException.class)
+          .isInstanceOf(ResourceLockedException.class)
           .hasMessage("同じアップロードを処理中です。時間をおいて再試行してください");
       holder.close();
       held.get(5, TimeUnit.SECONDS);
