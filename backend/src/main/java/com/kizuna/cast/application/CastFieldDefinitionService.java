@@ -134,7 +134,7 @@ public class CastFieldDefinitionService {
         enrollment -> enrollmentBefore.put(enrollment.getId(), snapshot(enrollment)));
     var savedSnapshots = enrollmentService.removeInternalField(affectedEnrollments, key, actorId);
     var affectedProfiles =
-        profileRepository.findByStoreId(storeId).stream()
+        profileRepository.findAllByStoreIdForUpdate(storeId).stream()
             .filter(profile -> profile.getCustomFields().containsKey(key))
             .toList();
     var profileBefore = new HashMap<String, Map<String, String>>();
