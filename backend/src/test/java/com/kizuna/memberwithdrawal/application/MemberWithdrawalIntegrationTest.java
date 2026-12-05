@@ -57,6 +57,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
 import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.AfterAll;
@@ -655,6 +656,106 @@ class MemberWithdrawalIntegrationTest {
                 Boolean.class,
                 member.memberId))
         .isTrue();
+  }
+
+  @Test
+  void staffWithdrawalWaitsForTheStoresLinkReleaseInsteadOfLosingToIt() throws Exception {
+    var member = member();
+    var console = context.getBean(MemberConsoleService.class);
+
+    withdrawWhileAStoreLinkReleaseIsUncommitted(
+        member, staff, () -> console.withdraw(member.memberId, staff, "本人からの電話依頼"));
+  }
+
+  @Test
+  void selfWithdrawalWaitsForTheStoresLinkReleaseInsteadOfLosingToIt() throws Exception {
+    var member = member();
+
+    withdrawWhileAStoreLinkReleaseIsUncommitted(
+        member, member.userId, () -> service.withdrawSelf(member.userId, "利用しなくなった"));
+  }
+
+  /**
+   * 店舗からの関連の解除が関連の行の版を進めて未確定のうちに退会を始め、退会が行ロックで待ってから解除を確定させる。
+   * 退会が関連の行を版の照合に任せていれば、ここで負けて例外になる。待ってから読むので、店舗が解除した行は退会の対象から外れる。
+   */
+  private void withdrawWhileAStoreLinkReleaseIsUncommitted(
+      MemberFixture member, long withdrawalActor, Runnable withdrawal) throws Exception {
+    String customer = customer(store);
+    String storeLink = link(store, customer, member);
+    String otherLink = link(otherStore, customer(otherStore), member);
+    var links = context.getBean(CustomerMemberLinkService.class);
+    var probe = new RowLockProbe(jdbc, tx);
+    var storeReleasedAt = new AtomicReference<Object>();
+    var released = new CountDownLatch(1);
+    var commit = new CountDownLatch(1);
+    var pool = Executors.newFixedThreadPool(2);
+    String blocked;
+    try {
+      var release =
+          pool.submit(
+              () ->
+                  tx.executeWithoutResult(
+                      status -> {
+                        links.unlink(store, customer, storeLink, "店舗からの解除", staff);
+                        storeReleasedAt.set(
+                            jdbc.queryForObject(
+                                "select released_at from t_customer_member_links where id=?",
+                                Object.class,
+                                storeLink));
+                        released.countDown();
+                        await(commit);
+                      }));
+      assertThat(released.await(10, TimeUnit.SECONDS)).isTrue();
+      var withdrawing = pool.submit(withdrawal);
+      try {
+        blocked = probe.awaitBlockedStatement();
+      } finally {
+        commit.countDown();
+      }
+      release.get(10, TimeUnit.SECONDS);
+      withdrawing.get(10, TimeUnit.SECONDS);
+    } finally {
+      commit.countDown();
+      pool.shutdownNow();
+    }
+    assertThat(blocked)
+        .as("書く時ではなく読む時に待つ")
+        .startsWith("select")
+        .contains("t_customer_member_links");
+    assertThat(
+            jdbc.queryForObject(
+                "select withdrawn_at is not null from t_members where id=?",
+                Boolean.class,
+                member.memberId))
+        .isTrue();
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from t_customer_member_links where member_id=? and status='ACTIVE'",
+                Long.class,
+                member.memberId))
+        .isZero();
+    assertThat(
+            jdbc.queryForMap(
+                "select released_by, release_reason, released_at from t_customer_member_links where id=?",
+                storeLink))
+        .as("店舗が解除した関連を退会が上書きしない")
+        .containsEntry("released_by", staff)
+        .containsEntry("release_reason", "店舗からの解除")
+        .containsEntry("released_at", storeReleasedAt.get());
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from t_audit_events where action='CUSTOMER_MEMBER_LINK_RELEASED' and target_id=?",
+                Long.class,
+                storeLink))
+        .as("退会の監査に店舗が解除した関連が出ない")
+        .isEqualTo(1);
+    assertThat(
+            jdbc.queryForMap(
+                "select released_by, release_reason from t_customer_member_links where id=?",
+                otherLink))
+        .containsEntry("released_by", withdrawalActor)
+        .containsEntry("release_reason", "会員退会");
   }
 
   private static void await(CountDownLatch latch) {

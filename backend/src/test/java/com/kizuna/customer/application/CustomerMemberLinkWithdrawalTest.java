@@ -51,8 +51,7 @@ class CustomerMemberLinkWithdrawalTest {
   void releasesEveryActiveLinkAcrossStores() {
     CustomerMemberLink first = link("l1", 1L, "c1");
     CustomerMemberLink second = link("l2", 2L, "c2");
-    when(repository.findByMemberIdAndStatusOrderByIdAsc(7L, LinkStatus.ACTIVE))
-        .thenReturn(List.of(first, second));
+    when(repository.findActiveByMemberIdForUpdate(7L)).thenReturn(List.of(first, second));
     OffsetDateTime at = OffsetDateTime.parse("2026-10-26T10:00:00+09:00");
 
     assertThat(withdrawal.releaseAll(7L, 10L, at)).isEqualTo(2);
@@ -86,8 +85,7 @@ class CustomerMemberLinkWithdrawalTest {
   @Test
   @DisplayName("ACTIVE 関連が無ければ何も書かず 0 を返す")
   void nothingToReleaseReturnsZero() {
-    when(repository.findByMemberIdAndStatusOrderByIdAsc(7L, LinkStatus.ACTIVE))
-        .thenReturn(List.of());
+    when(repository.findActiveByMemberIdForUpdate(7L)).thenReturn(List.of());
 
     assertThat(withdrawal.releaseAll(7L, 10L, OffsetDateTime.now())).isZero();
     verify(repository, times(0)).save(any());

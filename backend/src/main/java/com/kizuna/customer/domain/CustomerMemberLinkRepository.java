@@ -1,11 +1,13 @@
 package com.kizuna.customer.domain;
 
 import com.kizuna.shared.persistence.StoreScopedRepository;
+import jakarta.persistence.LockModeType;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -52,8 +54,19 @@ public interface CustomerMemberLinkRepository extends StoreScopedRepository<Cust
   Optional<CustomerMemberLink> findByStoreIdAndMemberIdAndStatus(
       Long storeId, Long memberId, LinkStatus status);
 
-  /** 店舗を跨ぐ照会。境界は会員 id — 会員退会が全店舗の ACTIVE 関連を解除するための入口で、店舗条件を持たない。 */
-  List<CustomerMemberLink> findByMemberIdAndStatusOrderByIdAsc(Long memberId, LinkStatus status);
+  /**
+   * 会員の ACTIVE 関連を行ロック付きで読む。店舗を跨ぐ照会で、境界は会員 id（会員退会が全店舗の関連を解除する入口）。
+   *
+   * <p>退会にとって関連はついでに更新する行なので、版の照合に任せず待たせる。待つ間に並行する解除が確定した行は、ロックの後に条件が評価し直されて結果から外れる。
+   */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query(
+      """
+      select l from com.kizuna.customer.domain.CustomerMemberLink l
+      where l.memberId = :memberId and l.status = com.kizuna.customer.domain.LinkStatus.ACTIVE
+      order by l.id
+      """)
+  List<CustomerMemberLink> findActiveByMemberIdForUpdate(@Param("memberId") Long memberId);
 
   // 実行者の表示名は ID 参照のため JPQL join で取得する。User は FQCN で参照する
   // （HQL の予約語衝突を避ける既存規約）。実行者が削除されると linked_by / released_by は
