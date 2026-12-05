@@ -2,7 +2,6 @@ package com.kizuna.customer.application;
 
 import com.kizuna.customer.domain.CustomerMemberLink;
 import com.kizuna.customer.domain.CustomerMemberLinkRepository;
-import com.kizuna.customer.domain.LinkStatus;
 import com.kizuna.user.application.BusinessAudit;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -15,8 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 会員退会に伴う関連の解除。全店舗の ACTIVE 関連を同じ理由で解除し、顧客行は残す（GLOSSARY「会員退会」）。
  *
- * <p>顧客行のロックは取らない。紐づけは顧客行 → 会員行の順に押さえるので、会員行を握っている退会が顧客行まで求めると紐づけとの間で死錠する。 並行する解除との競合は行の版で負け、退会ごと
- * 412 で巻き戻る。
+ * <p>顧客行のロックは取らない。紐づけは顧客行 → 会員行の順に押さえるので、会員行を握っている退会が顧客行まで求めると紐づけとの間で死錠する。 並行する解除とは関連の行のロックで直列化する。
  */
 @Service
 @RequiredArgsConstructor
@@ -32,8 +30,7 @@ public class CustomerMemberLinkWithdrawal {
   /** 会員の全 ACTIVE 関連を解除し、解除した件数を返す。 */
   public int releaseAll(long memberId, long actorId, OffsetDateTime releasedAt) {
     List<CustomerMemberLink> links =
-        customerMemberLinkRepository.findByMemberIdAndStatusOrderByIdAsc(
-            memberId, LinkStatus.ACTIVE);
+        customerMemberLinkRepository.findActiveByMemberIdForUpdate(memberId);
     for (CustomerMemberLink link : links) {
       var before = CustomerMemberLinkAudit.snapshot(link);
       link.release(actorId, REASON, releasedAt);
