@@ -10,11 +10,13 @@ import com.kizuna.cast.domain.AttendanceReferenceCheck;
 import com.kizuna.cast.domain.CastEnrollmentRepository;
 import com.kizuna.cast.domain.CastFieldDefinitionPatch;
 import com.kizuna.cast.domain.CastProfilePatch;
+import com.kizuna.cast.domain.CastPublicationStatus;
 import com.kizuna.cast.domain.OrderReferenceCheck;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
+import com.kizuna.shared.persistence.RowLockProbe;
 import com.kizuna.store.StoreShortNames;
 import com.kizuna.store.domain.Store;
 import com.kizuna.store.domain.StoreRepository;
@@ -564,6 +566,53 @@ class CastFieldAuditIntegrationTest {
     assertThat(lifecycle.snapshots(storeId, id, PageRequest.of(0, 20)).getContent())
         .hasSize(writerFirst ? 3 : 2);
     assertNoSecrets();
+  }
+
+  /**
+   * 公開状態の切り替えが公開プロフィールの版を進めて未確定のうちに項目定義の削除を始め、削除が行ロックで待ってから切り替えを確定させる。
+   * 削除が公開プロフィールを版の照合に任せていれば、ここで負けて例外になる。待ってから読むので、削除は成立する。
+   */
+  @Test
+  void deletionWaitsForAnUncommittedPublicationChangeInsteadOfLosingToIt() throws Exception {
+    String definition = definition("public-key", true);
+    String id = cast(Map.of("public-key", "秘密の公開値"));
+    var probe = new RowLockProbe(jdbc, transactions);
+    var changed = new CountDownLatch(1);
+    var commit = new CountDownLatch(1);
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      var change =
+          executor.submit(
+              () ->
+                  transactions.executeWithoutResult(
+                      status -> {
+                        casts.changePublication(
+                            storeId, id, CastPublicationStatus.PUBLISHED, secondId);
+                        changed.countDown();
+                        await(commit);
+                      }));
+      try {
+        assertThat(changed.await(10, TimeUnit.SECONDS)).isTrue();
+        var deleting = executor.submit(() -> fields.delete(storeId, definition, ordinaryId));
+        try {
+          assertThat(probe.awaitBlockedStatement()).contains("t_cast_profiles");
+        } finally {
+          commit.countDown();
+        }
+        change.get(15, TimeUnit.SECONDS);
+        deleting.get(15, TimeUnit.SECONDS);
+      } finally {
+        commit.countDown();
+      }
+    }
+    assertThat(fields.list(storeId)).isEmpty();
+    assertThat(
+            jdbc.queryForMap(
+                "select publication_status,custom_fields::text as public_values,version from t_cast_profiles where enrollment_id=?",
+                id))
+        .as("切り替えの版の上に項目を外した版が積まれる")
+        .containsEntry("publication_status", "PUBLISHED")
+        .containsEntry("public_values", "{}")
+        .containsEntry("version", 3L);
   }
 
   @Test
