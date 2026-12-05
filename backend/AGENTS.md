@@ -78,7 +78,7 @@ Two questions decide the boundaries:
   - A replacement operation, where the latest call wins by voiding the previous one. These are exactly `POST /casts/{id}/invitation`, `POST /orders/{id}/receipt-token`, and `POST /staff/{id}/password-reset`. Adding one is the repository owner's decision.
   - `PUT /me/password`: the current password in the body is its precondition.
 
-A row updated in passing — one the request URL does not address — is guarded by a row lock or an update that does not depend on the old value, never by `@Version`. A lost optimistic lock then comes only from the addressed resource, which is what makes a blanket 412 correct.
+A row updated in passing — one the request URL does not address — is never guarded by `@Version`. Either take, before reading the row, the one lock that every write to that row takes first, or write it with an update that does not depend on the old value. That lock may be the row's own row lock, a row lock on a parent row (the order for its attribution records, the store for its cast field definitions), or a transaction-scoped advisory lock (the advertising month, which must serialize before its row exists). A lost optimistic lock then comes only from the addressed resource, which is what makes a blanket 412 correct.
 
 Already-done counts as success only for a request without content. A transition carrying a reason or an amount is rejected when repeated, because someone else may have completed it with different content.
 
