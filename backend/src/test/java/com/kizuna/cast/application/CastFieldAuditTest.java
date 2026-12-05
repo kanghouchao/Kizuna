@@ -171,7 +171,7 @@ class CastFieldAuditTest {
     ReflectionTestUtils.setField(profile, "version", 8L);
     profile.replaceCustomFields(Map.of("private-key", "秘密の公開値", "remaining", "残す値"));
     when(enrollments.findAllByStoreIdForUpdate(STORE_ID)).thenReturn(List.of(affected, untouched));
-    when(profiles.findByStoreId(STORE_ID))
+    when(profiles.findAllByStoreIdForUpdate(STORE_ID))
         .thenReturn(List.of(profile, CastProfile.builder().build()));
     var saved = new ArrayList<CastEnrollmentSnapshot>();
     when(snapshots.save(any()))
