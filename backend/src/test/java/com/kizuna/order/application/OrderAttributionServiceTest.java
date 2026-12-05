@@ -132,6 +132,9 @@ class OrderAttributionServiceTest {
     assertThat(attribution.getInvalidatedBy()).isEqualTo(ACTOR_ID);
     assertThat(attribution.getInvalidatedAt()).isNotNull();
     assertThat(response.attributed()).isFalse();
+    // 固定するのは配線だけで、実際の待ち合わせは統合テストが踏む
+    Mockito.verify(orderRepository).findByIdAndStoreIdForUpdate(ORDER_ID, STORE_ID);
+    Mockito.verify(orderRepository, Mockito.never()).findByIdAndStoreId(ORDER_ID, STORE_ID);
   }
 
   @Test
@@ -181,7 +184,7 @@ class OrderAttributionServiceTest {
   @Test
   @DisplayName("他店舗の受注の無効化は帰属記録に触れる前に 404 になること")
   void invalidateRejectsAnOrderOutsideTheStore() {
-    Mockito.when(orderRepository.findByIdAndStoreId(ORDER_ID, STORE_ID))
+    Mockito.when(orderRepository.findByIdAndStoreIdForUpdate(ORDER_ID, STORE_ID))
         .thenReturn(Optional.empty());
 
     assertThatThrownBy(
