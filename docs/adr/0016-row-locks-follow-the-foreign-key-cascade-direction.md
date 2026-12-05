@@ -277,6 +277,7 @@ UPDATE は待たないことを確かめた）。
 | `OrderService#previewConfirmation`（ゲスト） | 店舗 → 申請 → 在籍 → 顧客 → サービス項目 | 順路（既存の受注行を持たない） |
 | `OrderService#cancel` / `#start`、`OrderCorrectionService#correct` / `#preview` | 店舗 → 受注 | 顧客を取らない |
 | `OrderCorrectionService#invalidateCompletion`、`OrderAttributionService#reissueReceiptToken` | 受注 → 伝票トークン | 顧客を取らない |
+| `OrderAttributionService#invalidate` | 受注 | 顧客を取らない |
 | `OrderPointRollbackService#rollback` | 受注 → 伝票トークン → 会員（ID 昇順）→ 加算ロット | 顧客を取らない |
 | `OrderAttributionCorrectionService#correct` | 受注 → 会員 → 加算ロット | 顧客を取らない |
 | `MemberReceiptClaimService#claim` | 伝票トークン → 会員 → 加算ロット（受注行は押さえない） | 顧客を取らない |

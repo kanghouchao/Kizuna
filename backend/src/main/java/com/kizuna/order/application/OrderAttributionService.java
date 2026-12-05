@@ -28,8 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
  * PointLedgerService} を持たないことがその宣言であり、{@link OrderAttributionCorrectionService} を別のサービスに
  * 分けている理由でもある。
  *
- * <p>帰属記録も伝票トークンも グループ帰属で店舗列を持たないため、店舗の境界を決めるのは受注だけである。 どの操作も先に {@link
- * OrderRepository#findByIdAndStoreId} で受注を引き、引けなければそこで終える。
+ * <p>帰属記録も伝票トークンも グループ帰属で店舗列を持たないため、店舗の境界を決めるのは受注だけである。 どの操作も先に店舗の条件で受注を引き、引けなければそこで終える。
  *
  * <p>完了（{@link OrderService#complete}）が受け持つのは帰属の<b>成立</b>で、こちらは成立済みの記録の訂正にあたる。
  * 台帳への記帳を伴うかどうかで責務が分かれる。
@@ -65,7 +64,9 @@ public class OrderAttributionService {
   @Transactional
   public OrderAttributionState invalidate(
       Long storeId, String orderId, Long attributionId, String reason, long actorId) {
-    requireScopedOrder(storeId, orderId);
+    // 受注を押さえてから帰属記録を読む。重なった二つ目は待った後に無効化済みの記録を読み、
+    // 順に実行したときと同じ答えになる。押さえずに読むと、帰属記録の版で負けて 412 に化ける。
+    lockScopedOrder(storeId, orderId);
     OrderAttribution attribution =
         latestAttribution(storeId, orderId)
             .filter(row -> row.getStatus() == OrderAttributionStatus.ACTIVE)
@@ -128,10 +129,7 @@ public class OrderAttributionService {
   public String reissueReceiptToken(Long storeId, String orderId, long actorId) {
     // 受注を押さえて並行する再発行と直列化する。トークンが 1 本も無い受注（完了時に会員へ帰属した受注）は
     // 押さえる行が下に無いため、ここだけが直列化点になる。
-    Order order =
-        orderRepository
-            .findByIdAndStoreIdForUpdate(orderId, storeId)
-            .orElseThrow(() -> new NotFoundException("注文が見つかりません: " + orderId));
+    Order order = lockScopedOrder(storeId, orderId);
     order.requireReceiptReissuable();
     // トークン行を先に押さえてから帰属記録を読む。順序を入れ替えると、在途の申領が commit する前に読んだ
     // 「帰属していない」という観測のまま発行してしまい、有効な帰属と申領できる伝票が並ぶ。
@@ -191,6 +189,13 @@ public class OrderAttributionService {
   private Order requireScopedOrder(Long storeId, String orderId) {
     return orderRepository
         .findByIdAndStoreId(orderId, storeId)
+        .orElseThrow(() -> new NotFoundException("注文が見つかりません: " + orderId));
+  }
+
+  /** {@link #requireScopedOrder} と同じ判定で、受注に紐づく行を書き換える間だけ受注を押さえて引く。 */
+  private Order lockScopedOrder(Long storeId, String orderId) {
+    return orderRepository
+        .findByIdAndStoreIdForUpdate(orderId, storeId)
         .orElseThrow(() -> new NotFoundException("注文が見つかりません: " + orderId));
   }
 
