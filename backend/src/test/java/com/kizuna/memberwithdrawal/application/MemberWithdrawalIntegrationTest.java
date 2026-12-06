@@ -612,36 +612,15 @@ class MemberWithdrawalIntegrationTest {
    */
   private void withdrawWhileAPasswordChangeIsUncommitted(MemberFixture member, Runnable withdrawal)
       throws Exception {
-    var probe = new RowLockProbe(jdbc, tx);
-    var changed = new CountDownLatch(1);
-    var commit = new CountDownLatch(1);
-    var pool = Executors.newFixedThreadPool(2);
-    try {
-      var change =
-          pool.submit(
-              () ->
-                  tx.executeWithoutResult(
-                      status -> {
-                        jdbc.update(
-                            "update t_users set password=?, credential_version=credential_version+1, version=version+1 where id=?",
-                            HASH,
-                            member.userId);
-                        changed.countDown();
-                        await(commit);
-                      }));
-      assertThat(changed.await(10, TimeUnit.SECONDS)).isTrue();
-      var withdrawing = pool.submit(withdrawal);
-      try {
-        assertThat(probe.awaitBlockedStatement()).contains("t_users");
-      } finally {
-        commit.countDown();
-      }
-      change.get(10, TimeUnit.SECONDS);
-      withdrawing.get(10, TimeUnit.SECONDS);
-    } finally {
-      commit.countDown();
-      pool.shutdownNow();
-    }
+    String blocked =
+        blockedStatementWhileUncommitted(
+            () ->
+                jdbc.update(
+                    "update t_users set password=?, credential_version=credential_version+1, version=version+1 where id=?",
+                    HASH,
+                    member.userId),
+            withdrawal);
+    assertThat(blocked).contains("t_users");
     assertThat(
             jdbc.queryForMap(
                 "select enabled, withdrawn_at is not null as withdrawn, credential_version from t_users where id=?",
@@ -685,40 +664,18 @@ class MemberWithdrawalIntegrationTest {
     String storeLink = link(store, customer, member);
     String otherLink = link(otherStore, customer(otherStore), member);
     var links = context.getBean(CustomerMemberLinkService.class);
-    var probe = new RowLockProbe(jdbc, tx);
     var storeReleasedAt = new AtomicReference<Object>();
-    var released = new CountDownLatch(1);
-    var commit = new CountDownLatch(1);
-    var pool = Executors.newFixedThreadPool(2);
-    String blocked;
-    try {
-      var release =
-          pool.submit(
-              () ->
-                  tx.executeWithoutResult(
-                      status -> {
-                        links.unlink(store, customer, storeLink, "店舗からの解除", staff);
-                        storeReleasedAt.set(
-                            jdbc.queryForObject(
-                                "select released_at from t_customer_member_links where id=?",
-                                Object.class,
-                                storeLink));
-                        released.countDown();
-                        await(commit);
-                      }));
-      assertThat(released.await(10, TimeUnit.SECONDS)).isTrue();
-      var withdrawing = pool.submit(withdrawal);
-      try {
-        blocked = probe.awaitBlockedStatement();
-      } finally {
-        commit.countDown();
-      }
-      release.get(10, TimeUnit.SECONDS);
-      withdrawing.get(10, TimeUnit.SECONDS);
-    } finally {
-      commit.countDown();
-      pool.shutdownNow();
-    }
+    String blocked =
+        blockedStatementWhileUncommitted(
+            () -> {
+              links.unlink(store, customer, storeLink, "店舗からの解除", staff);
+              storeReleasedAt.set(
+                  jdbc.queryForObject(
+                      "select released_at from t_customer_member_links where id=?",
+                      Object.class,
+                      storeLink));
+            },
+            withdrawal);
     assertThat(blocked)
         .as("書く時ではなく読む時に待つ")
         .startsWith("select")
@@ -756,6 +713,40 @@ class MemberWithdrawalIntegrationTest {
                 otherLink))
         .containsEntry("released_by", withdrawalActor)
         .containsEntry("release_reason", "会員退会");
+  }
+
+  /** 先行する取引を未確定のまま握って退会を始め、退会が行ロックで待った文を返す。待ちを見届けてから先行を確定させる。 */
+  private String blockedStatementWhileUncommitted(Runnable preceding, Runnable withdrawal)
+      throws Exception {
+    var probe = new RowLockProbe(jdbc, tx);
+    var held = new CountDownLatch(1);
+    var commit = new CountDownLatch(1);
+    var pool = Executors.newFixedThreadPool(2);
+    try {
+      var first =
+          pool.submit(
+              () ->
+                  tx.executeWithoutResult(
+                      status -> {
+                        preceding.run();
+                        held.countDown();
+                        await(commit);
+                      }));
+      assertThat(held.await(10, TimeUnit.SECONDS)).isTrue();
+      var withdrawing = pool.submit(withdrawal);
+      String blocked;
+      try {
+        blocked = probe.awaitBlockedStatement();
+      } finally {
+        commit.countDown();
+      }
+      first.get(10, TimeUnit.SECONDS);
+      withdrawing.get(10, TimeUnit.SECONDS);
+      return blocked;
+    } finally {
+      commit.countDown();
+      pool.shutdownNow();
+    }
   }
 
   private static void await(CountDownLatch latch) {
