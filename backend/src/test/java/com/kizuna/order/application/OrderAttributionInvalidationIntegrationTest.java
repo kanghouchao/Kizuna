@@ -11,40 +11,31 @@ import com.kizuna.order.infrastructure.ReceiptTokenGenerator;
 import com.kizuna.shared.exception.CommonExceptionHandler;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
-import com.kizuna.shared.persistence.IntegrationTestDatabase;
+import com.kizuna.shared.persistence.LiquibaseSchemaJpaConfig;
 import com.kizuna.shared.persistence.RowLockProbe;
 import com.kizuna.store.StoreShortNames;
 import com.kizuna.user.application.BusinessAudit;
 import com.kizuna.user.domain.UserRepository;
-import jakarta.persistence.EntityManagerFactory;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
-import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.orm.jpa.JpaTransactionManager;
-import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
-import org.springframework.orm.jpa.hibernate.SpringBeanContainer;
-import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -223,42 +214,10 @@ class OrderAttributionInvalidationIntegrationTest {
         AuditEventRepository.class
       })
   @Import({OrderAttributionService.class, BusinessAudit.class, AuditWriter.class})
-  static class Config {
-    @Bean
-    DataSource dataSource() {
-      return IntegrationTestDatabase.dataSource(OrderAttributionInvalidationIntegrationTest.class);
-    }
-
-    @Bean
-    SpringLiquibase liquibase(DataSource source) {
-      var migration = new SpringLiquibase();
-      migration.setDataSource(source);
-      migration.setChangeLog("classpath:db/changelog/db.changelog-master.yaml");
-      return migration;
-    }
-
-    @Bean
-    @DependsOn("liquibase")
-    LocalContainerEntityManagerFactoryBean entityManagerFactory(
-        DataSource source, ConfigurableListableBeanFactory beans) {
-      var factory = new LocalContainerEntityManagerFactoryBean();
-      factory.setDataSource(source);
-      factory.setPackagesToScan("com.kizuna");
-      factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
-      factory.setJpaPropertyMap(
-          Map.of(
-              "hibernate.resource.beans.container",
-              new SpringBeanContainer(beans),
-              "hibernate.hbm2ddl.auto",
-              "validate",
-              "hibernate.physical_naming_strategy",
-              "org.hibernate.boot.model.naming.PhysicalNamingStrategySnakeCaseImpl"));
-      return factory;
-    }
-
-    @Bean
-    PlatformTransactionManager transactionManager(EntityManagerFactory factory) {
-      return new JpaTransactionManager(factory);
+  static class Config extends LiquibaseSchemaJpaConfig {
+    @Override
+    protected Class<?> owner() {
+      return OrderAttributionInvalidationIntegrationTest.class;
     }
 
     @Bean
