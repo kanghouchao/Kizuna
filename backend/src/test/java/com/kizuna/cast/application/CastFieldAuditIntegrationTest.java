@@ -480,6 +480,23 @@ class CastFieldAuditIntegrationTest {
   }
 
   @Test
+  void deletionLeavesAnotherStoresPublicValueUnderTheSameKey() {
+    String ownDefinition = definition("public-key", true);
+    String ownCast = cast(Map.of("public-key", "秘密の自店値"));
+    actingStore = store();
+    definition("public-key", true);
+    String foreignCast = cast(Map.of("public-key", "秘密の他店値"));
+    var foreignBefore = stored(foreignCast);
+    actingStore = storeId;
+
+    fields.delete(storeId, ownDefinition, ordinaryId);
+
+    assertThat(stored(ownCast)).containsEntry("public_values", "{}");
+    assertThat(foreignBefore.get("public_values")).asString().contains("秘密の他店値");
+    assertThat(stored(foreignCast)).isEqualTo(foreignBefore);
+  }
+
+  @Test
   void rejectedDuplicateCapacityAndVisibilityChangesLeaveNoAudit() {
     String id = definition("private-key", false);
     long count = count("t_audit_events");
