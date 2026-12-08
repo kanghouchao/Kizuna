@@ -1,7 +1,13 @@
 'use client';
 
 import { startTransition, useRef, useState } from 'react';
-import { isConflict, isForbidden, isNotFound, isPreconditionFailed } from '../apiError';
+import {
+  isConflict,
+  isForbidden,
+  isNotFound,
+  isPreconditionFailed,
+  type FieldErrorTarget,
+} from '../apiError';
 import { announceFailure, useWrite } from './useWrite';
 
 /** 失敗の種類。画面は状態コードを自分で見分けず、これで案内と表示を選ぶ。 */
@@ -19,6 +25,8 @@ interface VersionedWriteOptions<R> {
   onSuccess?: (result: R) => unknown;
   /** 競合の標識・404 の取り直しの後に呼ぶ、失敗の反映。busy の残り方は useWrite に従う */
   onFailure?: (error: unknown, kind: WriteFailure) => unknown;
+  /** useWrite と同じ。欄に誤りを出せた失敗は 'failed' で、競合を立てない。 */
+  form?: FieldErrorTarget;
 }
 
 const failureKind = (error: unknown): WriteFailure => {
@@ -30,8 +38,8 @@ const failureKind = (error: unknown): WriteFailure => {
 /**
  * version を往復する書き込みのライフサイクル。412（If-Match の版が古い）と、版を本文で送るモジュールの
  * 409 は「表示中の対象が古いかもしれない」合図で、競合フラグを立て、取り直す（reload）まで次を送らない。
- * 409 は業務上の競合でも返り区別できないが、取り直しはどちらでも安全なので区別しない。404 は即座に
- * 取り直す。useOperation の 409（受領内容の不一致）は確定した結果で取り直さない。別物として扱う。
+ * form の欄に誤りを出せた 409（値の重複等）は対象が古い合図ではないので除く。404 は即座に取り直す。
+ * useOperation の 409（受領内容の不一致）は確定した結果で取り直さない。別物として扱う。
  */
 export function useVersionedWrite<T = void>(reloadTarget: () => T | Promise<T>) {
   const conflictRef = useRef(false);
@@ -46,9 +54,10 @@ export function useVersionedWrite<T = void>(reloadTarget: () => T | Promise<T>) 
 
   const write = async <R>(
     send: () => Promise<R>,
-    { success, failure, onSuccess, onFailure }: VersionedWriteOptions<R>
+    { success, failure, onSuccess, onFailure, form }: VersionedWriteOptions<R>
   ): Promise<WriteOutcome> => {
     if (conflictRef.current) return 'refused';
+    // 欄に誤りを出せた失敗では failure が呼ばれず、種類は failed のまま残る
     let failedAs: WriteFailure = 'failed';
     const outcome = await base.write(send, {
       success,
@@ -60,6 +69,7 @@ export function useVersionedWrite<T = void>(reloadTarget: () => T | Promise<T>) 
         );
       },
       onSuccess,
+      form,
       onFailure: async error => {
         if (failedAs === 'conflict') {
           // busy が戻るのと同じ描画で競合を見せる。先に見せると、押しても送信中として捨てられる案内が出る

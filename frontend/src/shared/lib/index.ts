@@ -8,6 +8,7 @@ export {
   withNext,
 } from './navigation';
 export {
+  applyFieldErrors,
   ClientDataError,
   getApiErrorMessage,
   isConflict,
@@ -17,6 +18,7 @@ export {
   isNotFound,
   requireId,
 } from './apiError';
+export type { FieldErrorTarget } from './apiError';
 export { useManagedList } from './hooks/useManagedList';
 export { useListPage } from './hooks/useListPage';
 export { useResource } from './hooks/useResource';

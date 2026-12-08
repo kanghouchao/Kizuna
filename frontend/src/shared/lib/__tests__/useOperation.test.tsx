@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { notify } from '@/shared/notify';
+import type { ErrorOption, FieldError } from 'react-hook-form';
 import { useOperation, useOperationRevision } from '../hooks/useOperation';
 import {
   memoryOperationStore,
@@ -20,6 +21,34 @@ const fail = (status?: number) =>
   Object.assign(new Error('failed'), status === undefined ? {} : { response: { status } });
 const failure = '結果を確認できません';
 const quiet = { failure };
+
+// 欄を持つ path だけが誤りに ref を残す、react-hook-form の useForm と同じ振る舞いの写す先
+const formWith = (...fields: string[]) => {
+  const errors: Record<string, FieldError> = {};
+  return {
+    errors,
+    setError: (name: string, error: ErrorOption) => {
+      errors[name] = {
+        type: error.type ?? 'server',
+        message: error.message,
+        ref: fields.includes(name) ? { name } : undefined,
+      };
+    },
+    getFieldState: (name: string) => ({ error: errors[name] }),
+    clearErrors: (name: string) => {
+      delete errors[name];
+    },
+  };
+};
+const duplicate = (field: string) => ({
+  response: {
+    status: 409,
+    data: {
+      error: '同じ名前が既に登録されています',
+      details: { [field]: '同じ名前が既に登録されています' },
+    },
+  },
+});
 
 function deferred<T = void>() {
   let resolve: (value: T) => void = () => {};
@@ -156,6 +185,19 @@ it('失敗は既定の文言で案内し、エラーを onFailure へ渡す', as
   expect(notify.error).toHaveBeenCalledWith(failure);
   expect(notify.success).not.toHaveBeenCalled();
   expect(onSuccess).not.toHaveBeenCalled();
+  expect(onFailure).toHaveBeenCalledWith(error);
+});
+
+it('form の欄に details を出せた失敗は案内を出さず、onFailure を呼ぶ', async () => {
+  const { send, current } = setup();
+  const error = duplicate('name');
+  send.mockRejectedValueOnce(error);
+  const form = formWith('name');
+  const onFailure = jest.fn();
+  const outcome = await attempt(() => current().start({ amount: 1 }, { failure, onFailure, form }));
+  expect(outcome).toBe('failed');
+  expect(form.errors.name?.message).toBe('同じ名前が既に登録されています');
+  expect(notify.error).not.toHaveBeenCalled();
   expect(onFailure).toHaveBeenCalledWith(error);
 });
 

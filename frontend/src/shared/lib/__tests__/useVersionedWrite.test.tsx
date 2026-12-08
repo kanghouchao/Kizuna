@@ -2,6 +2,7 @@ import { startTransition } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { notify } from '@/shared/notify';
 import { useResource, useVersionedWrite } from '@/shared/lib';
+import type { ErrorOption, FieldError } from 'react-hook-form';
 
 jest.mock('@/shared/notify', () => ({
   notify: { success: jest.fn(), error: jest.fn(), warning: jest.fn() },
@@ -10,6 +11,34 @@ jest.mock('@/shared/notify', () => ({
 const messages = { success: '保存しました', failure: '保存に失敗しました' };
 const rejectWith = (status: number, error?: string) => () =>
   Promise.reject({ response: { status, data: error ? { error } : {} } });
+
+// 欄を持つ path だけが誤りに ref を残す、react-hook-form の useForm と同じ振る舞いの写す先
+const formWith = (...fields: string[]) => {
+  const errors: Record<string, FieldError> = {};
+  return {
+    errors,
+    setError: (name: string, error: ErrorOption) => {
+      errors[name] = {
+        type: error.type ?? 'server',
+        message: error.message,
+        ref: fields.includes(name) ? { name } : undefined,
+      };
+    },
+    getFieldState: (name: string) => ({ error: errors[name] }),
+    clearErrors: (name: string) => {
+      delete errors[name];
+    },
+  };
+};
+const duplicate = (field: string) => ({
+  response: {
+    status: 409,
+    data: {
+      error: '同じ名前が既に登録されています',
+      details: { [field]: '同じ名前が既に登録されています' },
+    },
+  },
+});
 
 const setup = () => {
   const reloadTarget = jest.fn(async () => {});
@@ -364,5 +393,51 @@ describe('useVersionedWrite', () => {
       await pending;
     });
     expect(result.current.busy).toBe(false);
+  });
+
+  it('form の欄に details を出せた 409 は failed で、競合を立てず取り直さず、次を送る', async () => {
+    const { result, reloadTarget } = setup();
+    const form = formWith('name');
+    const onFailure = jest.fn();
+    const error = duplicate('name');
+
+    let outcome;
+    await act(async () => {
+      outcome = await result.current.write(() => Promise.reject(error), {
+        ...messages,
+        onFailure,
+        form,
+      });
+    });
+
+    expect(outcome).toBe('failed');
+    expect(result.current.conflict).toBe(false);
+    expect(reloadTarget).not.toHaveBeenCalled();
+    expect(notify.error).not.toHaveBeenCalled();
+    expect(onFailure).toHaveBeenCalledWith(error, 'failed');
+    expect(form.errors.name?.message).toBe('同じ名前が既に登録されています');
+
+    const send = jest.fn(async () => null);
+    await act(async () => {
+      outcome = await result.current.write(send, { ...messages, form });
+    });
+    expect(outcome).toBe('success');
+  });
+
+  it('form に欄の無い details の 409 は今までどおり競合を立てる', async () => {
+    const { result } = setup();
+    const form = formWith('name');
+
+    let outcome;
+    await act(async () => {
+      outcome = await result.current.write(() => Promise.reject(duplicate('code')), {
+        ...messages,
+        form,
+      });
+    });
+
+    expect(outcome).toBe('conflict');
+    expect(result.current.conflict).toBe(true);
+    expect(notify.error).toHaveBeenCalledWith('同じ名前が既に登録されています');
   });
 });

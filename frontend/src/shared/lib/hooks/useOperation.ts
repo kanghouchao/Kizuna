@@ -144,7 +144,7 @@ export function useOperation<P, R>(
 
   const run = async (
     created: { payload: P } | undefined,
-    { success, failure, onSuccess, onFailure }: WriteOptions<R>
+    { success, failure, onSuccess, onFailure, form }: WriteOptions<R>
   ): Promise<'success' | 'failed' | 'refused'> => {
     // execute が送らなかったことは失敗として受けて黙らせる。成功として受けると成功の案内が出る
     let refused = false;
@@ -161,6 +161,7 @@ export function useOperation<P, R>(
           if (!refused) announceFailure(failure, error);
         },
         onSuccess,
+        form,
         onFailure: onFailure && (error => (refused ? undefined : onFailure(error))),
       }
     );

@@ -3,6 +3,7 @@
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { MEDIUM_NAME_MAX, type MediumSummary } from '@/entities/medium';
+import type { FieldErrorTarget } from '@/shared/lib';
 import {
   Button,
   Dialog,
@@ -30,8 +31,8 @@ interface MediumNameModalProps {
   versionPending: boolean;
   busy: boolean;
   onClose: () => void;
-  /** 前後の空白を除いた名前を渡す。閉じるかどうかは呼び出し側が決める。 */
-  onSubmit: (name: string) => Promise<void>;
+  /** 前後の空白を除いた名前と、応答の誤りを欄に出す先を渡す。閉じるかどうかは呼び出し側が決める。 */
+  onSubmit: (name: string, form: FieldErrorTarget) => Promise<void>;
 }
 
 const NAME_REQUIRED = '媒体名を入力してください';
@@ -70,7 +71,10 @@ export function MediumNameModal({
           form={
             gone
               ? undefined
-              : { onSubmit: handleSubmit(({ name }) => onSubmit(name.trim())), noValidate: true }
+              : {
+                  onSubmit: handleSubmit(({ name }) => onSubmit(name.trim(), form)),
+                  noValidate: true,
+                }
           }
           footer={
             gone ? (

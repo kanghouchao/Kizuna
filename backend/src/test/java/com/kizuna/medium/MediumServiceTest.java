@@ -2,6 +2,7 @@ package com.kizuna.medium;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -15,15 +16,19 @@ import com.kizuna.medium.domain.Medium;
 import com.kizuna.medium.domain.MediumRepository;
 import com.kizuna.medium.domain.MediumStatus;
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.user.application.BusinessAudit;
+import java.util.List;
 import java.util.Optional;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class MediumServiceTest {
+  private static final String DUPLICATE = "同じ名前の媒体が既に登録されています";
   MediumRepository media = mock(MediumRepository.class);
   BusinessAudit audit = mock(BusinessAudit.class);
   MediumService service = new MediumService(media, audit);
@@ -43,6 +48,47 @@ class MediumServiceTest {
     assertThatThrownBy(() -> service.delete(7L, 9L, "m1", 0L))
         .isInstanceOf(ConflictException.class)
         .hasMessage("記録から参照されている媒体は削除できません。使わない場合は停止してください");
+    verifyNoInteractions(audit);
+  }
+
+  @Test
+  void aNameAlreadyInTheStoreIsADuplicateOfTheNameFieldOnCreateAndRename() {
+    when(media.existsByStoreIdAndName(7L, "使用中")).thenReturn(true);
+    when(media.findByIdAndStoreId("m1", 7L))
+        .thenReturn(Optional.of(medium(MediumStatus.ACTIVE, 0L)));
+
+    for (ThrowingCallable call :
+        List.<ThrowingCallable>of(
+            () -> service.create(7L, 9L, " 使用中 "), () -> service.rename(7L, 9L, "m1", "使用中", 0L))) {
+      assertThatThrownBy(call)
+          .isInstanceOfSatisfying(
+              DuplicateValueException.class,
+              e -> assertThat(e.details()).containsExactly(entry("name", DUPLICATE)))
+          .hasMessage(DUPLICATE);
+    }
+    verify(media, never()).saveAndFlush(any());
+    verify(media, never()).flush();
+    verifyNoInteractions(audit);
+  }
+
+  @Test
+  void aNameLosingTheUniqueConstraintIsTheSameDuplicateOnCreateAndRename() {
+    var violation =
+        new DataIntegrityViolationException(
+            "uq", new ConstraintViolationException("uq", null, "uq_t_media_store_name"));
+    when(media.saveAndFlush(any())).thenThrow(violation);
+    doThrow(violation).when(media).flush();
+    when(media.findByIdAndStoreId("m1", 7L))
+        .thenReturn(Optional.of(medium(MediumStatus.ACTIVE, 0L)));
+
+    for (ThrowingCallable call :
+        List.<ThrowingCallable>of(
+            () -> service.create(7L, 9L, "同時"), () -> service.rename(7L, 9L, "m1", "同時", 0L))) {
+      assertThatThrownBy(call)
+          .isInstanceOfSatisfying(
+              DuplicateValueException.class,
+              e -> assertThat(e.details()).containsExactly(entry("name", DUPLICATE)));
+    }
     verifyNoInteractions(audit);
   }
 
