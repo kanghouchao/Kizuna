@@ -2,6 +2,7 @@ package com.kizuna.cast.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -12,6 +13,7 @@ import com.kizuna.cast.domain.CastFieldDefinition;
 import com.kizuna.cast.domain.CastFieldDefinitionPatch;
 import com.kizuna.cast.domain.CastFieldDefinitionRepository;
 import com.kizuna.cast.domain.CastProfileRepository;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.store.domain.StoreRepository;
@@ -87,12 +89,16 @@ class CastFieldDefinitionServiceTest {
   }
 
   @Test
-  void create_rejectsDuplicateKeyWith400() {
+  void create_rejectsAKeyAlreadyInTheStoreAsADuplicateOfTheKeyField() {
     when(repository.existsByStoreIdAndKey(STORE_ID, "blood_type")).thenReturn(true);
 
     assertThatThrownBy(() -> service.create(STORE_ID, createRequest("blood_type", "血液型"), 9L))
-        .isInstanceOf(ServiceException.class)
-        .hasMessageContaining("既に登録されています");
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e ->
+                assertThat(e.details())
+                    .containsExactly(entry("key", "このキーは既に登録されています: blood_type")))
+        .hasMessage("このキーは既に登録されています: blood_type");
 
     verify(repository, never()).saveAndFlush(any());
   }

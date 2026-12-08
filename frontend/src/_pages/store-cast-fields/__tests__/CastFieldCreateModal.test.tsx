@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CastFieldCreateModal } from '../ui/CastFieldCreateModal';
 import { castFieldDefinitionApi } from '@/entities/cast';
+import { notify } from '@/shared/notify';
 
 jest.mock('@/entities/cast', () => ({
   castFieldDefinitionApi: {
@@ -113,5 +114,37 @@ describe('カスタムフィールド定義の新規作成モーダルの送信�
 
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(mockedApi.create).not.toHaveBeenCalled();
+  });
+
+  it('key の重複（409）は key の欄に出し、閉じずに入力を残して送り直させること', async () => {
+    const DUPLICATE = 'このキーは既に登録されています: blood_type';
+    mockedApi.create.mockRejectedValueOnce({
+      response: { status: 409, data: { error: DUPLICATE, details: { key: DUPLICATE } } },
+    });
+    const onClose = jest.fn();
+    const onCreated = jest.fn();
+    render(<CastFieldCreateModal open onClose={onClose} onCreated={onCreated} />);
+
+    fireEvent.change(screen.getByLabelText('key'), { target: { value: 'blood_type' } });
+    fireEvent.change(screen.getByLabelText('label'), { target: { value: '血液型' } });
+    fireEvent.click(screen.getByRole('button', { name: '追加する' }));
+
+    const key = screen.getByLabelText('key');
+    await waitFor(() =>
+      expect(key).toHaveAccessibleDescription(expect.stringContaining(DUPLICATE))
+    );
+    expect(key).toHaveAttribute('aria-invalid', 'true');
+    expect(key).toHaveValue('blood_type');
+    expect(screen.getByLabelText('label')).toHaveValue('血液型');
+    expect(await screen.findByRole('button', { name: '追加する' })).toBeEnabled();
+    expect(notify.error).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.change(key, { target: { value: 'blood_group' } });
+    fireEvent.click(screen.getByRole('button', { name: '追加する' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(mockedApi.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ key: 'blood_group' })
+    );
   });
 });

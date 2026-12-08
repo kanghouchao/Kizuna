@@ -8,7 +8,7 @@ import {
   type GrantableRoleResponse,
   type RoleSummaryResponse,
 } from '@/entities/user';
-import { useManagedList } from '@/shared/lib';
+import { type FieldErrorTarget, useManagedList } from '@/shared/lib';
 import {
   Badge,
   Button,
@@ -53,8 +53,8 @@ interface GrantFormProps<T extends GrantFormValues> {
   busy?: boolean;
   /** 競合中など、送信中ではないが保存を受け付けない間は true。 */
   locked?: boolean;
-  /** 保存処理。失敗の通知は呼び出し側が行う。 */
-  onSubmit: (values: T) => Promise<void>;
+  /** 保存処理。応答の誤りを欄に出す先も渡す。失敗の通知は呼び出し側が行う。 */
+  onSubmit: (values: T, form: FieldErrorTarget) => Promise<void>;
 }
 
 /** 授権の作成・編集に共通のフォーム（本人の欄 + ロール + 店舗集合 + この設定の結果）。 */
@@ -120,7 +120,11 @@ export function GrantForm<T extends GrantFormValues>({
   return (
     <Form {...form}>
       {/* noValidate: 原生制約が先に止めると我々の文言が描かれない。執行は各 rules が担う */}
-      <form onSubmit={event => void handleSubmit(onSubmit)(event)} noValidate className="space-y-6">
+      <form
+        onSubmit={event => void handleSubmit(values => onSubmit(values, form))(event)}
+        noValidate
+        className="space-y-6"
+      >
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
           <div className="min-w-0 space-y-6">
             {!editing && profile && (

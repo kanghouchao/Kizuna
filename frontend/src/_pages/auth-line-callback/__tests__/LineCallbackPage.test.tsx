@@ -4,6 +4,7 @@ import LineCallbackPage from '../ui/LineCallbackPage';
 import { authApi, lineApi } from '@/entities/user';
 import { completeLogin } from '@/features/login';
 import { endSession, getSessionUserId } from '@/shared/api';
+import { notify } from '@/shared/notify';
 
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
@@ -196,6 +197,61 @@ describe('LineCallbackPage', () => {
 
       await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/member/receipts#tok3n'));
       expect(mockedComplete).toHaveBeenCalledWith(response, '/member/receipts#tok3n');
+    });
+
+    const arriveAtRegistration = async () => {
+      arriveAt('?code=auth-code&state=s1', { state: 's1', verifier: 'v1', intent: 'login' });
+      mockedLineApi.login.mockResolvedValue({
+        registered: false,
+        registration_ticket: 'ticket-1',
+        display_name: 'LINE太郎',
+      });
+      render(<LineCallbackPage />);
+      const email = await screen.findByLabelText('メールアドレス');
+      fireEvent.change(email, { target: { value: 'member@kizuna.test' } });
+      fireEvent.click(screen.getByLabelText('利用規約およびプライバシーポリシーに同意します'));
+      fireEvent.click(screen.getByRole('button', { name: '登録する' }));
+      return email;
+    };
+
+    it('メールアドレスの重複（409）はその欄に出し、同じチケットで入力を直して送り直させる', async () => {
+      const DUPLICATE = 'このメールアドレスは既に登録されています。ログインしてご利用ください';
+      mockedLineApi.register.mockRejectedValueOnce({
+        response: { status: 409, data: { error: DUPLICATE, details: { email: DUPLICATE } } },
+      });
+
+      const email = await arriveAtRegistration();
+
+      await waitFor(() => expect(email).toHaveAccessibleDescription(DUPLICATE));
+      expect(email).toHaveAttribute('aria-invalid', 'true');
+      expect(email).toHaveValue('member@kizuna.test');
+      expect(screen.getByLabelText('表示名')).toHaveValue('LINE太郎');
+      await waitFor(() => expect(screen.getByRole('button', { name: '登録する' })).toBeEnabled());
+      expect(notify.error).not.toHaveBeenCalled();
+
+      mockedLineApi.register.mockRejectedValueOnce({ response: { status: 500 } });
+      fireEvent.change(email, { target: { value: 'other@kizuna.test' } });
+      fireEvent.click(screen.getByRole('button', { name: '登録する' }));
+      await waitFor(() =>
+        expect(mockedLineApi.register).toHaveBeenLastCalledWith({
+          registration_ticket: 'ticket-1',
+          display_name: 'LINE太郎',
+          email: 'other@kizuna.test',
+        })
+      );
+    });
+
+    it('欄を名指さない 409（LINE アカウントが連携済み）はサーバーの文言を案内に出す', async () => {
+      const TAKEN = 'この LINE アカウントは既に別の身分と連携済みです';
+      mockedLineApi.register.mockRejectedValueOnce({
+        response: { status: 409, data: { error: TAKEN } },
+      });
+
+      const email = await arriveAtRegistration();
+
+      await waitFor(() => expect(notify.error).toHaveBeenCalledWith(TAKEN));
+      expect(email).not.toHaveAttribute('aria-invalid', 'true');
+      expect(email).toHaveValue('member@kizuna.test');
     });
 
     it('同意チェックが無ければ登録を送らない', async () => {

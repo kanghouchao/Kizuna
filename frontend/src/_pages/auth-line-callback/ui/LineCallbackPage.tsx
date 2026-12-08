@@ -8,6 +8,7 @@ import { LineAuthorizationRequest, authApi, lineApi } from '@/entities/user';
 import { completeLogin } from '@/features/login';
 import {
   consumeLineAuthorization,
+  type FieldErrorTarget,
   getApiErrorMessage,
   lineCallbackRedirectUri,
   type LineLinkReturn,
@@ -148,11 +149,12 @@ export default function LineCallbackPage() {
     return landSession('member', issued.refresh_expires_at, next);
   };
 
-  const submitRegistration = async (values: LineRegisterValues) => {
+  const submitRegistration = async (values: LineRegisterValues, form: FieldErrorTarget) => {
     await write(() => registerMember(values), {
       failure: '会員登録に失敗しました',
       // 消費済みのコールバック URL と使用済みフォームを履歴に残さない
       onSuccess: landing => router.replace(landing),
+      form,
     });
   };
 

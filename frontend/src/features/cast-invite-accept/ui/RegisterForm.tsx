@@ -20,13 +20,14 @@ interface RegisterFormValues {
 
 /** 招待の新規登録受諾フォーム（email/password/表示名の3項目のみ。裁定7）。 */
 export function RegisterForm({ token, initialDisplayName, onSuccess, onBack }: RegisterFormProps) {
+  const form = useForm<RegisterFormValues>({
+    defaultValues: { email: '', password: '', display_name: initialDisplayName },
+  });
   const {
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<RegisterFormValues>({
-    defaultValues: { email: '', password: '', display_name: initialDisplayName },
-  });
+  } = form;
 
   const { busy, write } = useWrite();
 
@@ -34,7 +35,7 @@ export function RegisterForm({ token, initialDisplayName, onSuccess, onBack }: R
     // 完了の通知は送信に含める。「戻る」でこのフォームが外れた後は反映が呼ばれず、受諾だけ成立して画面が進まない
     await write(
       async () => onSuccess(await castInvitationAcceptanceApi.acceptAsNewUser(token, values)),
-      { failure: '登録に失敗しました' }
+      { failure: '登録に失敗しました', form }
     );
   };
 

@@ -2,9 +2,9 @@ package com.kizuna.user.application;
 
 import com.kizuna.shared.config.AppProperties;
 import com.kizuna.shared.exception.DbConstraint;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.exception.NotFoundException;
-import com.kizuna.user.domain.DuplicateStaffEmailException;
 import com.kizuna.user.domain.Role;
 import com.kizuna.user.domain.RoleRepository;
 import com.kizuna.user.domain.SystemRole;
@@ -90,12 +90,12 @@ public class InitialSetupService {
     return userRepository.existsByUserType(UserType.STAFF);
   }
 
-  /** STAFF が居なくても CAST / MEMBER の行や並行登録とメールアドレスが重複しうる。従業員作成と同じ 400 に写像する。 */
+  /** STAFF が居なくても CAST / MEMBER の行や並行登録とメールアドレスが重複しうる。従業員作成と同じ email 欄の重複に写像する。 */
   private User save(User user) {
     return IntegrityViolations.translateOnFailure(
         () -> userRepository.saveAndFlush(user),
         Map.of(
             DbConstraint.UQ_T_USERS_EMAIL,
-            () -> new DuplicateStaffEmailException("このメールアドレスは既に登録されています")));
+            () -> new DuplicateValueException("email", "このメールアドレスは既に登録されています")));
   }
 }

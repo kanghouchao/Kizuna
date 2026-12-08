@@ -2,6 +2,7 @@ package com.kizuna.user.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -12,6 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.user.domain.LastRoleManageHolderException;
@@ -49,6 +51,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 @ExtendWith(MockitoExtension.class)
 class RoleServiceTest {
 
+  private static final String DUPLICATE_NAME = "このロール名は既に使われています";
   private static final long ORDER_MANAGE_ID = 1L;
   private static final long CUSTOMER_MANAGE_ID = 2L;
   private static final long ROLE_MANAGE_ID = 3L;
@@ -208,21 +211,43 @@ class RoleServiceTest {
   }
 
   @Test
-  void create_duplicateName_convertsUniqueViolationToServiceException() {
+  void create_nameLosingTheUniqueConstraint_isADuplicateOfTheNameField() {
     when(permissionRepository.findByCodeIn(Set.of("ORDER_MANAGE")))
         .thenReturn(List.of(permission(ORDER_MANAGE_ID, PermissionCode.ORDER_MANAGE)));
-    when(roleRepository.saveAndFlush(any()))
-        .thenThrow(
-            new DataIntegrityViolationException(
-                "save failed",
-                new ConstraintViolationException(
-                    "save failed",
-                    new SQLException("duplicate key value violates unique constraint"),
-                    "uq_t_roles_name")));
+    when(roleRepository.saveAndFlush(any())).thenThrow(roleNameViolation());
 
     assertThatThrownBy(() -> service.create(9L, createCommand("店長", Set.of("ORDER_MANAGE"))))
-        .isInstanceOf(ServiceException.class)
-        .hasMessageContaining("ロール名");
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e -> assertThat(e.details()).containsExactly(entry("name", DUPLICATE_NAME)))
+        .hasMessage(DUPLICATE_NAME);
+    verifyNoInteractions(businessAudit);
+  }
+
+  @Test
+  void update_nameLosingTheUniqueConstraint_isADuplicateOfTheNameField() {
+    Role existing = role(7L, "受付", false, Set.of(ORDER_MANAGE_ID));
+    when(permissionRepository.findByCodeIn(Set.of("ORDER_MANAGE")))
+        .thenReturn(List.of(permission(ORDER_MANAGE_ID, PermissionCode.ORDER_MANAGE)));
+    when(roleRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(existing));
+    when(roleRepository.saveAndFlush(existing)).thenThrow(roleNameViolation());
+
+    assertThatThrownBy(
+            () -> service.update(9L, 7L, updateCommand("店長", Set.of("ORDER_MANAGE"), 0L)))
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e -> assertThat(e.details()).containsExactly(entry("name", DUPLICATE_NAME)))
+        .hasMessage(DUPLICATE_NAME);
+    verifyNoInteractions(businessAudit);
+  }
+
+  private static DataIntegrityViolationException roleNameViolation() {
+    return new DataIntegrityViolationException(
+        "save failed",
+        new ConstraintViolationException(
+            "save failed",
+            new SQLException("duplicate key value violates unique constraint"),
+            "uq_t_roles_name"));
   }
 
   @Test

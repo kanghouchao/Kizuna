@@ -2,6 +2,7 @@ package com.kizuna.store.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -11,6 +12,7 @@ import static org.mockito.Mockito.when;
 import com.kizuna.point.application.PointLedgerService;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DbConstraint;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.storescope.StoreScope;
@@ -59,6 +61,8 @@ class StoreRegistryServiceTest {
 
   private static final StoreScope ALL = new StoreScope(Set.of(1L, 2L, 99L));
   private static final StoreScope ONLY_2 = new StoreScope(Set.of(2L));
+  private static final String DUPLICATE_DOMAIN = "このドメインは既に登録されています";
+  private static final String DUPLICATE_SHORT_NAME = "この略称は既に使われています";
 
   @Test
   void list_returnsPage() {
@@ -87,51 +91,69 @@ class StoreRegistryServiceTest {
   }
 
   @Test
-  void create_duplicateDomain_rejectedBeforeInsert() {
-    // 重複判定は一意制約違反の捕捉ではなく事前照会で行う（制約違反は競合に敗れた場合の兜底）。
+  void create_duplicateDomain_isADuplicateOfTheDomainFieldBeforeInsert() {
     var command = new StoreCreateCommand("T2", null, "taken.example.com");
     when(storeRepository.findByDomain("taken.example.com"))
         .thenReturn(Optional.of(createStore(9L, "既存", "taken.example.com")));
 
     assertThatThrownBy(() -> storeRegistryService.create(9L, command))
-        .isInstanceOf(ServiceException.class)
-        .hasMessageContaining("既に登録されています");
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e -> assertThat(e.details()).containsExactly(entry("domain", DUPLICATE_DOMAIN)))
+        .hasMessage(DUPLICATE_DOMAIN);
 
     verify(storeRepository, never()).saveAndFlush(any());
     verify(storeProfileRepository, never()).save(any());
   }
 
   @Test
-  void create_duplicateShortName_mapsUniqueViolationToConflict() {
-    var command = new StoreCreateCommand("T3", "新宿", "fresh.example.com");
-    when(storeRepository.saveAndFlush(any())).thenThrow(shortNameViolation());
+  void create_domainLosingTheUniqueConstraint_isTheSameDuplicateOfTheDomainField() {
+    var command = new StoreCreateCommand("T2", "新宿", "race.example.com");
+    when(storeRepository.saveAndFlush(any())).thenThrow(violation(DbConstraint.UQ_T_STORES_DOMAIN));
 
     assertThatThrownBy(() -> storeRegistryService.create(9L, command))
-        .isInstanceOf(ConflictException.class)
-        .hasMessage("この略称は既に使われています");
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e -> assertThat(e.details()).containsExactly(entry("domain", DUPLICATE_DOMAIN)))
+        .hasMessage(DUPLICATE_DOMAIN);
 
     verify(storeProfileRepository, never()).save(any());
   }
 
   @Test
-  void update_duplicateShortName_mapsUniqueViolationToConflict() {
+  void create_duplicateShortName_isADuplicateOfTheShortNameField() {
+    var command = new StoreCreateCommand("T3", "新宿", "fresh.example.com");
+    when(storeRepository.saveAndFlush(any()))
+        .thenThrow(violation(DbConstraint.UQ_T_STORES_SHORT_NAME));
+
+    assertThatThrownBy(() -> storeRegistryService.create(9L, command))
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e -> assertThat(e.details()).containsExactly(entry("short_name", DUPLICATE_SHORT_NAME)))
+        .hasMessage(DUPLICATE_SHORT_NAME);
+
+    verify(storeProfileRepository, never()).save(any());
+  }
+
+  @Test
+  void update_duplicateShortName_isADuplicateOfTheShortNameField() {
     Store t = createStore(1L, "Old", "old.com");
     when(storeRepository.findById(1L)).thenReturn(Optional.of(t));
-    when(storeRepository.saveAndFlush(t)).thenThrow(shortNameViolation());
+    when(storeRepository.saveAndFlush(t)).thenThrow(violation(DbConstraint.UQ_T_STORES_SHORT_NAME));
     var patch = new StorePatch("New", "新宿");
 
     assertThatThrownBy(() -> storeRegistryService.update(9L, ALL, "1", patch))
-        .isInstanceOf(ConflictException.class)
-        .hasMessage("この略称は既に使われています");
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e -> assertThat(e.details()).containsExactly(entry("short_name", DUPLICATE_SHORT_NAME)))
+        .hasMessage(DUPLICATE_SHORT_NAME);
   }
 
-  private static DataIntegrityViolationException shortNameViolation() {
+  private static DataIntegrityViolationException violation(DbConstraint constraint) {
     return new DataIntegrityViolationException(
         "save failed",
         new ConstraintViolationException(
-            "duplicate",
-            new SQLException("duplicate"),
-            DbConstraint.UQ_T_STORES_SHORT_NAME.sqlName()));
+            "duplicate", new SQLException("duplicate"), constraint.sqlName()));
   }
 
   @Test

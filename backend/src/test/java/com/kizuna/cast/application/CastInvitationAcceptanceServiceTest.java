@@ -2,6 +2,7 @@ package com.kizuna.cast.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -19,7 +20,7 @@ import com.kizuna.cast.domain.CastProfile;
 import com.kizuna.cast.domain.CastProfileRepository;
 import com.kizuna.cast.domain.CastRepository;
 import com.kizuna.shared.exception.ConflictException;
-import com.kizuna.shared.exception.ServiceException;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.store.domain.Store;
 import com.kizuna.store.domain.StoreRepository;
 import com.kizuna.user.application.BusinessAudit;
@@ -55,6 +56,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 @ExtendWith(MockitoExtension.class)
 class CastInvitationAcceptanceServiceTest {
+  private static final String DUPLICATE_EMAIL = "このメールアドレスは既に登録されています。既存アカウントでログインして受諾してください";
 
   @Mock private CastInvitationRepository castInvitationRepository;
   @Mock private CastEnrollmentRepository castRepository;
@@ -312,7 +314,7 @@ class CastInvitationAcceptanceServiceTest {
   }
 
   @Test
-  void acceptAsNewUser_rejectsDuplicateEmailWithoutSideEffects() {
+  void acceptAsNewUser_rejectsADuplicateOfTheEmailFieldWithoutSideEffects() {
     CastInvitation invitation =
         invitation("c1", 1L, CastInvitation.Status.PENDING, OffsetDateTime.now().plusHours(1));
     when(castInvitationRepository.findByToken("tok")).thenReturn(Optional.of(invitation));
@@ -322,14 +324,16 @@ class CastInvitationAcceptanceServiceTest {
         .thenReturn(Optional.of(user(9L, UserType.CAST, Set.of(1L))));
 
     assertThatThrownBy(() -> service.acceptAsNewUser("tok", acceptRequest("Dup@Example.com")))
-        .isInstanceOf(ServiceException.class)
-        .hasMessageContaining("既に登録されています");
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e -> assertThat(e.details()).containsExactly(entry("email", DUPLICATE_EMAIL)))
+        .hasMessage(DUPLICATE_EMAIL);
     assertThat(invitation.getStatus()).isEqualTo(CastInvitation.Status.PENDING);
     verify(userRepository, never()).save(any());
   }
 
   @Test
-  void acceptAsNewUser_translatesConcurrentDuplicateEmailViolationToServiceException() {
+  void acceptAsNewUser_translatesConcurrentDuplicateEmailViolationToTheSameDuplicate() {
     CastInvitation invitation =
         invitation("c1", 1L, CastInvitation.Status.PENDING, OffsetDateTime.now().plusHours(1));
     when(castInvitationRepository.findByToken("tok")).thenReturn(Optional.of(invitation));
@@ -355,8 +359,10 @@ class CastInvitationAcceptanceServiceTest {
                     "uq_t_users_email")));
 
     assertThatThrownBy(() -> service.acceptAsNewUser("tok", acceptRequest("race@example.com")))
-        .isInstanceOf(ServiceException.class)
-        .hasMessageContaining("既に登録されています");
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e -> assertThat(e.details()).containsExactly(entry("email", DUPLICATE_EMAIL)))
+        .hasMessage(DUPLICATE_EMAIL);
   }
 
   @Test

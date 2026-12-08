@@ -56,6 +56,7 @@ export function CastFieldCreateModal({ open, onClose, onCreated }: CastFieldCrea
         onCreated();
         onClose();
       },
+      form,
     });
   };
 

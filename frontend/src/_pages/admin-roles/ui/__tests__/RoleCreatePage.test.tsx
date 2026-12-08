@@ -20,6 +20,7 @@ jest.mock('@/shared/notify', () => ({
 
 const mockedRoleApi = roleApi as jest.Mocked<typeof roleApi>;
 const mockedNotify = notify as jest.Mocked<typeof notify>;
+const DUPLICATE = 'このロール名は既に使われています';
 
 // router.push と同じく何も返さず、自分の transition の中で画面を進める。返り値で遷移を終わらせる
 const holdNavigation = () => {
@@ -88,17 +89,42 @@ describe('ロール追加ページ', () => {
     expect(await screen.findByRole('button', { name: '保存する' })).toBeEnabled();
   });
 
-  it('失敗したらサーバ文言を出し、画面に留まる', async () => {
+  it('欄を名指さない失敗はサーバ文言を出し、画面に留まる', async () => {
     mockedRoleApi.create.mockRejectedValue({
-      response: { status: 400, data: { error: 'このロール名は既に使われています' } },
+      response: { status: 400, data: { error: '指定された権限が存在しません' } },
     });
     render(<RoleCreatePage />);
 
     await fillAndSave();
 
     await waitFor(() =>
-      expect(mockedNotify.error).toHaveBeenCalledWith('このロール名は既に使われています')
+      expect(mockedNotify.error).toHaveBeenCalledWith('指定された権限が存在しません')
     );
     expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('名前の重複（409）はロール名の欄に出し、入力を残して送り直させる', async () => {
+    mockedRoleApi.create.mockRejectedValueOnce({
+      response: { status: 409, data: { error: DUPLICATE, details: { name: DUPLICATE } } },
+    });
+    render(<RoleCreatePage />);
+
+    await fillAndSave();
+
+    const input = screen.getByLabelText('ロール名');
+    await waitFor(() => expect(input).toHaveAccessibleDescription(DUPLICATE));
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveValue('新ロール');
+    expect(screen.getByRole('checkbox', { name: '顧客の管理' })).toBeChecked();
+    expect(await screen.findByRole('button', { name: '保存する' })).toBeEnabled();
+    expect(mockedNotify.error).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: '別ロール' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/admin/roles'));
+    expect(mockedRoleApi.create).toHaveBeenLastCalledWith({
+      name: '別ロール',
+      permissions: ['CUSTOMER_MANAGE'],
+    });
   });
 });

@@ -204,7 +204,7 @@ When(
         headers: headers(actor.token),
         data: { key: privateKey, label: secret },
       });
-      expect(duplicate.status(), await duplicate.text()).toBe(400);
+      expect(duplicate.status(), await duplicate.text()).toBe(409);
       const visibility = await request.put(
         `/api/casts/fields/${internal}`,
         { headers: headers(actor.token), data: { is_public: true } },

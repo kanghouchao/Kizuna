@@ -2,7 +2,12 @@
 
 import { useParams, useRouter } from 'next/navigation';
 import { roleApi } from '@/entities/user';
-import { getApiErrorMessage, useResource, useVersionedWrite } from '@/shared/lib';
+import {
+  type FieldErrorTarget,
+  getApiErrorMessage,
+  useResource,
+  useVersionedWrite,
+} from '@/shared/lib';
 import { notify } from '@/shared/notify';
 import { Card, CardContent, RegionError, VersionConflictNotice } from '@/shared/ui';
 import { RoleForm, RoleFormValues } from './RoleForm';
@@ -21,7 +26,8 @@ export default function RoleEditPage() {
   const loadFailure = id !== null ? failure : 'notFound';
   const writer = useVersionedWrite(reload);
 
-  const submit = async (values: RoleFormValues) => {
+  // 名前の重複は欄に出て、版の競合とは扱わない（案内も取り直しもしない）
+  const submit = async (values: RoleFormValues, form: FieldErrorTarget) => {
     if (id === null || role === null) return;
     await writer.write(
       () =>
@@ -43,6 +49,7 @@ export default function RoleEditPage() {
           }
         },
         onSuccess: () => router.push('/admin/roles'),
+        form,
       }
     );
   };

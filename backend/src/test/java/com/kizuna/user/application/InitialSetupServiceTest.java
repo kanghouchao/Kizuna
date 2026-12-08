@@ -2,6 +2,7 @@ package com.kizuna.user.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -11,8 +12,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.kizuna.shared.config.AppProperties;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.NotFoundException;
-import com.kizuna.user.domain.DuplicateStaffEmailException;
 import com.kizuna.user.domain.Role;
 import com.kizuna.user.domain.RoleRepository;
 import com.kizuna.user.domain.User;
@@ -128,8 +129,8 @@ class InitialSetupServiceTest {
   }
 
   @Test
-  @DisplayName("メールアドレスの一意制約違反は従業員作成と同じ重複エラー（400）に写像する")
-  void registerMapsEmailConstraintViolationToDuplicateStaffEmail() {
+  @DisplayName("メールアドレスの一意制約違反は email 欄の重複に写像する")
+  void registerMapsEmailConstraintViolationToADuplicateOfTheEmailField() {
     when(userRepository.existsByUserType(UserType.STAFF)).thenReturn(false);
     adminRoleExists();
     when(passwordEncoder.encode("password123")).thenReturn("encoded");
@@ -143,8 +144,11 @@ class InitialSetupServiceTest {
                     "uq_t_users_email")));
 
     assertThatThrownBy(() -> service.register(command()))
-        .isInstanceOf(DuplicateStaffEmailException.class)
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e -> assertThat(e.details()).containsExactly(entry("email", "このメールアドレスは既に登録されています")))
         .hasMessage("このメールアドレスは既に登録されています");
+    verifyNoInteractions(businessAudit);
   }
 
   @Test

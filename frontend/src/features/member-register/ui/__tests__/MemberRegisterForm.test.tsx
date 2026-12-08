@@ -106,6 +106,34 @@ describe('MemberRegisterForm', () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
+  it('メールアドレスの重複（409）はその欄に出し、入力を残して送り直させる', async () => {
+    const DUPLICATE = 'このメールアドレスは既に登録されています。ログインしてご利用ください';
+    mockedRegister.mockRejectedValueOnce({
+      response: { status: 409, data: { error: DUPLICATE, details: { email: DUPLICATE } } },
+    });
+
+    await submitForm();
+
+    const email = screen.getByLabelText('メールアドレス');
+    await waitFor(() => expect(email).toHaveAccessibleDescription(DUPLICATE));
+    expect(email).toHaveAttribute('aria-invalid', 'true');
+    expect(email).toHaveValue('member@example.com');
+    expect(screen.getByLabelText('表示名')).toHaveValue('会員花子');
+    await waitFor(() => expect(screen.getByRole('button', { name: '登録する' })).toBeEnabled());
+    expect(mockedNotifyError).not.toHaveBeenCalled();
+    expect(mockedLogin).not.toHaveBeenCalled();
+
+    mockedRegister.mockResolvedValue({ member_code: '123456789012' });
+    mockedLogin.mockRejectedValue(new Error('login failed'));
+    fireEvent.change(email, { target: { value: 'other@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: '登録する' }));
+    await waitFor(() =>
+      expect(mockedRegister).toHaveBeenLastCalledWith(
+        expect.objectContaining({ email: 'other@example.com' })
+      )
+    );
+  });
+
   it('登録は成功したが自動ログインに失敗したらログイン画面へ誘導する', async () => {
     mockedRegister.mockResolvedValue({ member_code: '123456789012' });
     mockedLogin.mockRejectedValue(new Error('login failed'));

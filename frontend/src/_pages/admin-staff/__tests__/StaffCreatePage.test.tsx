@@ -156,6 +156,33 @@ describe('従業員追加ページ', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '追加する' })).toBeEnabled());
   });
 
+  it('メールアドレスの重複（409）はその欄に出し、入力を残して送り直させる', async () => {
+    const DUPLICATE = 'このメールアドレスは既に登録されています';
+    mockedStaffApi.create.mockRejectedValueOnce({
+      response: { status: 409, data: { error: DUPLICATE, details: { email: DUPLICATE } } },
+    });
+    render(<StaffCreatePage />);
+    fillIdentity();
+    fireEvent.click(await screen.findByRole('checkbox', { name: '店長' }));
+    fireEvent.click(screen.getByRole('button', { name: '追加する' }));
+
+    const email = screen.getByLabelText('メールアドレス');
+    await waitFor(() => expect(email).toHaveAccessibleDescription(DUPLICATE));
+    expect(email).toHaveAttribute('aria-invalid', 'true');
+    expect(email).toHaveValue('new@example.com');
+    expect(screen.getByLabelText('氏名')).toHaveValue('新人 花子');
+    await waitFor(() => expect(screen.getByRole('button', { name: '追加する' })).toBeEnabled());
+    expect(mockedNotify.error).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
+
+    fireEvent.change(email, { target: { value: 'other@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: '追加する' }));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/admin/staff'));
+    expect(mockedStaffApi.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ email: 'other@example.com' })
+    );
+  });
+
   it('この設定の結果が氏名・ロール・店舗の選択に追従する', async () => {
     render(<StaffCreatePage />);
     const result = screen.getByRole('region', { name: 'この設定の結果' });

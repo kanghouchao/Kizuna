@@ -2,20 +2,22 @@ package com.kizuna.user.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.shared.storescope.StoreScopeHolder;
-import com.kizuna.user.domain.DuplicateStaffEmailException;
 import com.kizuna.user.domain.HqPasswordResetNotAllowedException;
 import com.kizuna.user.domain.InvalidRoleGrantException;
 import com.kizuna.user.domain.InvalidStoreScopeException;
@@ -34,12 +36,14 @@ import com.kizuna.user.domain.UserCredentialsChanged;
 import com.kizuna.user.domain.UserRepository;
 import com.kizuna.user.domain.UserType;
 import jakarta.persistence.EntityManager;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -53,6 +57,7 @@ import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -67,6 +72,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 class AdminStaffServiceTest {
 
   private static final long ACTOR = 1L;
+  private static final String DUPLICATE_EMAIL = "このメールアドレスは既に登録されています";
   private static final Pageable PAGEABLE = PageRequest.of(0, 20);
 
   /** 権限 id。ADMIN_ROLE は {1,2,3,ROLE_MANAGE}、MANAGER_ROLE は {1,2}、STAFF_ROLE は {1}。 */
@@ -359,13 +365,40 @@ class AdminStaffServiceTest {
   }
 
   @Test
-  @DisplayName("作成: 重複メールと不存在ロールは 400")
-  void createRejectsDuplicateEmailAndUnknownRole() {
+  @DisplayName("作成: 既存のメールアドレスは逐次の検査でも一意制約の負けでも email 欄の重複")
+  void createRejectsADuplicateEmailOnTheEmailFieldBothWays() {
     manager(Set.of(1L));
     when(repository.findByEmail("new@kizuna.test"))
         .thenReturn(Optional.of(staff(5L, "new@kizuna.test", Set.of(STAFF_ROLE), Set.of(1L))));
     assertThatThrownBy(() -> service.create(createCommand(Set.of(STAFF_ROLE), Set.of(1L)), ACTOR))
-        .isInstanceOf(DuplicateStaffEmailException.class);
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e -> assertThat(e.details()).containsExactly(entry("email", DUPLICATE_EMAIL)))
+        .hasMessage(DUPLICATE_EMAIL);
+    verify(repository, never()).saveAndFlush(any());
+
+    when(repository.findByEmail("new@kizuna.test")).thenReturn(Optional.empty());
+    when(encoder.encode("rawpass")).thenReturn("ENCODED");
+    doThrow(
+            new DataIntegrityViolationException(
+                "save failed",
+                new ConstraintViolationException(
+                    "save failed", new SQLException("duplicate"), "uq_t_users_email")))
+        .when(repository)
+        .saveAndFlush(any());
+    assertThatThrownBy(() -> service.create(createCommand(Set.of(STAFF_ROLE), Set.of(1L)), ACTOR))
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e -> assertThat(e.details()).containsExactly(entry("email", DUPLICATE_EMAIL)))
+        .hasMessage(DUPLICATE_EMAIL);
+    verify(businessAudit, never())
+        .record(any(), any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  @DisplayName("作成: 不存在ロールは 400")
+  void createRejectsUnknownRole() {
+    manager(Set.of(1L));
     assertThatThrownBy(() -> service.create(createCommand(Set.of(999L), Set.of(1L)), ACTOR))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("ロール");

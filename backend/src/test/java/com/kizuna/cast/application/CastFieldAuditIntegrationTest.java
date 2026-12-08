@@ -12,6 +12,7 @@ import com.kizuna.cast.domain.CastFieldDefinitionPatch;
 import com.kizuna.cast.domain.CastProfilePatch;
 import com.kizuna.cast.domain.CastPublicationStatus;
 import com.kizuna.cast.domain.OrderReferenceCheck;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
@@ -501,7 +502,7 @@ class CastFieldAuditIntegrationTest {
     String id = definition("private-key", false);
     long count = count("t_audit_events");
     assertThatThrownBy(() -> definition("private-key", false))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(DuplicateValueException.class)
         .hasMessageContaining("既に登録");
     var request = new CastFieldDefinitionPatch(null, null, true);
     assertThatThrownBy(() -> fields.update(storeId, id, request, ordinaryId))
