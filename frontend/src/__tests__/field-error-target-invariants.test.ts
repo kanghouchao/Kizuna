@@ -18,6 +18,8 @@ const CONDITIONAL_FIELD_ALLOWED: Record<string, string> = {
     '利用ポイントの欄は送った値が 0 より大きい間 usePoints > 0 で描かれ続け、details の use_points はその値を送ったときだけ返る。フォームを外す条件（播種・終端）は取り直しでしか動かず、書き込みの間に取り直しは始まらない',
   '_pages/store-media/ui/MediumNameModal.tsx':
     '削除済み（gone）の間は送信の form ごと外すので、欄が隠れている間に送った書き込みは無い。gone へ移す 404 は details を持たない',
+  '_pages/store-shifts/ui/ShiftFormModal.tsx':
+    '公開の欄を隠す editing は prop で、替えるのは ShiftsPage の openAdd / openEdit だけ。どちらもモーダルの背後の操作で開いている間は押せず、送信中は閉じないので、応答の間に切り替わらない',
 };
 
 function mainFiles(dir: string): string[] {

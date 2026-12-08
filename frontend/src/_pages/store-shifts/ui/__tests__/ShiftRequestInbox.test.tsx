@@ -218,6 +218,22 @@ describe('ShiftRequestInbox', () => {
     expect(screen.queryByRole('button', { name: '非公開で承認' })).not.toBeInTheDocument();
   });
 
+  it('同じ枠が既に埋まっていて承認できない（409）ときは、応答の文言をそのまま出すこと', async () => {
+    const message = '同じキャストの同じ日時のシフトが既に登録されているため承認できません';
+    mockedList.mockResolvedValue([REQUEST]);
+    mockedApprove.mockRejectedValueOnce({ response: { status: 409, data: { error: message } } });
+    const onApproved = jest.fn();
+
+    render(<ShiftRequestInbox casts={CASTS} onApproved={onApproved} />);
+    await screen.findByText('キャストA');
+
+    fireEvent.click(screen.getByRole('button', { name: '承認' }));
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalledWith(message));
+    expect(onApproved).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '承認' })).toBeInTheDocument();
+  });
+
   it('辞退すると一覧のみ再取得し、シフト再取得は呼ばないこと', async () => {
     mockedList.mockResolvedValue([REQUEST]);
     mockedDecline.mockResolvedValue({ ...REQUEST, status: 'DECLINED' });

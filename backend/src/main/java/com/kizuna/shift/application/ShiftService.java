@@ -6,6 +6,9 @@ import com.kizuna.cast.domain.CastProfile;
 import com.kizuna.cast.domain.CastProfileRepository;
 import com.kizuna.settings.application.BusinessDateService;
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.DbConstraint;
+import com.kizuna.shared.exception.DuplicateValueException;
+import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shift.application.ShiftCommand.CreateShift;
@@ -25,6 +28,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Limit;
@@ -34,6 +38,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class ShiftService {
+
+  private static final Map<DbConstraint, Supplier<RuntimeException>> DUPLICATE_SLOT =
+      Map.of(
+          DbConstraint.UQ_T_SHIFTS_SLOT,
+          () -> new DuplicateValueException("start_time", "同じキャストの同じ日時のシフトが既に登録されています"));
 
   private final ShiftRepository shiftRepository;
   private final AttendanceRepository attendanceRepository;
@@ -102,7 +111,7 @@ public class ShiftService {
             .build();
     shift.setStoreId(storeId);
     shiftRepository.save(shift);
-    shiftRepository.flush();
+    flushWithinSlotUniqueness();
     audit.record(
         shift.getCreatedBy(),
         shift.getStoreId(),
@@ -147,7 +156,7 @@ public class ShiftService {
 
     boolean changed = !before.equals(ShiftAuditSnapshot.of(shift));
     shiftRepository.save(shift);
-    shiftRepository.flush();
+    flushWithinSlotUniqueness();
     if (changed)
       audit.record(
           shift.getUpdatedBy(),
@@ -160,6 +169,19 @@ public class ShiftService {
           before.values(),
           ShiftAuditSnapshot.of(shift).values());
     return toView(shift);
+  }
+
+  /**
+   * 枠の一意制約に当たった書き込みを開始の欄の重複として返す。事前照会は置かない — 並行の敗者は結局この制約に当たるので、
+   * 逐次の二度目も同じ一枚で受けて同じ応答にする。枠の列を書き換えてからここまでの間に問い合わせを挟むと、自動 flush で違反が素通りする。
+   */
+  private void flushWithinSlotUniqueness() {
+    IntegrityViolations.translateOnFailure(
+        () -> {
+          shiftRepository.flush();
+          return null;
+        },
+        DUPLICATE_SLOT);
   }
 
   /** 店舗・在籍・シフトの順序を守り、作成と付け替えを退店から直列化する。 */

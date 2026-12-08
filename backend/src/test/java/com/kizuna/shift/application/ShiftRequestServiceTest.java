@@ -4,15 +4,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.kizuna.cast.domain.CastEnrollment;
 import com.kizuna.cast.domain.CastEnrollmentRepository;
 import com.kizuna.settings.application.BusinessDateService;
+import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.DbConstraint;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shift.application.ShiftViews.InboxRequest;
@@ -28,12 +32,14 @@ import com.kizuna.shift.domain.ShiftRequestType;
 import com.kizuna.shift.domain.ShiftStatus;
 import com.kizuna.store.domain.StoreRepository;
 import com.kizuna.user.application.BusinessAudit;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -41,6 +47,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 
 @ExtendWith(MockitoExtension.class)
 class ShiftRequestServiceTest {
@@ -72,6 +79,7 @@ class ShiftRequestServiceTest {
   @InjectMocks private ShiftRequestService shiftRequestService;
 
   private static final long ACTOR_ID = 42L;
+  private static final String DUPLICATE_SLOT_ON_APPROVAL = "同じキャストの同じ日時のシフトが既に登録されているため承認できません";
 
   /** 固定具の希望日（2999-08-01 / 08-02）の前後。一覧は営業日を 1 回だけ解決するのでこの 1 本で全行の可否が決まる。 */
   private static final LocalDate BEFORE_REQUESTED_DATES = LocalDate.of(2026, 8, 18);
@@ -279,6 +287,44 @@ class ShiftRequestServiceTest {
     ArgumentCaptor<Shift> shiftCaptor = ArgumentCaptor.forClass(Shift.class);
     verify(shiftRepository).save(shiftCaptor.capture());
     assertThat(shiftCaptor.getValue()).isSameAs(target);
+  }
+
+  @Test
+  void approve_translatesTheSlotConstraintOfTheNewShiftToAConflictWithoutDetails() {
+    ShiftRequest request = pendingRequest();
+    when(shiftRequestRepository.findByIdAndStoreId("sr1", STORE_ID))
+        .thenReturn(Optional.of(request));
+    when(shiftRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+    doThrow(slotViolation()).when(shiftRepository).flush();
+
+    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr1", null, ACTOR_ID))
+        .isExactlyInstanceOf(ConflictException.class)
+        .hasMessage(DUPLICATE_SLOT_ON_APPROVAL)
+        .satisfies(e -> assertThat(((ConflictException) e).details()).isEmpty());
+    verifyNoInteractions(audit);
+  }
+
+  @Test
+  void approve_changeRequest_translatesTheSlotConstraintToAConflictWithoutDetails() {
+    ShiftRequest request = pendingChangeRequest();
+    when(shiftRequestRepository.findByIdAndStoreId("sr2", STORE_ID))
+        .thenReturn(Optional.of(request));
+    when(shiftRepository.findByIdAndStoreIdForUpdate("sh1", STORE_ID))
+        .thenReturn(Optional.of(confirmedShift()));
+    doThrow(slotViolation()).when(shiftRepository).flush();
+
+    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", null, ACTOR_ID))
+        .isExactlyInstanceOf(ConflictException.class)
+        .hasMessage(DUPLICATE_SLOT_ON_APPROVAL)
+        .satisfies(e -> assertThat(((ConflictException) e).details()).isEmpty());
+    verifyNoInteractions(audit);
+  }
+
+  private static DataIntegrityViolationException slotViolation() {
+    return new DataIntegrityViolationException(
+        "flush failed",
+        new ConstraintViolationException(
+            "duplicate", new SQLException("duplicate"), DbConstraint.UQ_T_SHIFTS_SLOT.sqlName()));
   }
 
   @Test

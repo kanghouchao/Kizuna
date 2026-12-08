@@ -145,6 +145,7 @@ export function ShiftFormModal({
       {
         success: editing ? 'シフトを更新しました' : 'シフトを追加しました',
         failure: 'シフトの保存に失敗しました',
+        form,
         onSuccess: () => {
           onSaved();
           onClose();
@@ -157,14 +158,17 @@ export function ShiftFormModal({
     <Form {...form}>
       <ShiftDialogShell
         open={open}
-        onClose={onClose}
+        // 送信中は閉じさせない。閉じると欄が外れ、応答の誤りを出した欄がどこにも見えなくなる
+        onClose={() => {
+          if (!busy) onClose();
+        }}
         title={editing ? 'シフトを編集' : 'シフトを追加'}
         // noValidate: 未達の原生制約が生きている限りブラウザが submit の手前で止め、
         // 我々の文言は永久に描かれない。執行は各 rules が担う
         form={{ onSubmit: handleSubmit(submit), noValidate: true }}
         footer={
           <>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
               キャンセル
             </Button>
             <Button type="submit" disabled={busy}>
@@ -286,6 +290,7 @@ export function ShiftFormModal({
                   未確定のシフトは公開サイトに表示されません
                 </FormDescription>
               )}
+              <FormMessage />
             </FormItem>
           )}
         />
@@ -307,6 +312,7 @@ export function ShiftFormModal({
                 <FormControl>
                   <Switch checked={field.value} onCheckedChange={field.onChange} />
                 </FormControl>
+                <FormMessage />
               </FormItem>
             )}
           />

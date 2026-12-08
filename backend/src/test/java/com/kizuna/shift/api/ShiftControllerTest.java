@@ -9,9 +9,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.shared.storescope.StoreScopeHolder;
@@ -33,6 +35,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.test.context.support.WithAnonymousUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -54,6 +57,7 @@ class ShiftControllerTest {
 
   private static final Long STORE_ID = 7L;
   private static final long ACTOR_ID = 42L;
+  private static final String DUPLICATE_SLOT = "同じキャストの同じ日時のシフトが既に登録されています";
 
   @Autowired private MockMvc mockMvc;
 
@@ -97,6 +101,29 @@ class ShiftControllerTest {
         .andExpect(status().isNoContent());
 
     verify(shiftService).delete(STORE_ID, "s1", ACTOR_ID);
+  }
+
+  @Test
+  @DisplayName("同じ枠の作成は 409 で、details の開始の欄に文言を載せること")
+  void aDuplicateSlotIsAConflictNamingTheStartTimeField() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    when(storeScopeResolver.resolve(any())).thenReturn(new StoreScope(Set.of(STORE_ID)));
+    when(shiftService.create(eq(STORE_ID), any(), eq(ACTOR_ID)))
+        .thenThrow(new DuplicateValueException("start_time", DUPLICATE_SLOT));
+
+    mockMvc
+        .perform(
+            post("/shifts")
+                .header("X-Store-ID", STORE_ID.toString())
+                .with(jwtUser(ACTOR_ID, "PERM_SHIFT_MANAGE"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"cast_id\":\"c1\",\"work_date\":\"2030-01-02\","
+                        + "\"start_time\":\"10:00:00\",\"end_time\":\"18:00:00\"}"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.error").value(DUPLICATE_SLOT))
+        .andExpect(jsonPath("$.details.start_time").value(DUPLICATE_SLOT))
+        .andExpect(jsonPath("$.details.length()").value(1));
   }
 
   @Test
