@@ -120,6 +120,9 @@ public enum DbConstraint {
   /** t_customers.merged_into_id の自己参照 FK。墓標の指す先が消えると旧 ID の解決が切れる。 */
   FK_T_CUSTOMERS_MERGED_INTO("fk_t_customers_merged_into"),
 
+  /** t_shifts の (store_id, cast_id, work_date, start_time, end_time) 一意制約。同じキャストの同じ枠は 1 行に限る。 */
+  UQ_T_SHIFTS_SLOT("uq_t_shifts_slot"),
+
   /** t_attendances → t_cast_enrollments の FK。実績の指すキャストが消えることを拒む。 */
   FK_T_ATTENDANCES_CAST("fk_t_attendances_cast"),
 

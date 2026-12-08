@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { ShiftFormModal } from '../ShiftFormModal';
 import { CastResponse } from '@/entities/cast';
 import { ShiftResponse, shiftApi } from '@/entities/shift';
+import { notify } from '@/shared/notify';
 
 jest.mock('@/entities/shift', () => ({
   shiftApi: {
@@ -431,5 +432,69 @@ describe('未取消の実績が付いたシフトの編集面', () => {
     await waitFor(() => expect(selectedLabel(CAST_SELECT)).toBe('キャストA'));
     expect(selectAt(CAST_SELECT)).toBeEnabled();
     expect(screen.getByLabelText('日付')).toBeEnabled();
+  });
+});
+
+describe('同じ枠の重複（409）', () => {
+  const DUPLICATE = '同じキャストの同じ日時のシフトが既に登録されています';
+  const duplicate = () => ({
+    response: { status: 409, data: { error: DUPLICATE, details: { start_time: DUPLICATE } } },
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  /** 開始の欄に誤りが紐づき、案内は出さず、閉じずに入力を残すこと。 */
+  async function expectErrorOnTheStartInput(onClose: jest.Mock, value: string) {
+    const start = screen.getByLabelText('開始');
+    await waitFor(() => expect(start).toHaveAttribute('aria-invalid', 'true'));
+    expect(start).toHaveAccessibleDescription(DUPLICATE);
+    expect(start).toHaveValue(value);
+    // 送信中は名前が「保存中...」なので、名前で待って busy が戻った後を見る
+    expect(await screen.findByRole('button', { name: '保存する' })).toBeEnabled();
+    expect(notify.error).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  }
+
+  it('追加の重複は開始の欄に出し、案内を出さずに入力を残すこと', async () => {
+    mockedCreate.mockRejectedValueOnce(duplicate());
+    const { onClose, onSaved } = renderModal();
+    await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('18:00'));
+
+    submit();
+
+    await expectErrorOnTheStartInput(onClose, '18:00');
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it('編集の重複も開始の欄に出すこと', async () => {
+    mockedUpdate.mockRejectedValueOnce(duplicate());
+    const { onClose } = renderModal({ editing: EDITING });
+    await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('19:30'));
+
+    submit();
+
+    await expectErrorOnTheStartInput(onClose, '19:30');
+  });
+
+  // 閉じると欄が外れ、応答の誤りがどこにも見えなくなる。送信中は閉じさせず、応答の誤りを欄に出す
+  it.each([
+    ['キャンセル', () => fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }))],
+    ['×', () => fireEvent.click(screen.getByRole('button', { name: 'Close' }))],
+    ['Escape', () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })],
+  ])('送信中は%sで閉じず、応答の重複を開始の欄に出すこと', async (_, close) => {
+    let fail: (reason: unknown) => void = () => {};
+    mockedCreate.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    const { onClose } = renderModal();
+    await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('18:00'));
+    submit();
+    await screen.findByRole('button', { name: '保存中...' });
+    expect(screen.getByRole('button', { name: 'キャンセル' })).toBeDisabled();
+
+    close();
+    await act(async () => fail(duplicate()));
+
+    await expectErrorOnTheStartInput(onClose, '18:00');
   });
 });

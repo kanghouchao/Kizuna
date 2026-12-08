@@ -3,6 +3,9 @@ package com.kizuna.shift.application;
 import com.kizuna.cast.domain.CastEnrollment;
 import com.kizuna.cast.domain.CastEnrollmentRepository;
 import com.kizuna.settings.application.BusinessDateService;
+import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.DbConstraint;
+import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.Timestamps;
@@ -24,6 +27,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -33,6 +37,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class ShiftRequestService {
+
+  private static final Map<DbConstraint, Supplier<RuntimeException>> SLOT_TAKEN =
+      Map.of(
+          DbConstraint.UQ_T_SHIFTS_SLOT,
+          () -> new ConflictException("同じキャストの同じ日時のシフトが既に登録されているため承認できません"));
 
   private final ShiftRequestRepository shiftRequestRepository;
   private final CastEnrollmentRepository enrollments;
@@ -203,7 +212,7 @@ public class ShiftRequestService {
       target.stampUpdatedBy(actorId);
       boolean changed = !shiftBefore.equals(ShiftAuditSnapshot.of(target));
       shiftRepository.save(target);
-      shiftRepository.flush();
+      flushWithinSlotUniqueness();
       if (changed)
         audit.record(
             actorId,
@@ -229,7 +238,7 @@ public class ShiftRequestService {
       shift.setStoreId(storeId);
       // 生成したシフトを申請行へ結び、希望→確定の一跳を辿れるようにする（系列の背骨）。
       request.linkShift(shiftRepository.save(shift).getId());
-      shiftRepository.flush();
+      flushWithinSlotUniqueness();
       audit.record(
           actorId,
           shift.getStoreId(),
@@ -255,6 +264,16 @@ public class ShiftRequestService {
         before.values(),
         ShiftAuditSnapshot.of(request).after(before));
     return request;
+  }
+
+  /** 承認が生む・動かすシフトが既存の枠に当たったら、取引ごと巻き戻して申請を受付中に残す。欄を持たない操作なので details は付けない。 */
+  private void flushWithinSlotUniqueness() {
+    IntegrityViolations.translateOnFailure(
+        () -> {
+          shiftRepository.flush();
+          return null;
+        },
+        SLOT_TAKEN);
   }
 
   @Transactional
