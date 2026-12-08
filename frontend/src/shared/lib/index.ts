@@ -9,6 +9,7 @@ export {
 } from './navigation';
 export {
   applyFieldErrors,
+  captureFieldValues,
   ClientDataError,
   getApiErrorMessage,
   isConflict,

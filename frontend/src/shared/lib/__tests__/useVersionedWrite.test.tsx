@@ -2,7 +2,7 @@ import { startTransition } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { notify } from '@/shared/notify';
 import { useResource, useVersionedWrite } from '@/shared/lib';
-import type { ErrorOption, FieldError } from 'react-hook-form';
+import { duplicate, formWith } from '../hooks/testing/field-error-test-support';
 
 jest.mock('@/shared/notify', () => ({
   notify: { success: jest.fn(), error: jest.fn(), warning: jest.fn() },
@@ -11,34 +11,6 @@ jest.mock('@/shared/notify', () => ({
 const messages = { success: '保存しました', failure: '保存に失敗しました' };
 const rejectWith = (status: number, error?: string) => () =>
   Promise.reject({ response: { status, data: error ? { error } : {} } });
-
-// 欄を持つ path だけが誤りに ref を残す、react-hook-form の useForm と同じ振る舞いの写す先
-const formWith = (...fields: string[]) => {
-  const errors: Record<string, FieldError> = {};
-  return {
-    errors,
-    setError: (name: string, error: ErrorOption) => {
-      errors[name] = {
-        type: error.type ?? 'server',
-        message: error.message,
-        ref: fields.includes(name) ? { name } : undefined,
-      };
-    },
-    getFieldState: (name: string) => ({ error: errors[name] }),
-    clearErrors: (name: string) => {
-      delete errors[name];
-    },
-  };
-};
-const duplicate = (field: string) => ({
-  response: {
-    status: 409,
-    data: {
-      error: '同じ名前が既に登録されています',
-      details: { [field]: '同じ名前が既に登録されています' },
-    },
-  },
-});
 
 const setup = () => {
   const reloadTarget = jest.fn(async () => {});
@@ -438,6 +410,30 @@ describe('useVersionedWrite', () => {
 
     expect(outcome).toBe('conflict');
     expect(result.current.conflict).toBe(true);
+    expect(notify.error).toHaveBeenCalledWith('同じ名前が既に登録されています');
+  });
+
+  it('応答を待つ間に書き換えた欄を名指す 409 は、欄に出さずに競合を立てる', async () => {
+    const { result } = setup();
+    const form = formWith('name');
+    let reject: (reason: unknown) => void = () => {};
+
+    let pending: Promise<unknown> = Promise.resolve();
+    act(() => {
+      pending = result.current.write(() => new Promise((_, rej) => (reject = rej)), {
+        ...messages,
+        form,
+      });
+    });
+    form.values.name = '別の名前';
+    let outcome;
+    await act(async () => {
+      reject(duplicate('name'));
+      outcome = await pending;
+    });
+
+    expect(outcome).toBe('conflict');
+    expect(form.errors).toEqual({});
     expect(notify.error).toHaveBeenCalledWith('同じ名前が既に登録されています');
   });
 

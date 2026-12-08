@@ -86,7 +86,7 @@ export default function CreateStorePage() {
                       店舗名 <span className="text-destructive-strong">*</span>
                     </FormLabel>
                     <FormControl>
-                      <Input type="text" placeholder="例：ABC株式会社" {...field} />
+                      <Input type="text" required placeholder="例：ABC株式会社" {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -103,7 +103,7 @@ export default function CreateStorePage() {
                       略称 <span className="text-destructive-strong">*</span>
                     </FormLabel>
                     <FormControl>
-                      <Input type="text" placeholder="例：新宿" {...field} />
+                      <Input type="text" required placeholder="例：新宿" {...field} />
                     </FormControl>
                     <FormMessage />
                     <FormDescription>
@@ -125,6 +125,7 @@ export default function CreateStorePage() {
                     <FormControl>
                       <Input
                         type="text"
+                        required
                         placeholder="example.com"
                         {...field}
                         onChange={e => field.onChange(e.target.value.toLowerCase())}

@@ -1,4 +1,4 @@
-import type { ErrorOption } from 'react-hook-form';
+import { get, type ErrorOption } from 'react-hook-form';
 
 /**
  * 画面が持っているデータでは要求を組めないときの失敗。後端まで行かずにここで止める。
@@ -76,22 +76,33 @@ export interface FieldErrorTarget {
   setError(name: string, error: ErrorOption, options?: { shouldFocus: boolean }): void;
   getFieldState(name: string): { error?: { ref?: unknown } };
   clearErrors(name?: string | readonly string[]): void;
+  getValues(): unknown;
+}
+
+/**
+ * 送信時の欄の値。getValues は入れ子の object を書き換えながら使い回すので、JSON で写し取って切り離す。
+ * 比べるのも JSON の文字列なので、配列や入れ子の値も中身で比べる。
+ */
+export function captureFieldValues(form: FieldErrorTarget): unknown {
+  return JSON.parse(JSON.stringify(form.getValues()));
 }
 
 /**
  * 400 と 409 の details を、同じ path の欄の誤りとして出し、出せた先頭の欄へフォーカスする。
  * すべてを欄に出せたときだけ true で、欄の誤りが失敗の案内を兼ねる。欄の無い path に残した誤りは送信の検証で
  * 消えず以後の送信をすべて止めるので、setError が欄の ref を結び付けなかった誤りは取り消して出せなかったものとする。
+ * 送った後に値を書き換えた欄の誤りは今の値の誤りではないので、欄に出さず出せなかったものとする。
  */
-export function applyFieldErrors(error: unknown, form: FieldErrorTarget): boolean {
+export function applyFieldErrors(error: unknown, form: FieldErrorTarget, sent: unknown): boolean {
   if (!isBadRequest(error) && !isConflict(error)) return false;
   const details = (error as { response?: { data?: { details?: unknown } } }).response?.data
     ?.details;
   if (!details || typeof details !== 'object') return false;
   let landed = false;
   let missed = false;
+  const current = form.getValues();
   for (const [path, message] of Object.entries(details)) {
-    if (typeof message !== 'string') {
+    if (typeof message !== 'string' || !sameValue(get(sent, path), get(current, path))) {
       missed = true;
       continue;
     }
@@ -107,6 +118,8 @@ export function applyFieldErrors(error: unknown, form: FieldErrorTarget): boolea
   }
   return landed && !missed;
 }
+
+const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 const OWN_KEYS = new Set(['type', 'message', 'types', 'ref']);
 

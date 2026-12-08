@@ -380,6 +380,19 @@ describe('店舗管理 3 画面の挙動', () => {
     expect(mockReloadStores).toHaveBeenCalledTimes(1);
   });
 
+  it('作成・編集の必須の欄は required を名乗ること', async () => {
+    const { unmount } = render(<StoreCreatePage />);
+    for (const label of [/店舗名/, /略称/, /ドメイン/]) {
+      expect(screen.getByLabelText(label)).toBeRequired();
+    }
+    unmount();
+
+    mockedApi.getById.mockResolvedValue(store({ id: '1' }));
+    render(<StoreEditPage />);
+    expect(await screen.findByLabelText(/店舗名/)).toBeRequired();
+    expect(screen.getByLabelText(/略称/)).toBeRequired();
+  });
+
   it('作成・編集のどちらの画面にもメール欄が無いこと', async () => {
     const { unmount } = render(<StoreCreatePage />);
     expect(screen.queryByLabelText(/メール/)).not.toBeInTheDocument();

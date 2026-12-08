@@ -114,7 +114,7 @@ function StoreEditForm({ store }: { store: Store }) {
                 店舗名 <span className="text-destructive-strong">*</span>
               </FormLabel>
               <FormControl>
-                <Input type="text" {...field} />
+                <Input type="text" required {...field} />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -131,7 +131,7 @@ function StoreEditForm({ store }: { store: Store }) {
                 略称 <span className="text-destructive-strong">*</span>
               </FormLabel>
               <FormControl>
-                <Input type="text" {...field} />
+                <Input type="text" required {...field} />
               </FormControl>
               <FormMessage />
               <FormDescription>

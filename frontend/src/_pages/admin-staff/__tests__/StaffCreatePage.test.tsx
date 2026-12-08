@@ -183,7 +183,7 @@ describe('従業員追加ページ', () => {
     );
   });
 
-  it('担当店舗を名指した誤り（400）は店舗の選択の傍に出し、案内に頼らない', async () => {
+  it('担当店舗を名指した誤り（400）は店舗の選択の傍に出して先頭の店舗へフォーカスし、案内に頼らない', async () => {
     const REJECTED = '指定された店舗が存在しません';
     mockedStaffApi.create.mockRejectedValueOnce({
       response: { status: 400, data: { error: REJECTED, details: { store_ids: REJECTED } } },
@@ -196,6 +196,7 @@ describe('従業員追加ページ', () => {
     const stores = screen.getByRole('group', { name: '担当店舗' });
     await waitFor(() => expect(stores).toHaveAccessibleDescription(REJECTED));
     expect(stores).toHaveAttribute('aria-invalid', 'true');
+    expect(within(stores).getByRole('checkbox', { name: '新宿店' })).toHaveFocus();
     expect(mockedNotify.error).not.toHaveBeenCalled();
     expect(mockPush).not.toHaveBeenCalled();
   });

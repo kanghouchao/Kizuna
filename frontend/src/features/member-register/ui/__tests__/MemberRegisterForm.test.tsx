@@ -134,6 +134,26 @@ describe('MemberRegisterForm', () => {
     );
   });
 
+  it('応答を待つ間に書き換えたメールアドレスには、送った値の重複を出さずトーストで知らせる', async () => {
+    const DUPLICATE = 'このメールアドレスは既に登録されています。ログインしてご利用ください';
+    let reject: (reason: unknown) => void = () => {};
+    mockedRegister.mockReturnValueOnce(new Promise((_, rej) => (reject = rej)));
+
+    await submitForm();
+    await waitFor(() => expect(mockedRegister).toHaveBeenCalled());
+    const email = screen.getByLabelText('メールアドレス');
+    fireEvent.change(email, { target: { value: 'other@example.com' } });
+    reject({
+      response: { status: 409, data: { error: DUPLICATE, details: { email: DUPLICATE } } },
+    });
+
+    await waitFor(() => expect(mockedNotifyError).toHaveBeenCalledWith(DUPLICATE));
+    expect(email).not.toHaveAccessibleDescription(DUPLICATE);
+    expect(email).not.toHaveAttribute('aria-invalid', 'true');
+    expect(email).not.toHaveFocus();
+    expect(email).toHaveValue('other@example.com');
+  });
+
   it('登録は成功したが自動ログインに失敗したらログイン画面へ誘導する', async () => {
     mockedRegister.mockResolvedValue({ member_code: '123456789012' });
     mockedLogin.mockRejectedValue(new Error('login failed'));
