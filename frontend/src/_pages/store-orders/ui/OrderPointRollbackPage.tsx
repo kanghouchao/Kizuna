@@ -15,6 +15,7 @@ import { OrderPointRollbackResult, orderApi } from '@/entities/order';
 import {
   getApiErrorMessage,
   isForbidden,
+  isPreconditionFailed,
   storePath,
   useResource,
   useVersionedWrite,
@@ -113,7 +114,12 @@ function RollbackPage({ orderId }: { orderId: string }) {
         success: 'ポイントを巻き戻しました',
         failure: (error, kind) => {
           if (kind === 'forbidden') return;
-          if (kind === 'conflict')
+          // 412 の後は画面が自分で取り直す。読み直しを促すサーバの文言は、済んだ操作を求めることになる
+          if (isPreconditionFailed(error))
+            notify.warning(
+              '受注が他の操作で更新されていたため、巻き戻していません。最新の内容を読み込みます'
+            );
+          else if (kind === 'conflict')
             notify.warning(getApiErrorMessage(error, '内容が変わりました。再確認してください'));
           else notify.error(getApiErrorMessage(error, 'ポイントの巻き戻しに失敗しました'));
         },

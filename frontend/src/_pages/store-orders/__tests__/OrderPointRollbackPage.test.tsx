@@ -168,7 +168,9 @@ describe('ポイント巻き戻しのページ', () => {
     expect(mockedRollback).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole('button', { name: '実行する' }));
     expect(await screen.findByText('12,700 円')).toBeInTheDocument();
-    expect(notify.warning).toHaveBeenCalledWith('他の操作と競合しました');
+    expect(notify.warning).toHaveBeenCalledWith(
+      '受注が他の操作で更新されていたため、巻き戻していません。最新の内容を読み込みます'
+    );
     expect(mockedRollback).toHaveBeenCalledTimes(1);
     // 取り直しは理由の欄を播き直さない。書いた理由のまま、新しい金額を確かめて送り直せる
     expect(screen.getByLabelText('理由')).toHaveValue('確認');

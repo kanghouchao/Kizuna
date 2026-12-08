@@ -4,6 +4,7 @@ import { chooseCourse, confirmPreview } from '../lib/orderTestSupport';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { LOAD_LATEST_LABEL } from '@/shared/ui';
 import { notify } from '@/shared/notify';
+import { LATEST_LOADED_MESSAGE } from '../ui/orderStaleMessages';
 import OrderApplicationConfirmPage from '../ui/OrderApplicationConfirmPage';
 import { OrderApplicationDetail, orderApi, orderApplicationApi } from '@/entities/order';
 
@@ -317,6 +318,9 @@ describe('予約申請の確定画面', () => {
     expect(screen.getByLabelText('備考')).toHaveValue('書き足した備考');
     expect(mockedDetail).toHaveBeenCalledTimes(1);
     expect(notify.error).not.toHaveBeenCalled();
+    expect(notify.warning).toHaveBeenCalledWith(
+      expect.stringContaining('この予約申請は他の操作で更新された')
+    );
 
     mockedDetail.mockResolvedValue(guestApplication({ version: 5, remarks: '店が直した備考' }));
     await waitFor(() => expect(load).toBeEnabled());
@@ -324,6 +328,7 @@ describe('予約申請の確定画面', () => {
     await waitFor(() => expect(screen.getByLabelText('備考')).toHaveValue('店が直した備考'));
     expect(mockedDetail).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
+    expect(notify.success).toHaveBeenCalledWith(LATEST_LOADED_MESSAGE);
     await chooseCourse();
     await waitFor(() => expect(confirmButton()).toBeEnabled());
     fireEvent.click(confirmButton());
