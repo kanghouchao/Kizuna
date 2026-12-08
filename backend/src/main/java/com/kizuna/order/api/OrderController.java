@@ -42,6 +42,7 @@ import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DbConstraint;
 import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.shared.web.Replays;
 import jakarta.validation.Valid;
@@ -241,11 +242,12 @@ public class OrderController {
   public ResponseEntity<OrderCompletionResponse> complete(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody OrderCompletionRequest request,
       Principal principal) {
     var result =
         orderService.complete(
-            storeId, id, orderMapper.toCommand(request), JwtClaims.userIdOf(principal));
+            storeId, id, version, orderMapper.toCommand(request), JwtClaims.userIdOf(principal));
     return ResponseEntity.ok(new OrderCompletionResponse(result.receiptToken()));
   }
 
@@ -289,6 +291,7 @@ public class OrderController {
   public ResponseEntity<OrderAttributionResponse> invalidateAttribution(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody OrderAttributionInvalidationRequest request,
       Principal principal) {
     // 無効化の直後は必ず差し引きが残る。現況の読み口と同じ項目を載せておかないと、画面が「後で行う」で
@@ -302,6 +305,7 @@ public class OrderController {
                     storeId,
                     id,
                     request.getAttributionId(),
+                    version,
                     request.getReason(),
                     JwtClaims.userIdOf(principal)))));
   }
@@ -371,7 +375,7 @@ public class OrderController {
    *
    * <p>新たな操作記録を生む動作なので 201（完了後訂正・伝票トークン発行と同じ扱い）。
    *
-   * <p>二度目は 409。同じ受注への並行要求は受注行のロックで直列化されるためサービス側の判定が撥ねるが、 一意制約に敗れる形で届いた場合も同じ 409 へ落とす（500
+   * <p>巻き戻し済みへの要求は 409。並行要求は受注行のロックで直列化されサービス側の判定が撥ねるが、一意制約に敗れる形で届いた場合も同じ 409 へ落とす（500
    * に化けさせない）。初回の理由・実行者は書き換わらない。
    */
   @PostMapping("/{id}/point-rollback")
@@ -379,6 +383,7 @@ public class OrderController {
   public ResponseEntity<OrderPointRollbackResponse> pointRollback(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody OrderPointRollbackRequest request,
       Principal principal) {
     try {
@@ -386,7 +391,11 @@ public class OrderController {
           .body(
               orderMapper.toResponse(
                   orderPointRollbackService.rollback(
-                      storeId, id, orderMapper.toCommand(request), JwtClaims.userIdOf(principal))));
+                      storeId,
+                      id,
+                      version,
+                      orderMapper.toCommand(request),
+                      JwtClaims.userIdOf(principal))));
     } catch (DataIntegrityViolationException ex) {
       if (!IntegrityViolations.violates(ex, DbConstraint.UQ_T_POINT_ROLLBACKS_ORDER)) {
         throw ex;
@@ -401,23 +410,29 @@ public class OrderController {
   public ResponseEntity<OrderPreviewResponse> completionPreview(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody OrderCompletionRequest request,
       Principal principal) {
     return ResponseEntity.ok(
         orderMapper.toPreviewResponse(
             orderService.completionPreview(
-                storeId, id, orderMapper.toCommand(request), JwtClaims.userIdOf(principal))));
+                storeId,
+                id,
+                version,
+                orderMapper.toCommand(request),
+                JwtClaims.userIdOf(principal))));
   }
 
-  /** 未完了（CONFIRMED / IN_SERVICE）の受注を理由付きで取消す。二度目の取消は状態違反（400）として拒否する。 */
+  /** 未完了（CONFIRMED / IN_SERVICE）の受注を理由付きで取消す。版のずれは 412、読み直した上での二度目の取消は状態違反（400）として拒否する。 */
   @PostMapping("/{id}/cancellation")
   @PreAuthorize("hasAuthority('PERM_ORDER_MANAGE')")
   public ResponseEntity<Void> cancel(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody OrderCancellationRequest request,
       Principal principal) {
-    orderService.cancel(storeId, id, request.getReason(), JwtClaims.userIdOf(principal));
+    orderService.cancel(storeId, id, version, request.getReason(), JwtClaims.userIdOf(principal));
     return ResponseEntity.noContent().build();
   }
 
@@ -426,16 +441,13 @@ public class OrderController {
   public ResponseEntity<OrderCorrectionResult> invalidateCompletion(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody OrderCompletionInvalidationRequest request,
       Principal principal) {
     return ResponseEntity.status(HttpStatus.CREATED)
         .body(
             orderCorrectionService.invalidateCompletion(
-                storeId,
-                id,
-                request.expectedVersion(),
-                request.reason(),
-                JwtClaims.userIdOf(principal)));
+                storeId, id, version, request.reason(), JwtClaims.userIdOf(principal)));
   }
 
   /** 完了受注の明細・実績時刻・コース・特殊サービスを理由付きで訂正する。 状態・ポイントを変えず、訂正前後の採用条件・金額・分数・報酬を返す。 */
@@ -444,13 +456,18 @@ public class OrderController {
   public ResponseEntity<OrderCorrectionResponse> correct(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody OrderCorrectionRequest request,
       Principal principal) {
     return ResponseEntity.status(HttpStatus.CREATED)
         .body(
             orderMapper.toResponse(
                 orderCorrectionService.correct(
-                    storeId, id, orderMapper.toInput(request), JwtClaims.userIdOf(principal))));
+                    storeId,
+                    id,
+                    version,
+                    orderMapper.toInput(request),
+                    JwtClaims.userIdOf(principal))));
   }
 
   /**
@@ -463,6 +480,7 @@ public class OrderController {
   public ResponseEntity<OrderResponse> update(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody OrderUpdateRequest request,
       Authentication authentication) {
     return ResponseEntity.ok(
@@ -470,6 +488,7 @@ public class OrderController {
             orderService.update(
                 storeId,
                 id,
+                version,
                 orderMapper.toCommand(request),
                 JwtClaims.userIdOf(authentication),
                 CustomerManagementAuthority.held(authentication))));
@@ -494,12 +513,14 @@ public class OrderController {
   public OrderPreviewResponse previewUpdate(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody OrderUpdateRequest request,
       Authentication authentication) {
     return orderMapper.toPreviewResponse(
         orderService.previewUpdate(
             storeId,
             id,
+            version,
             orderMapper.toCommand(request),
             JwtClaims.userIdOf(authentication),
             CustomerManagementAuthority.held(authentication)));
@@ -510,11 +531,12 @@ public class OrderController {
   public OrderPreviewResponse previewCorrection(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody OrderCorrectionRequest request,
       Principal principal) {
     return orderMapper.toPreviewResponse(
         orderCorrectionService.preview(
-            storeId, id, orderMapper.toInput(request), JwtClaims.userIdOf(principal)));
+            storeId, id, version, orderMapper.toInput(request), JwtClaims.userIdOf(principal)));
   }
 
   /** 訂正履歴。 */

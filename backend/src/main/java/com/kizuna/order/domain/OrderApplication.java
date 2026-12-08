@@ -1,6 +1,7 @@
 package com.kizuna.order.domain;
 
 import com.kizuna.customer.contact.GuestContactImport;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -197,8 +198,18 @@ public class OrderApplication extends StoreScopedEntity {
     this.processedAt = at;
   }
 
-  /** 本人が取り下げる。失効した PENDING も取り下げられる（本人の整理を妨げる理由が無い）。 */
-  public void withdraw(Long actorId, OffsetDateTime at) {
+  /** {@code If-Match} の版と現物を突き合わせる。ずれは 412 で、画面は申請を読み直してから送り直す。 */
+  public void requireVersion(long expected) {
+    if (getVersion() == null || getVersion() != expected)
+      throw new PreconditionFailedException("この予約申請は別の操作で更新されています。最新の状態を読み直してからやり直してください");
+  }
+
+  /**
+   * 本人が取り下げる。失効した PENDING も取り下げられる（本人の整理を妨げる理由が無い）。取り下げ済みなら何も書かずに false を返す —
+   * 内容を持たない遷移なので、現況を読み直した上での二度目は成功として扱う。
+   */
+  public boolean withdraw(Long actorId, OffsetDateTime at) {
+    if (status == OrderApplicationStatus.WITHDRAWN) return false;
     if (status != OrderApplicationStatus.PENDING) {
       throw new InvalidOrderApplicationOperationException("処理済みの予約申請は取り下げられません（" + status + "）");
     }
@@ -206,6 +217,7 @@ public class OrderApplication extends StoreScopedEntity {
     this.status = OrderApplicationStatus.WITHDRAWN;
     this.processedBy = actorId;
     this.processedAt = at;
+    return true;
   }
 
   private static void requireActorAndTime(Long actorId, OffsetDateTime at) {

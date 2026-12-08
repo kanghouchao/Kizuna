@@ -21,7 +21,6 @@ import com.kizuna.order.domain.OrderQuote;
 import com.kizuna.order.domain.OrderReceiptToken;
 import com.kizuna.order.domain.OrderReceiptTokenRepository;
 import com.kizuna.order.domain.OrderRepository;
-import com.kizuna.order.domain.OrderVersionConflictException;
 import com.kizuna.order.infrastructure.ReceiptTokenGenerator;
 import com.kizuna.point.application.PointLedgerService;
 import com.kizuna.settings.application.BusinessDateService;
@@ -60,9 +59,7 @@ public class OrderService {
   private final NominatableCastLookup nominatableCast;
 
   private RuntimeException eligibilityFailure(boolean confirmedInput, String message) {
-    return !confirmedInput
-        ? new ServiceException(message)
-        : new OrderConfirmationConflict("confirmation_token");
+    return !confirmedInput ? new ServiceException(message) : new OrderConfirmationConflict();
   }
 
   private final ConfirmedShiftLookupService confirmedShiftLookupService;
@@ -119,7 +116,7 @@ public class OrderService {
             () ->
                 eligibilityFailure(
                     calculation.wasPreviewed(
-                        storeId, "CREATE", "", actorId, command, command.confirmationToken()),
+                        storeId, "CREATE", "", null, actorId, command, command.confirmationToken()),
                     NOT_NOMINATABLE_MESSAGE));
     lockSelectedCustomer(storeId, command.customerSelection(), canManageCustomers);
     validateReplacement(storeId, command.replacementForOrderId());
@@ -136,7 +133,7 @@ public class OrderService {
                 command.castId(),
                 command.specialServiceIds(),
                 calculation.wasPreviewed(
-                    storeId, "CREATE", "", actorId, command, command.confirmationToken())),
+                    storeId, "CREATE", "", null, actorId, command, command.confirmationToken())),
             true);
     order.adoptServices(course, calculated.specialServices(), calculated.editableFeeLines());
 
@@ -147,6 +144,7 @@ public class OrderService {
         storeId,
         "CREATE",
         "",
+        null,
         actorId,
         command,
         calculated,
@@ -198,6 +196,7 @@ public class OrderService {
   public OrderDetail update(
       Long storeId,
       String id,
+      long version,
       OrderUpdateCommand command,
       long actorId,
       boolean canManageCustomers) {
@@ -207,16 +206,10 @@ public class OrderService {
     String castId =
         (command.castId() == null || command.castId().isBlank()) ? null : command.castId();
     var locked =
-        lockOrder(
-            storeId,
-            id,
-            command.expectedVersion(),
-            castId,
-            command.customerSelection(),
-            "注文が見つかりません: " + id);
+        lockOrder(storeId, id, version, castId, command.customerSelection(), "注文が見つかりません: " + id);
     Order order = locked.order();
 
-    order.requireVersion(command.expectedVersion());
+    order.requireVersion(version);
 
     // 完了後の内容訂正は権限付き・記録付きの別経路が担う。
     order.requireEditable();
@@ -232,7 +225,7 @@ public class OrderService {
         locked.nominatable(),
         receptionistId,
         calculation.wasPreviewed(
-            storeId, "UPDATE", id, actorId, command, command.confirmationToken()));
+            storeId, "UPDATE", id, version, actorId, command, command.confirmationToken()));
 
     // 経路を省略した更新は経路も媒体も変えない。媒体だけを送る要求は組の規則で撥ねる。
     var acquisition =
@@ -266,13 +259,14 @@ public class OrderService {
                 castId,
                 command.specialServiceIds(),
                 calculation.wasPreviewed(
-                    storeId, "UPDATE", id, actorId, command, command.confirmationToken())),
+                    storeId, "UPDATE", id, version, actorId, command, command.confirmationToken())),
             true);
     calculation.verify(
         command.confirmationToken(),
         storeId,
         "UPDATE",
         id,
+        version,
         actorId,
         command,
         calculated,
@@ -331,6 +325,7 @@ public class OrderService {
   public OrderDetail confirmApplication(
       Long storeId,
       String id,
+      long version,
       OrderApplicationConfirmationCommand command,
       long actorId,
       boolean canManageCustomers) {
@@ -339,6 +334,7 @@ public class OrderService {
         orderApplicationRepository
             .findByIdAndStoreIdForUpdate(id, storeId)
             .orElseThrow(() -> new NotFoundException("予約申請が見つかりません: " + id));
+    application.requireVersion(version);
 
     // 検証は書き換えより先にすべて済ませる。撥ねる要求が集約や台帳を触った後だと、拒否の健全さが
     // トランザクションの巻き戻しだけに掛かる。
@@ -352,13 +348,19 @@ public class OrderService {
               () ->
                   eligibilityFailure(
                       calculation.wasPreviewed(
-                          storeId, "CONFIRM", id, actorId, command, command.confirmationToken()),
+                          storeId,
+                          "CONFIRM",
+                          id,
+                          version,
+                          actorId,
+                          command,
+                          command.confirmationToken()),
                       "指名キャストが在籍中でないため確定できません。内容を修正するか謝絶してください"));
       if (!confirmedShiftLookupService.hasConfirmedShift(
           storeId, command.castId(), command.businessDate())) {
         throw eligibilityFailure(
             calculation.wasPreviewed(
-                storeId, "CONFIRM", id, actorId, command, command.confirmationToken()),
+                storeId, "CONFIRM", id, version, actorId, command, command.confirmationToken()),
             "指名キャストにこの日の確定シフトが無いため確定できません。内容を修正するか謝絶してください");
       }
     }
@@ -382,7 +384,13 @@ public class OrderService {
                 command.castId(),
                 command.specialServiceIds(),
                 calculation.wasPreviewed(
-                    storeId, "CONFIRM", id, actorId, command, command.confirmationToken())),
+                    storeId,
+                    "CONFIRM",
+                    id,
+                    version,
+                    actorId,
+                    command,
+                    command.confirmationToken())),
             true);
     Order order =
         Order.confirmedFrom(
@@ -434,6 +442,7 @@ public class OrderService {
         storeId,
         "CONFIRM",
         id,
+        version,
         actorId,
         command,
         calculated,
@@ -471,14 +480,13 @@ public class OrderService {
   /** 会計と会員への帰属を同一トランザクションで確定する。汎用更新からは完了へ遷移させない。 会員に達しない受注では、事後帰属の所持証明となる伝票トークンを発行して生値を返す。 */
   @Transactional
   public OrderCompletionResult complete(
-      Long storeId, String id, OrderCompletionCommand command, long actorId) {
+      Long storeId, String id, long version, OrderCompletionCommand command, long actorId) {
     specialServices.lock(storeId);
-    Order order =
-        lockOrder(storeId, id, command.expectedVersion(), null, null, "注文が見つかりません: " + id).order();
+    Order order = lockOrder(storeId, id, version, null, null, "注文が見つかりません: " + id).order();
 
     // 検証は台帳を触るより先に済ませる。撥ねる要求が仕訳を積んだ後だと、拒否の健全さがトランザクションの
     // 巻き戻しだけに掛かる（同一トランザクション内の後続の読みには積んだ仕訳が見えてしまう）。
-    order.requireCompletable(command.expectedVersion());
+    order.requireCompletable(version);
 
     var before = OrderAuditSnapshot.of(order);
     specialServices.requireProgress(storeId, order);
@@ -494,10 +502,9 @@ public class OrderService {
     Long memberId = link == null ? null : link.getMemberId();
     boolean previewed =
         calculation.wasPreviewed(
-            storeId, "COMPLETE", id, actorId, command, command.confirmationToken());
+            storeId, "COMPLETE", id, version, actorId, command, command.confirmationToken());
     // 試算した時には会員だった受注の紐づけが外れた。内容の誤りではないので 409 で再試算へ差し戻す。
-    if (memberId == null && usePoints > 0 && previewed)
-      throw new OrderConfirmationConflict("confirmation_token");
+    if (memberId == null && usePoints > 0 && previewed) throw new OrderConfirmationConflict();
     calculated.requireRedeemable(usePoints, memberId != null);
 
     var now = Timestamps.now();
@@ -514,6 +521,7 @@ public class OrderService {
         storeId,
         "COMPLETE",
         id,
+        version,
         actorId,
         command,
         completed,
@@ -540,7 +548,7 @@ public class OrderService {
 
     if (granted != pointsPreview.grantPoints()
         || pointLedgerService.usageUnit() != pointsPreview.usageUnit()) {
-      throw new OrderConfirmationConflict("confirmation_token");
+      throw new OrderConfirmationConflict();
     }
     // ポイント利用は減算の明細行として内訳へ入る（台帳の減算仕訳と対になる記録）。合計はそのぶん下がる。
     order.completeWith(usePoints, granted, now);
@@ -599,6 +607,7 @@ public class OrderService {
         storeId,
         "CREATE",
         "",
+        null,
         actorId,
         command,
         calculated,
@@ -609,6 +618,7 @@ public class OrderService {
   public OrderPreview previewConfirmation(
       Long storeId,
       String id,
+      long version,
       OrderApplicationConfirmationCommand command,
       long actorId,
       boolean canManageCustomers) {
@@ -618,6 +628,7 @@ public class OrderService {
         orderApplicationRepository
             .findByIdAndStoreIdForUpdate(id, storeId)
             .orElseThrow(() -> new NotFoundException("予約申請が見つかりません"));
+    application.requireVersion(version);
     application.ensureDecidable(businessDateService.currentBusinessDate());
     if (command.castId() != null) {
       nominatableCast
@@ -660,6 +671,7 @@ public class OrderService {
         storeId,
         "CONFIRM",
         id,
+        version,
         actorId,
         command,
         calculated,
@@ -701,6 +713,7 @@ public class OrderService {
   public OrderPreview previewUpdate(
       Long storeId,
       String id,
+      long version,
       OrderUpdateCommand command,
       long actorId,
       boolean canManageCustomers) {
@@ -708,16 +721,9 @@ public class OrderService {
     calculation.requirePreviewInput(command.confirmationToken());
     String castId =
         command.castId() == null || command.castId().isBlank() ? null : command.castId();
-    var locked =
-        lockOrder(
-            storeId,
-            id,
-            command.expectedVersion(),
-            castId,
-            command.customerSelection(),
-            "受注が見つかりません");
+    var locked = lockOrder(storeId, id, version, castId, command.customerSelection(), "受注が見つかりません");
     var order = locked.order();
-    order.requireVersion(command.expectedVersion());
+    order.requireVersion(version);
     order.requireEditable();
     validateUpdateAssignments(
         storeId, order, castId, locked.nominatable(), command.receptionistId(), false);
@@ -748,6 +754,7 @@ public class OrderService {
         storeId,
         "UPDATE",
         id,
+        version,
         actorId,
         command,
         calculated,
@@ -756,11 +763,11 @@ public class OrderService {
 
   @Transactional
   public OrderPreview completionPreview(
-      Long storeId, String id, OrderCompletionCommand command, long actorId) {
+      Long storeId, String id, long version, OrderCompletionCommand command, long actorId) {
     specialServices.lock(storeId);
     calculation.requirePreviewInput(command.confirmationToken());
-    var order = lockOrder(storeId, id, command.expectedVersion(), null, null, "受注が見つかりません").order();
-    order.requireCompletable(command.expectedVersion());
+    var order = lockOrder(storeId, id, version, null, null, "受注が見つかりません").order();
+    order.requireCompletable(version);
     specialServices.requireProgress(storeId, order);
     var calculated =
         calculation.calculate(storeId, order, order.getCourse(), command.feeLines(), false);
@@ -777,7 +784,8 @@ public class OrderService {
             false);
     var completed =
         order.quoteCompletion(calculated, usePoints, points.grantPoints(), Timestamps.now());
-    return calculation.preview(storeId, "COMPLETE", id, actorId, command, completed, points);
+    return calculation.preview(
+        storeId, "COMPLETE", id, version, actorId, command, completed, points);
   }
 
   private static ContactSnapshot snapshot(ContactSnapshotInput input) {
@@ -836,13 +844,13 @@ public class OrderService {
   /**
    * 既存の受注を、差し替える指名の在籍 → 顧客 → 受注の順に押さえる（順序とその理由は ADR 0016）。
    *
-   * <p>押さえる先は受注をロックせずに読んで決める。読んだ版が要求と違えば何も押さえずに返し、押さえ終えた受注が
-   * 読んだ時と違う行を指していれば版の食い違いとして返す。統合済みの顧客を握ったまま次の行は待たない。
+   * <p>押さえる先は受注をロックせずに読んで決める。読んだ版が要求と違えば何も押さえずに 412 で返し、押さえ終えた受注が 読んだ時と違う行を指していれば同じく 412
+   * で返す。統合済みの顧客を握ったまま次の行は待たない。統合は受注の顧客を 版を進めて付け替えるので、いずれも読み直した版で送り直せば通る。
    */
   private LockedOrder lockOrder(
       Long storeId,
       String id,
-      Long expectedVersion,
+      long version,
       String castId,
       CustomerSelection selection,
       String notFound) {
@@ -850,9 +858,7 @@ public class OrderService {
         orderRepository
             .findLockTargets(id, storeId)
             .orElseThrow(() -> new NotFoundException(notFound));
-    if (!Objects.equals(targets.getVersion(), expectedVersion)) {
-      throw new OrderVersionConflictException();
-    }
+    if (!Objects.equals(targets.getVersion(), version)) throw Order.changedByAnotherOperation();
     if (selection != null) selection.validate();
     // 縛るのは新しく立てる指名と差し替えだけで、据え置き（同じ指名の再送）は在籍を問わない。指名者が
     // 在籍停止になった未完了の受注も、備考・人数の修正と完了への遷移はできなければならない。
@@ -875,7 +881,7 @@ public class OrderService {
         throw new NotFoundException("顧客が見つかりません");
       }
       if (merged) {
-        if (customerId.equals(current)) throw new OrderVersionConflictException();
+        if (customerId.equals(current)) throw Order.changedByAnotherOperation();
         throw new NotFoundException("顧客が見つかりません");
       }
     }
@@ -885,7 +891,7 @@ public class OrderService {
             .orElseThrow(() -> new NotFoundException(notFound));
     if (!Objects.equals(order.getCustomerId(), current)
         || !Objects.equals(order.getCastId(), targets.getCastId())) {
-      throw new OrderVersionConflictException();
+      throw Order.changedByAnotherOperation();
     }
     return new LockedOrder(order, nominatable);
   }
@@ -907,7 +913,7 @@ public class OrderService {
     if (memberId == null) return OrderPoints.nonMember(pointLedgerService.usageUnit(), usePoints);
     var quote = pointLedgerService.quote(memberId, basis, usePoints);
     if (quote.rejection() != null) {
-      if (confirmed) throw new OrderConfirmationConflict("use_points", quote.rejection());
+      if (confirmed) throw OrderConfirmationConflict.usePoints(quote.rejection());
       throw new ServiceException(quote.rejection());
     }
     return OrderPoints.member(memberCode, usePoints, quote);
@@ -927,15 +933,16 @@ public class OrderService {
 
   /**
    * 未完了（CONFIRMED / IN_SERVICE）の受注を理由付きで取消し、実行者・時刻を記録する。
-   * 店舗・受注のロックで並行操作を直列化し、二度目の取消は状態違反として拒否する（400）。
+   * 店舗・受注のロックで並行操作を直列化し、版を状態より先に照合する。読み直した上での二度目の取消は状態違反として拒否する（400）。
    */
   @Transactional
-  public void cancel(Long storeId, String id, String reason, long actorId) {
+  public void cancel(Long storeId, String id, long version, String reason, long actorId) {
     specialServices.lock(storeId);
     Order order =
         orderRepository
             .findByIdAndStoreIdForUpdate(id, storeId)
             .orElseThrow(() -> new NotFoundException("注文が見つかりません: " + id));
+    order.requireVersion(version);
     var before = OrderAuditSnapshot.of(order);
     order.cancelWith(reason, actorId, Timestamps.now());
     orderRepository.save(order);
@@ -944,11 +951,13 @@ public class OrderService {
 
   /** 予約申請を謝絶する。理由は必須で、実行者と時刻を記録に残す（取消 ADR 0013 の先例）。確定後の取り消しは理由必須の取消操作（{@link #cancel}）に委ねる。 */
   @Transactional
-  public void declineApplication(Long storeId, String id, String reason, long actorId) {
+  public void declineApplication(
+      Long storeId, String id, long version, String reason, long actorId) {
     OrderApplication application =
         orderApplicationRepository
             .findByIdAndStoreId(id, storeId)
             .orElseThrow(() -> new NotFoundException("予約申請が見つかりません: " + id));
+    application.requireVersion(version);
     var before = OrderAuditSnapshot.application(application);
     application.decline(
         reason, actorId, Timestamps.now(), businessDateService.currentBusinessDate());
@@ -957,14 +966,13 @@ public class OrderService {
   }
 
   @Transactional
-  public OrderDetail start(
-      Long storeId, String id, Long expectedVersion, String reason, long actorId) {
+  public OrderDetail start(Long storeId, String id, long version, String reason, long actorId) {
     specialServices.lock(storeId);
     var order =
         orderRepository
             .findByIdAndStoreIdForUpdate(id, storeId)
             .orElseThrow(() -> new NotFoundException("受注が見つかりません"));
-    order.requireVersion(expectedVersion);
+    order.requireVersion(version);
     var before = OrderAuditSnapshot.of(order);
     order.start(reason, actorId, Timestamps.now());
     specialServices.requireProgress(storeId, order);

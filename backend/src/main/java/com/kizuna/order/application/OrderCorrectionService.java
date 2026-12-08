@@ -37,7 +37,7 @@ public class OrderCorrectionService {
   /** 訂正前の快照と更新を同じトランザクションに保存する。受注行をロックしてから要求の版を照合し、 同時訂正による上書きを防ぐ。快照は管理下の集約を書き換える前に作成する。 */
   @Transactional
   public OrderCorrectionOutcome correct(
-      Long storeId, String id, OrderCorrectionInput input, long actorId) {
+      Long storeId, String id, long version, OrderCorrectionInput input, long actorId) {
     specialServices.lock(storeId);
     Order order =
         orderRepository
@@ -46,7 +46,7 @@ public class OrderCorrectionService {
     // 版の照合は何も触る前に行う。全量置換なので、開いたまま別の操作者が訂正を済ませていると、送らなかった
     // 項目まで開いた時点の値で押し戻す — 楽観ロックは要求ごとに現物を読み直すため、この照合が無いと
     // 食い違いを検出できないまま、理由と痕を伴う先の訂正が黙って巻き戻る。
-    order.requireVersion(input.expectedVersion());
+    order.requireVersion(version);
     order.requireCorrectable();
     int previousTotalFee = order.getTotalFee();
     int previousRemuneration = order.getTotalRemuneration();
@@ -65,7 +65,15 @@ public class OrderCorrectionService {
             specialServices.historical(storeId, order, input.specialServiceRevisionIds()),
             true);
     calculation.verify(
-        input.confirmationToken(), storeId, "CORRECT", id, actorId, input, calculated, null);
+        input.confirmationToken(),
+        storeId,
+        "CORRECT",
+        id,
+        version,
+        actorId,
+        input,
+        calculated,
+        null);
     long beforeVersion = order.getVersion();
     var before = OrderCorrectionSnapshot.of(order);
     // 子明細だけの同額訂正でも、親の受注版を進めて履歴順と競合検出を確定する。
@@ -119,12 +127,12 @@ public class OrderCorrectionService {
 
   @Transactional
   public OrderCorrectionResult invalidateCompletion(
-      Long storeId, String id, Long expectedVersion, String reason, long actorId) {
+      Long storeId, String id, long version, String reason, long actorId) {
     var order =
         orderRepository
             .findByIdAndStoreIdForUpdate(id, storeId)
             .orElseThrow(() -> new NotFoundException("受注が見つかりません"));
-    order.requireVersion(expectedVersion);
+    order.requireVersion(version);
     // 受注 → 伝票の順に押さえ、申領の状態確認と帰属・付与の物化の間へ無効化を割り込ませない。
     orderReceiptTokenRepository.findByOrderIdForUpdate(id);
     long beforeVersion = order.getVersion();
@@ -150,14 +158,15 @@ public class OrderCorrectionService {
   }
 
   @Transactional
-  public OrderPreview preview(Long storeId, String id, OrderCorrectionInput input, long actorId) {
+  public OrderPreview preview(
+      Long storeId, String id, long version, OrderCorrectionInput input, long actorId) {
     specialServices.lock(storeId);
     calculation.requirePreviewInput(input.confirmationToken());
     var order =
         orderRepository
             .findByIdAndStoreIdForUpdate(id, storeId)
             .orElseThrow(() -> new NotFoundException("受注が見つかりません"));
-    order.requireVersion(input.expectedVersion());
+    order.requireVersion(version);
     order.requireCorrectable();
     var course =
         input.courseRevisionId() == null
@@ -167,6 +176,7 @@ public class OrderCorrectionService {
         storeId,
         "CORRECT",
         id,
+        version,
         actorId,
         input,
         calculation.calculate(

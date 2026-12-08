@@ -2,7 +2,7 @@
 
 import { OrderCorrectionHistoryDialog } from '@/widgets/order-correction-history';
 
-import { orderConflictField, StaleOrderError, useOrderConfirmation } from './useOrderConfirmation';
+import { StaleOrderError, useOrderConfirmation } from './useOrderConfirmation';
 import { INPUT_KEPT_MESSAGE, LATEST_LOADED_MESSAGE, STALE_MESSAGE } from './orderStaleMessages';
 
 import { OrderEditorSection } from './OrderEditorSection';
@@ -32,6 +32,7 @@ import {
 } from '@/entities/order';
 import {
   getApiErrorMessage,
+  isPreconditionFailed,
   storePath,
   useKeyedResource,
   useResourceInitialization,
@@ -251,7 +252,6 @@ export default function OrderEditPage() {
             JSON.stringify((current.special_services ?? []).map(item => item.service_id))
           ? { special_service_ids: values.special_service_ids }
           : {}),
-      expected_version: current.version,
       // 指名と受付担当は触っていなくても毎回運ぶ。省略は「変更しない」ではなく「外す」と区別できないため、
       // 設定済みの受注では要求そのものが撥ねられる（サーバ側の契約）。欄が空のまま
       // （未設定で確定した受注）なら元の値をそのまま返し、この画面が外す口にならないようにする。
@@ -271,9 +271,10 @@ export default function OrderEditPage() {
         : {}),
     };
     const operation = resource.capture();
+    const version = current.version;
     let token: string | null;
     try {
-      token = await confirmation.confirm(() => orderApi.previewUpdate(orderId, request));
+      token = await confirmation.confirm(() => orderApi.previewUpdate(orderId, version, request));
     } catch (error) {
       // 試算が版の食い違いで止まったときだけここへ来る
       if (error instanceof StaleOrderError && error.reloadNow) await loadLatest();
@@ -281,22 +282,14 @@ export default function OrderEditPage() {
       return;
     }
     if (!token) return;
-    let conflict: unknown;
+    let stale = false;
     const outcome = await writer.write(
-      () => orderApi.update(orderId, { ...request, confirmation_token: token }),
+      () => orderApi.update(orderId, version, { ...request, confirmation_token: token }),
       {
-        failure: (error, kind) => {
-          if (kind === 'conflict') conflict = error;
-          if (!operation.isCurrent()) return;
-          const field = orderConflictField(error);
-          if (field === 'expected_version') return;
-          if (field === 'confirmation_token') {
-            notify.warning(
-              '採用条件が変更されたため保存できませんでした。入力を残したまま最新の状態を取得します'
-            );
-            return;
-          }
-          // 終端状態の凍結など、サーバは対処の分かる文言を返す。汎用文言に潰さない
+        failure: error => {
+          stale = isPreconditionFailed(error);
+          if (!operation.isCurrent() || stale) return;
+          // 試算の後の条件の変化・終端状態の凍結など、サーバは対処の分かる文言を返す。汎用文言に潰さない
           notify.error(getApiErrorMessage(error, '受注の更新に失敗しました'));
         },
         onSuccess: () => {
@@ -307,8 +300,8 @@ export default function OrderEditPage() {
       }
     );
     if (outcome !== 'conflict') return;
-    // 版の食い違いは操作者の読み込みを待つ。業務の競合は入力を残したまま版を取り直す
-    if (orderConflictField(conflict) === 'expected_version') markStale();
+    // 版の食い違い（412）は操作者の読み込みを待つ。業務の競合（409）は入力を残したまま版を取り直す
+    if (stale) markStale();
     else await reloadKeepingInput();
   };
 

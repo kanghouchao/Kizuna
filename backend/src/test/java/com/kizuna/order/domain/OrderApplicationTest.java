@@ -72,7 +72,7 @@ class OrderApplicationTest {
   }
 
   @Test
-  @DisplayName("終端（確定・謝絶・取り下げ）の申請にはどの操作も撥ねられ、初回の記録が残ること")
+  @DisplayName("終端（確定・謝絶・取り下げ）の申請への操作は撥ねられ（取り下げ済みへの取り下げだけは何も書かずに通る）、初回の記録が残ること")
   void terminalApplications_rejectEveryOperation() {
     for (OrderApplicationStatus terminal :
         List.of(
@@ -87,9 +87,13 @@ class OrderApplicationTest {
       assertThatThrownBy(() -> application.decline("二度目の理由", 8L, AT, TODAY))
           .as("状態 %s への謝絶が拒否されること", terminal)
           .isInstanceOf(InvalidOrderApplicationOperationException.class);
-      assertThatThrownBy(() -> application.withdraw(8L, AT))
-          .as("状態 %s への取り下げが拒否されること", terminal)
-          .isInstanceOf(InvalidOrderApplicationOperationException.class);
+      if (terminal == OrderApplicationStatus.WITHDRAWN) {
+        assertThat(application.withdraw(8L, AT)).as("取り下げ済みへの取り下げは何も書かずに通ること").isFalse();
+      } else {
+        assertThatThrownBy(() -> application.withdraw(8L, AT))
+            .as("状態 %s への取り下げが拒否されること", terminal)
+            .isInstanceOf(InvalidOrderApplicationOperationException.class);
+      }
       assertThat(application.getStatus()).as("拒否時に状態が変わらないこと").isEqualTo(terminal);
       assertThat(application.getProcessedBy()).as("拒否時に実行者が書かれないこと").isNull();
     }

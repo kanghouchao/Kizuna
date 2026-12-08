@@ -78,13 +78,14 @@ public class OrderPointRollbackService {
         order.getTotalFee(),
         Math.toIntExact(preview.reversibleUsedPoints()),
         Math.toIntExact(order.getTotalFee() + preview.reversibleUsedPoints()),
-        pointLedgerService.rollbackHistory(orderId).orElse(null));
+        pointLedgerService.rollbackHistory(orderId).orElse(null),
+        order.getVersion());
   }
 
   /**
    * 巻き戻しを実行する。
    *
-   * <p>対象は<b>完了した受注だけ</b>。未完了の受注を許すと、記録だけが先に書かれたあとの完了が付与を積み、 その付与を打ち消す手立てが残らない（二度目の巻き戻しは 409
+   * <p>対象は<b>完了した受注だけ</b>。未完了の受注を許すと、記録だけが先に書かれたあとの完了が付与を積み、 その付与を打ち消す手立てが残らない（巻き戻し済みへの要求は 409
    * で撥ねられる）。取消済みの受注には打ち消す 授受がそもそも無い。
    *
    * <p>押さえる順は受注行 → 伝票トークン行 → 会員の加算ロット（ADR 0016 の向き）。トークン行を押さえるのは事後申領と
@@ -92,11 +93,12 @@ public class OrderPointRollbackService {
    */
   @Transactional
   public PointRollbackHistory rollback(
-      Long storeId, String orderId, OrderPointRollbackCommand command, long actorId) {
+      Long storeId, String orderId, long version, OrderPointRollbackCommand command, long actorId) {
     Order order =
         orderRepository
             .findByIdAndStoreIdForUpdate(orderId, storeId)
             .orElseThrow(() -> new NotFoundException("注文が見つかりません: " + orderId));
+    order.requireVersion(version);
     order.requirePointRollbackable();
     orderReceiptTokenRepository.findByOrderIdForUpdate(orderId);
     String beforeVersion = String.valueOf(order.getVersion());
@@ -106,9 +108,9 @@ public class OrderPointRollbackService {
     }
     String attributedBefore = Boolean.toString(activeMemberCode(storeId, orderId) != null);
     long offset = pointLedgerService.previewRollbackForOrder(orderId).reversibleUsedPoints();
-    if (!order.getTotalFee().equals(command.expectedTotalFee())
-        || offset != command.expectedOffsetAmount().longValue()) {
-      throw new ConflictException("請求または相殺額が変わりました。内容を再確認してください");
+    // 受注自身の請求は版の照合が守る。相殺額は台帳の値なので、下見の後の変化は 409 で返す。
+    if (offset != command.expectedOffsetAmount().longValue()) {
+      throw new ConflictException("相殺額が変わりました。内容を再確認してください");
     }
     PointRollbackResult result =
         pointLedgerService.rollbackForOrder(

@@ -41,4 +41,7 @@ public class OrderApplicationResponse {
 
   /** 希望日を過ぎても処理されていない申請（失効）。確定・謝絶はサーバ側でも拒否される。 */
   private boolean expired;
+
+  /** 確定・謝絶で {@code If-Match} に送り返す申請の版。 */
+  private Long version;
 }

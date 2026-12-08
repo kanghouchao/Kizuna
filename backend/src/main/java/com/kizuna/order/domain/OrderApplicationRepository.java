@@ -50,7 +50,8 @@ public interface OrderApplicationRepository extends StoreScopedRepository<OrderA
              a.requesterDeclaredName as requesterDeclaredName,
              a.contactName as contactName, a.contactPhoneNumber as contactPhoneNumber,
              a.contactEmail as contactEmail, a.contactLineId as contactLineId,
-             a.orderId as orderId, a.declinedReason as declinedReason
+             a.orderId as orderId, a.declinedReason as declinedReason,
+             a.version as version
       from com.kizuna.order.domain.OrderApplication a
         left join com.kizuna.cast.domain.CastEnrollment ce
           on ce.id = a.castId and ce.storeId = a.storeId
@@ -77,7 +78,8 @@ public interface OrderApplicationRepository extends StoreScopedRepository<OrderA
       select a.id as id, a.storeId as storeId, st.name as storeName,
              a.businessDate as businessDate,
              a.arrivalScheduledStartTime as arrivalScheduledStartTime,
-             a.pax as pax, k.name as castName, a.status as status
+             a.pax as pax, k.name as castName, a.status as status,
+             a.version as version
       from com.kizuna.order.domain.OrderApplication a
         join com.kizuna.store.domain.Store st on st.id = a.storeId
         left join com.kizuna.cast.domain.CastEnrollment ce

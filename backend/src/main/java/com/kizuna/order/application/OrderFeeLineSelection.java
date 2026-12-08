@@ -113,7 +113,7 @@ public class OrderFeeLineSelection {
     try {
       return catalog.current(storeId, id, OrderServiceCatalog.SelectionKind.SURCHARGE);
     } catch (NotFoundException ex) {
-      if (saving) throw new OrderConfirmationConflict("confirmation_token");
+      if (saving) throw new OrderConfirmationConflict();
       throw ex;
     }
   }

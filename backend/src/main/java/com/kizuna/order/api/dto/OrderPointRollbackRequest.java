@@ -6,11 +6,9 @@ import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
-/** 理由と確認済みの請求・相殺額。受注単位の一意性が再送を拒み、任意額は入力できない。 */
+/** 理由と下見で確認した相殺額。受注単位の一意性が再送を拒み、任意額は入力できない。受注自身の請求は {@code If-Match} の版が守る。 */
 @Data
 public class OrderPointRollbackRequest {
-
-  @NotNull @PositiveOrZero private Integer expectedTotalFee;
 
   @NotNull @PositiveOrZero private Integer expectedOffsetAmount;
 

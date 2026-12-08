@@ -93,17 +93,8 @@ const confirmedOrder: Order = {
 
 const renderPage = () => render(<OrderCompletionPage />);
 
+// 送った版が古い要求。受注は他の操作で変わっている
 const conflict = {
-  response: {
-    status: 409,
-    data: {
-      error: 'この受注は別の操作者が更新しました。最新の内容を読み直してからやり直してください',
-      details: { expected_version: '最新の内容を読み直してください' },
-    },
-  },
-};
-// 版の照合を通った後、保存の直前に他の操作に先を越された要求。受注は変わっている
-const lostLock = {
   response: {
     status: 412,
     data: { error: '他の操作と競合しました。最新の状態を取得してやり直してください' },
@@ -206,14 +197,15 @@ describe('受注の完了画面', () => {
     await waitFor(() =>
       expect(mockedPreview).toHaveBeenCalledWith(
         'o1',
+        3,
         expect.objectContaining({
-          expected_version: 3,
           fee_lines: [expect.objectContaining({ amount: 12000 })],
         })
       )
     );
     expect(mockedPreview).not.toHaveBeenCalledWith(
       'o1',
+      expect.any(Number),
       expect.objectContaining({ fee_lines: [expect.objectContaining({ amount: 0 })] })
     );
   });
@@ -224,7 +216,7 @@ describe('受注の完了画面', () => {
     expect(screen.queryByLabelText('コース名')).not.toBeInTheDocument();
     await completeWith('8000');
     await waitFor(() => expect(mockedComplete).toHaveBeenCalled());
-    expect(mockedComplete.mock.calls[0][1]).not.toHaveProperty('course_id');
+    expect(mockedComplete.mock.calls[0][2]).not.toHaveProperty('course_id');
   });
 
   it('受注を取得できなければ、その領域が失敗を名乗り再試行を出す', async () => {
@@ -291,8 +283,8 @@ describe('受注の完了画面', () => {
     await waitFor(() =>
       expect(mockedPreview).toHaveBeenCalledWith(
         'o1',
+        3,
         expect.objectContaining({
-          expected_version: 3,
           fee_lines: [expect.objectContaining({ amount: 0 })],
         })
       )
@@ -309,8 +301,8 @@ describe('受注の完了画面', () => {
     await waitFor(() =>
       expect(mockedPreview).toHaveBeenLastCalledWith(
         'o1',
+        3,
         expect.objectContaining({
-          expected_version: 3,
           fee_lines: [expect.objectContaining({ amount: 8000 })],
         })
       )
@@ -416,10 +408,10 @@ describe('受注の完了画面', () => {
 
     await waitFor(() => expect(mockedComplete).toHaveBeenCalledTimes(1));
     expect(mockedComplete.mock.calls[0][0]).toBe('o1');
-    expect(mockedComplete.mock.calls[0][1].fee_lines).toEqual([
+    expect(mockedComplete.mock.calls[0][2].fee_lines).toEqual([
       { kind: 'CREDIT_SURCHARGE', name: '会計', amount: 8000 },
     ]);
-    expect(mockedComplete.mock.calls[0][1].use_points).toBeUndefined();
+    expect(mockedComplete.mock.calls[0][2].use_points).toBeUndefined();
     expect(notify.success).toHaveBeenCalledWith('オーダーを完了しました');
     // 戻るで完了済みの受注の画面へ帰らないよう、push ではなく replace
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith(LIST_HREF));
@@ -448,7 +440,7 @@ describe('受注の完了画面', () => {
     fireEvent.click(await screen.findByRole('button', { name: '完了する' }));
     await confirmPreview();
     await waitFor(() => expect(mockedComplete).toHaveBeenCalledTimes(2));
-    expect(mockedComplete.mock.calls[1][1]).toEqual(mockedComplete.mock.calls[0][1]);
+    expect(mockedComplete.mock.calls[1]).toEqual(mockedComplete.mock.calls[0]);
   });
 
   it('試算中の理由を名指さない 409 は受注を読み直さず同じ入力で再試行できる', async () => {
@@ -474,7 +466,7 @@ describe('受注の完了画面', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '再試行' }));
     await confirmPreview();
     await waitFor(() => expect(mockedComplete).toHaveBeenCalledTimes(1));
-    expect(mockedComplete.mock.calls[0][1]).toEqual(
+    expect(mockedComplete.mock.calls[0][2]).toEqual(
       expect.objectContaining({
         use_points: 200,
         fee_lines: [{ kind: 'CREDIT_SURCHARGE', name: '会計', amount: 8000 }],
@@ -483,29 +475,34 @@ describe('受注の完了画面', () => {
     expect(mockedGet).toHaveBeenCalledTimes(1);
   });
 
-  it('保存時の残高不足は理由と利用点数の見直しを示し入力を保持する', async () => {
+  it('保存時の利用ポイントの 409 は欄の誤りとして出し、入力を残して試算し直す', async () => {
     mockedComplete.mockRejectedValueOnce({
       response: {
         status: 409,
         data: {
           error: 'ポイント残高が不足しています（残高: 100）',
-          details: { use_points: '利用点数を見直してください' },
+          details: { use_points: 'ポイント残高が不足しています' },
         },
       },
     });
     renderPage();
     fireEvent.change(await screen.findByLabelText('利用ポイント'), { target: { value: '200' } });
     await completeWith('8000');
-    await waitFor(() =>
-      expect(notify.error).toHaveBeenCalledWith(
-        expect.stringMatching(/残高: 100.*利用点数を見直してください/)
-      )
-    );
-    // 版は取り直すが、入力は置き換えない
+    const previewsBefore = mockedPreview.mock.calls.length;
+    // 版は取り直すが、入力は置き換えない。取り直した版で見込みも取り直す
     await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(notify.success).toHaveBeenCalledWith(INPUT_KEPT_MESSAGE));
+    await waitFor(() => expect(mockedPreview.mock.calls.length).toBeGreaterThan(previewsBefore));
     expect(await screen.findByLabelText('利用ポイント')).toHaveValue(200);
+    // 欄が理由を述べるので通知は重ねない。受注の版の食い違いではないので読み込みの案内も出さない
+    expect(screen.getByText('ポイント残高が不足しています')).toBeInTheDocument();
+    expect(screen.getByLabelText('利用ポイント')).toHaveAttribute('aria-invalid', 'true');
+    expect(notify.error).not.toHaveBeenCalled();
+    expect(notify.warning).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
     expect(mockedComplete).toHaveBeenCalledTimes(1);
     expect(mockReplace).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: '完了する' })).toBeEnabled();
   });
 
   it('業務の 409 の後は取り直し終えるまで再送できず、取り直しても入力を残す', async () => {
@@ -537,17 +534,13 @@ describe('受注の完了画面', () => {
     expect(await screen.findByLabelText('利用ポイント')).toHaveValue(200);
     // 残高の見込みも、取り直した版で取り直す
     await waitFor(() => expect(mockedPreview.mock.calls.length).toBeGreaterThan(previewsBefore));
-    expect(mockedPreview).toHaveBeenLastCalledWith(
-      'o1',
-      expect.objectContaining({ expected_version: 4 })
-    );
+    expect(mockedPreview).toHaveBeenLastCalledWith('o1', 4, expect.anything());
     expect(screen.getByLabelText('明細1の金額')).toHaveValue(8000);
     fireEvent.click(await screen.findByRole('button', { name: '完了する' }));
     await confirmPreview();
     await waitFor(() => expect(mockedComplete).toHaveBeenCalledTimes(2));
-    expect(mockedComplete.mock.calls[1][1]).toEqual(
-      expect.objectContaining({ expected_version: 4, use_points: 200 })
-    );
+    expect(mockedComplete.mock.calls[1][1]).toBe(4);
+    expect(mockedComplete.mock.calls[1][2]).toEqual(expect.objectContaining({ use_points: 200 }));
   });
 
   it('入力を残す取り直しで、消した明細を戻さない', async () => {
@@ -571,9 +564,8 @@ describe('受注の完了画面', () => {
     fireEvent.click(screen.getByRole('button', { name: '完了する' }));
     await confirmPreview();
     await waitFor(() => expect(mockedComplete).toHaveBeenCalledTimes(2));
-    expect(mockedComplete.mock.calls[1][1]).toEqual(
-      expect.objectContaining({ expected_version: 4, fee_lines: [] })
-    );
+    expect(mockedComplete.mock.calls[1][1]).toBe(4);
+    expect(mockedComplete.mock.calls[1][2]).toEqual(expect.objectContaining({ fee_lines: [] }));
   });
 
   it('利用ポイントを入れたら、その値を添えて送る', async () => {
@@ -583,8 +575,8 @@ describe('受注の完了画面', () => {
     await completeWith('8000');
 
     await waitFor(() => expect(mockedComplete).toHaveBeenCalledTimes(1));
-    expect(mockedComplete.mock.calls[0][1]).toEqual({
-      expected_version: 3,
+    expect(mockedComplete.mock.calls[0][1]).toBe(3);
+    expect(mockedComplete.mock.calls[0][2]).toEqual({
       confirmation_token: 'confirmed',
       fee_lines: [{ kind: 'CREDIT_SURCHARGE', name: '会計', amount: 8000 }],
       use_points: 200,
@@ -612,6 +604,7 @@ describe('受注の完了画面', () => {
     ).toBeInTheDocument();
     expect(mockedPreview).toHaveBeenLastCalledWith(
       'o1',
+      expect.any(Number),
       expect.objectContaining({ use_points: 200 })
     );
     expect(mockedComplete).not.toHaveBeenCalled();
@@ -625,6 +618,7 @@ describe('受注の完了画面', () => {
     await waitFor(() =>
       expect(mockedComplete).toHaveBeenCalledWith(
         'o1',
+        expect.any(Number),
         expect.objectContaining({ use_points: undefined })
       )
     );
@@ -653,16 +647,13 @@ describe('受注の完了画面', () => {
     await confirmPreview();
 
     await waitFor(() => expect(mockedComplete).toHaveBeenCalledTimes(1));
-    expect(mockedComplete.mock.calls[0][1].expected_version).toBe(7);
+    expect(mockedComplete.mock.calls[0][1]).toBe(7);
   });
 
-  it.each([
-    ['版の照合で弾かれた 409', conflict],
-    ['保存の直前に先を越された 412', lostLock],
-  ])(
+  it.each([['送った版が古い 412', conflict]])(
     '%s は通知して入力を残し、読み込むと取り直した内容と版で播き直す',
     async (_name, rejection) => {
-      // 読み込まないと画面は古い版を持ったままで、その場の再送は何度でも 409 になる（行き止まり）
+      // 読み込まないと画面は古い版を持ったままで、その場の再送は何度でも 412 になる（行き止まり）
       mockedGet
         .mockResolvedValueOnce({
           ...confirmedOrder,
@@ -718,7 +709,7 @@ describe('受注の完了画面', () => {
       fireEvent.click(await screen.findByRole('button', { name: '完了する' }));
       await confirmPreview();
       await waitFor(() => expect(mockedComplete).toHaveBeenCalledTimes(2));
-      expect(mockedComplete.mock.calls[1][1].expected_version).toBe(4);
+      expect(mockedComplete.mock.calls[1][1]).toBe(4);
     }
   );
 

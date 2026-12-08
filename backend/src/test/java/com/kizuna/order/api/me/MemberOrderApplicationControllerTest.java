@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -53,7 +55,8 @@ class MemberOrderApplicationControllerTest {
   static class MethodSecurityConfig {}
 
   private static MemberOrderApplicationResult emptyResult() {
-    return new MemberOrderApplicationResult(null, null, null, null, null, null, null, null, false);
+    return new MemberOrderApplicationResult(
+        null, null, null, null, null, null, null, null, false, null);
   }
 
   private static final String BODY =
@@ -77,7 +80,8 @@ class MemberOrderApplicationControllerTest {
     ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
     when(memberOrderApplicationService.list(anyLong(), pageable.capture()))
         .thenReturn(new PageImpl<>(List.of()));
-    when(memberOrderApplicationService.withdraw(anyLong(), anyString())).thenReturn(emptyResult());
+    when(memberOrderApplicationService.withdraw(anyLong(), anyString(), anyLong()))
+        .thenReturn(emptyResult());
 
     mockMvc
         .perform(
@@ -97,8 +101,21 @@ class MemberOrderApplicationControllerTest {
     mockMvc
         .perform(
             memberPost("/me/order-applications/a1/withdrawal")
+                .header("If-Match", "\"2\"")
                 .with(jwtUser(USER_ID, "ROLE_MEMBER")))
         .andExpect(status().isOk());
+    verify(memberOrderApplicationService).withdraw(USER_ID, "a1", 2L);
+  }
+
+  @Test
+  @DisplayName("取り下げは If-Match が無ければ 428 で撥ね、サービスへ届かないこと")
+  void withdrawalWithoutIfMatchIsPreconditionRequired() throws Exception {
+    mockMvc
+        .perform(
+            memberPost("/me/order-applications/a1/withdrawal")
+                .with(jwtUser(USER_ID, "ROLE_MEMBER")))
+        .andExpect(status().isPreconditionRequired());
+    verifyNoInteractions(memberOrderApplicationService);
   }
 
   @Test

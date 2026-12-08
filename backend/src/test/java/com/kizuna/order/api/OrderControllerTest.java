@@ -25,10 +25,12 @@ import com.kizuna.order.application.OrderAttributionCorrectionService;
 import com.kizuna.order.application.OrderAttributionService;
 import com.kizuna.order.application.OrderAttributionState;
 import com.kizuna.order.application.OrderCompletionResult;
+import com.kizuna.order.application.OrderConfirmationConflict;
 import com.kizuna.order.application.OrderCorrectionHistory;
 import com.kizuna.order.application.OrderCorrectionOutcome;
 import com.kizuna.order.application.OrderCorrectionService;
 import com.kizuna.order.application.OrderDetail;
+import com.kizuna.order.application.OrderPointRollbackPreview;
 import com.kizuna.order.application.OrderPointRollbackService;
 import com.kizuna.order.application.OrderPoints;
 import com.kizuna.order.application.OrderPreview;
@@ -47,6 +49,7 @@ import com.kizuna.order.domain.OrderSortKey;
 import com.kizuna.order.domain.OrderStatus;
 import com.kizuna.order.domain.OrderView;
 import com.kizuna.point.application.PointLedgerService.PointRollbackHistory;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
 import com.kizuna.shared.storescope.StoreScope;
@@ -56,6 +59,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -103,11 +107,11 @@ class OrderControllerTest {
 
   /** 完了の要求本文。会計金額は受け取らず、会計の場で確定した内訳を送る。 */
   private static final String COMPLETION_BODY =
-      "{\"expected_version\":3,\"fee_lines\":[{\"kind\":\"CREDIT_SURCHARGE\",\"name\":\"会計\",\"amount\":12000}]}";
+      "{\"fee_lines\":[{\"kind\":\"CREDIT_SURCHARGE\",\"name\":\"会計\",\"amount\":12000}]}";
 
   /** 完了後訂正の要求本文。門が直せる三組の全量を毎回送る（省略は「値なし」）。 */
   private static final String CORRECTION_BODY =
-      "{\"expected_version\":3,\"reason\":\"金額の誤記\","
+      "{\"reason\":\"金額の誤記\","
           + "\"actual_arrival_time\":\"20:15:00\",\"actual_end_time\":\"22:40:00\","
           + "\"course_revision_id\":\"revision\","
           + "\"fee_lines\":[{\"kind\":\"CREDIT_SURCHARGE\",\"name\":\"指名料\",\"amount\":15000}]}";
@@ -157,19 +161,20 @@ class OrderControllerTest {
   @DisplayName("完了は名乗られた店舗の id で service を呼ぶこと")
   void completionPassesTheCurrentStore() throws Exception {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
-    when(orderService.complete(any(), any(), any(), anyLong()))
+    when(orderService.complete(any(), any(), anyLong(), any(), anyLong()))
         .thenReturn(new OrderCompletionResult(null));
 
     mockMvc
         .perform(
             post("/orders/o1/completion")
                 .header("X-Store-ID", STORE_ID.toString())
+                .header("If-Match", "\"3\"")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(COMPLETION_BODY)
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isOk());
 
-    verify(orderService).complete(eq(STORE_ID), eq("o1"), any(), eq(USER_ID));
+    verify(orderService).complete(eq(STORE_ID), eq("o1"), eq(3L), any(), eq(USER_ID));
   }
 
   @Test
@@ -273,6 +278,8 @@ class OrderControllerTest {
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.content[0].id").value("o1"))
+        // 行から取消すとき If-Match で送り返す版
+        .andExpect(jsonPath("$.content[0].version").value(6))
         .andExpect(jsonPath("$.content[0].receipt_token").doesNotExist())
         .andExpect(jsonPath("$.content[0].cast_driver_message").doesNotExist());
   }
@@ -298,7 +305,7 @@ class OrderControllerTest {
   @DisplayName("完了の応答は伝票トークンだけを持ち、受注の項目を載せないこと")
   void completionResponseCarriesOnlyTheReceiptToken() throws Exception {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
-    when(orderService.complete(any(), any(), any(), anyLong()))
+    when(orderService.complete(any(), any(), anyLong(), any(), anyLong()))
         .thenReturn(new OrderCompletionResult("raw-token"));
 
     mockMvc
@@ -319,35 +326,18 @@ class OrderControllerTest {
 
     mockMvc
         .perform(
-            storePost("/orders/o1/completion", "{\"expected_version\":3,\"fee_lines\":[null]}")
+            storePost("/orders/o1/completion", "{\"fee_lines\":[null]}")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isBadRequest());
 
-    verify(orderService, never()).complete(any(), any(), any(), anyLong());
-  }
-
-  @Test
-  @DisplayName("版を載せない完了要求は契約で撥ねられ、サービスへ届かないこと")
-  void completionWithoutTheExpectedVersionIsRejected() throws Exception {
-    // 完了は終端化で、書いた後の救済は訂正の門しか無い。版が無いと食い違いを検出できない
-    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
-
-    mockMvc
-        .perform(
-            storePost(
-                    "/orders/o1/completion",
-                    "{\"fee_lines\":[{\"kind\":\"CREDIT_SURCHARGE\",\"name\":\"会計\",\"amount\":12000}]}")
-                .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
-        .andExpect(status().isBadRequest());
-
-    verify(orderService, never()).complete(any(), any(), any(), anyLong());
+    verify(orderService, never()).complete(any(), any(), anyLong(), any(), anyLong());
   }
 
   @Test
   @DisplayName("会員へ帰属した完了では伝票トークンのキーごと消えること")
   void completionOfAMemberOrderOmitsTheReceiptTokenKey() throws Exception {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
-    when(orderService.complete(any(), any(), any(), anyLong()))
+    when(orderService.complete(any(), any(), anyLong(), any(), anyLong()))
         .thenReturn(new OrderCompletionResult(null));
 
     mockMvc
@@ -428,9 +418,9 @@ class OrderControllerTest {
   @DisplayName("受注管理権限があれば完了処理と事前計算を呼べること")
   void completionAndPreviewAreAllowedForOrderManage() throws Exception {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
-    when(orderService.complete(any(), any(), any(), anyLong()))
+    when(orderService.complete(any(), any(), anyLong(), any(), anyLong()))
         .thenReturn(new OrderCompletionResult(null));
-    when(orderService.completionPreview(any(), any(), any(), anyLong()))
+    when(orderService.completionPreview(any(), any(), anyLong(), any(), anyLong()))
         .thenReturn(
             new OrderPreview(
                 "token",
@@ -469,7 +459,7 @@ class OrderControllerTest {
                     0,
                     new OrderServiceAdoption(
                         "s1", "r1", 2, "CURRENT_SETTING", OffsetDateTime.now()))));
-    when(orderService.completionPreview(any(), eq("o1"), any(), eq(USER_ID)))
+    when(orderService.completionPreview(any(), eq("o1"), eq(3L), any(), eq(USER_ID)))
         .thenReturn(
             new OrderPreview(
                 "token",
@@ -518,7 +508,7 @@ class OrderControllerTest {
     // 未指定を 0 として黙って通すと、付与なしの完了が事故として成立する
     mockMvc
         .perform(
-            storePost("/orders/o1/completion", "{\"expected_version\":3,\"use_points\": 100}")
+            storePost("/orders/o1/completion", "{\"use_points\": 100}")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isBadRequest());
   }
@@ -527,7 +517,7 @@ class OrderControllerTest {
   @DisplayName("汎用更新の契約はキャスト・受付担当の省略を受け付けること（可否は受注の状態が決める）")
   void orderUpdateContractAcceptsAnOmittedCastAndReceptionist() throws Exception {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
-    when(orderService.update(any(), any(), any(), anyLong(), anyBoolean()))
+    when(orderService.update(any(), any(), anyLong(), any(), anyLong(), anyBoolean()))
         .thenReturn(
             new OrderDetail(
                 view("o1", OrderStatus.CONFIRMED), null, List.of(), 0, 0, List.of(), List.of()));
@@ -536,15 +526,11 @@ class OrderControllerTest {
     // 「既にある指名・受付担当は外せない」判定は受注の状態を見るサービス層が持つ（OrderServiceTest）。
     // 店舗起点の受注に対する 400 が経路として維持されることは MemberOrderIT が通しで固定する。
     mockMvc
-        .perform(
-            storePut("/orders/o1", "{\"expected_version\":0,\"pax\": 3}")
-                .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
+        .perform(storePut("/orders/o1", "{\"pax\": 3}").with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isOk());
     mockMvc
         .perform(
-            storePut(
-                    "/orders/o1",
-                    "{\"expected_version\":0,\"expected_version\":0,\"cast_id\": \"cast-1\", \"pax\": 3}")
+            storePut("/orders/o1", "{\"cast_id\": \"cast-1\", \"pax\": 3}")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isOk());
   }
@@ -738,7 +724,7 @@ class OrderControllerTest {
         .andExpect(status().isBadRequest());
 
     // 正向対照: 上限ちょうどは通る
-    when(orderAttributionService.invalidate(any(), any(), any(), any(), anyLong()))
+    when(orderAttributionService.invalidate(any(), any(), any(), anyLong(), any(), anyLong()))
         .thenReturn(OrderAttributionState.none());
     mockMvc
         .perform(
@@ -772,7 +758,7 @@ class OrderControllerTest {
         .perform(
             storePost(
                     "/orders/o1/point-rollback",
-                    "{\"reason\": \"誤完了\",\"expected_total_fee\":11700,\"expected_offset_amount\":300}")
+                    "{\"reason\": \"誤完了\",\"expected_offset_amount\":300}")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isForbidden());
     mockMvc
@@ -795,8 +781,7 @@ class OrderControllerTest {
     mockMvc
         .perform(
             storePost(
-                    "/orders/o1/point-rollback",
-                    "{\"reason\":\"返還\",\"expected_total_fee\":0,\"expected_offset_amount\":0}")
+                    "/orders/o1/point-rollback", "{\"reason\":\"返還\",\"expected_offset_amount\":0}")
                 .with(jwtUser(USER_ID, "PERM_POINT_ADJUST")))
         .andExpect(status().isForbidden());
     verifyNoInteractions(orderPointRollbackService);
@@ -811,22 +796,20 @@ class OrderControllerTest {
         .perform(
             storePost(
                     "/orders/o1/point-rollback",
-                    "{\"reason\": \"   \",\"expected_total_fee\":0,\"expected_offset_amount\":0}")
+                    "{\"reason\": \"   \",\"expected_offset_amount\":0}")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE", "PERM_POINT_ADJUST")))
         .andExpect(status().isBadRequest());
     mockMvc
         .perform(
             storePost(
                     "/orders/o1/point-rollback",
-                    "{\"reason\": \""
-                        + "あ".repeat(501)
-                        + "\",\"expected_total_fee\":0,\"expected_offset_amount\":0}")
+                    "{\"reason\": \"" + "あ".repeat(501) + "\",\"expected_offset_amount\":0}")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE", "PERM_POINT_ADJUST")))
         .andExpect(status().isBadRequest());
     verifyNoInteractions(orderPointRollbackService);
 
     // 正向対照: 上限ちょうどは通る（400 が端点の不在でない証明）。新たな操作記録を生むので 201
-    when(orderPointRollbackService.rollback(any(), any(), any(), anyLong()))
+    when(orderPointRollbackService.rollback(any(), any(), anyLong(), any(), anyLong()))
         .thenReturn(new PointRollbackHistory("1", "理由", 1L, null, 120, 300, 11700, 12000));
     mockMvc
         .perform(
@@ -836,7 +819,7 @@ class OrderControllerTest {
                         + " ".repeat(2)
                         + "あ".repeat(500)
                         + " ".repeat(2)
-                        + "\",\"expected_total_fee\":11700,\"expected_offset_amount\":300}")
+                        + "\",\"expected_offset_amount\":300}")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE", "PERM_POINT_ADJUST")))
         .andExpect(status().isCreated());
   }
@@ -845,7 +828,7 @@ class OrderControllerTest {
   @DisplayName("完了後訂正は ORDER_CORRECT を持てば到達でき、新たな痕を生むので 201 で返ること")
   void correctionIsReachableWithOrderCorrect() throws Exception {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
-    when(orderCorrectionService.correct(any(), any(), any(), anyLong()))
+    when(orderCorrectionService.correct(any(), any(), anyLong(), any(), anyLong()))
         .thenReturn(correctionOutcome(12000, 15000));
 
     mockMvc
@@ -901,22 +884,18 @@ class OrderControllerTest {
           .perform(
               storePost(
                       "/orders/o1/corrections",
-                      "{\"expected_version\":3,\"reason\":\"金額の誤記\",\"fee_lines\":[],"
-                          + frozen
-                          + "}")
+                      "{\"reason\":\"金額の誤記\",\"fee_lines\":[]," + frozen + "}")
                   .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE", "PERM_ORDER_CORRECT")))
           .andExpect(status().isBadRequest());
     }
     verifyNoInteractions(orderCorrectionService);
 
     // 正向対照: 凍結字段を外した同じ本文は通る（400 が「内訳が空だから」でない証明）
-    when(orderCorrectionService.correct(any(), any(), any(), anyLong()))
+    when(orderCorrectionService.correct(any(), any(), anyLong(), any(), anyLong()))
         .thenReturn(correctionOutcome(12000, 0));
     mockMvc
         .perform(
-            storePost(
-                    "/orders/o1/corrections",
-                    "{\"expected_version\":3,\"reason\":\"金額の誤記\",\"fee_lines\":[]}")
+            storePost("/orders/o1/corrections", "{\"reason\":\"金額の誤記\",\"fee_lines\":[]}")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE", "PERM_ORDER_CORRECT")))
         .andExpect(status().isCreated());
   }
@@ -929,21 +908,13 @@ class OrderControllerTest {
     // 理由は凍結済みの記録を動かす根拠そのもの。空白だけの理由も「書いていない」と同じに扱う
     mockMvc
         .perform(
-            storePost(
-                    "/orders/o1/corrections",
-                    "{\"expected_version\":3,\"reason\":\"  \",\"fee_lines\":[]}")
+            storePost("/orders/o1/corrections", "{\"reason\":\"  \",\"fee_lines\":[]}")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE", "PERM_ORDER_CORRECT")))
         .andExpect(status().isBadRequest());
     // 内訳の省略を「内訳なし」として通すと、合計 0 の訂正が事故として成立する
     mockMvc
         .perform(
-            storePost("/orders/o1/corrections", "{\"expected_version\":3,\"reason\":\"金額の誤記\"}")
-                .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE", "PERM_ORDER_CORRECT")))
-        .andExpect(status().isBadRequest());
-    // 版を載せない要求も撥ねる。全量置換の口は「画面が見ていた版」が無いと食い違いを検出できない
-    mockMvc
-        .perform(
-            storePost("/orders/o1/corrections", "{\"reason\":\"金額の誤記\",\"fee_lines\":[]}")
+            storePost("/orders/o1/corrections", "{\"reason\":\"金額の誤記\"}")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE", "PERM_ORDER_CORRECT")))
         .andExpect(status().isBadRequest());
     verifyNoInteractions(orderCorrectionService);
@@ -1059,6 +1030,173 @@ class OrderControllerTest {
         .isEqualTo(Sort.by(Sort.Direction.DESC, BusinessContactHistory::getId));
   }
 
+  /** 版を {@code If-Match} で照合する受注の書き込み。本文はどれも契約を満たし、版だけを持たない。 */
+  private List<MockHttpServletRequestBuilder> versionedWrites() {
+    String fee = "\"fee_lines\":[{\"kind\":\"CREDIT_SURCHARGE\",\"name\":\"会計\",\"amount\":12000}]";
+    return List.of(
+        bareStorePut("/orders/o1", "{\"pax\":3}"),
+        bareStorePost("/orders/o1/preview", "{\"pax\":3}"),
+        bareStorePost("/orders/o1/completion", "{" + fee + "}"),
+        bareStorePost("/orders/o1/completion-preview", "{" + fee + "}"),
+        bareStorePost("/orders/o1/corrections", "{\"reason\":\"金額の誤記\",\"fee_lines\":[]}"),
+        bareStorePost("/orders/o1/correction-preview", "{\"reason\":\"金額の誤記\",\"fee_lines\":[]}"),
+        bareStorePost("/orders/o1/completion-invalidation", "{\"reason\":\"誤完了\"}"),
+        bareStorePost("/orders/o1/cancellation", "{\"reason\":\"客都合\"}"),
+        bareStorePost(
+            "/orders/o1/point-rollback", "{\"reason\":\"返還\",\"expected_offset_amount\":0}"),
+        bareStorePost(
+            "/orders/o1/attribution/invalidation", "{\"attribution_id\":1,\"reason\":\"取り違え\"}"));
+  }
+
+  private static final String[] EVERY_ORDER_WRITE_PERMISSION = {
+    "PERM_ORDER_MANAGE", "PERM_ORDER_CORRECT", "PERM_POINT_ADJUST"
+  };
+
+  @Test
+  @DisplayName("版を照合する受注の書き込みは If-Match が無ければ 428 で撥ね、サービスへ届かないこと")
+  void everyVersionedWriteWithoutIfMatchIsPreconditionRequired() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    for (var request : versionedWrites()) {
+      mockMvc
+          .perform(request.with(jwtUser(USER_ID, EVERY_ORDER_WRITE_PERMISSION)))
+          .andExpect(status().isPreconditionRequired());
+    }
+    verifyNoInteractions(
+        orderService, orderCorrectionService, orderPointRollbackService, orderAttributionService);
+  }
+
+  @Test
+  @DisplayName("本文に残した版と巻き戻しの請求額は未知の項目として 400 で撥ねること")
+  void aVersionLeftInTheBodyIsRejected() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    String fee = "\"fee_lines\":[{\"kind\":\"CREDIT_SURCHARGE\",\"name\":\"会計\",\"amount\":12000}]";
+    var requests =
+        List.of(
+            bareStorePut("/orders/o1", "{\"expected_version\":3,\"pax\":3}"),
+            bareStorePost("/orders/o1/preview", "{\"expected_version\":3,\"pax\":3}"),
+            bareStorePost("/orders/o1/completion", "{\"expected_version\":3," + fee + "}"),
+            bareStorePost("/orders/o1/completion-preview", "{\"expected_version\":3," + fee + "}"),
+            bareStorePost(
+                "/orders/o1/corrections",
+                "{\"expected_version\":3,\"reason\":\"金額の誤記\",\"fee_lines\":[]}"),
+            bareStorePost(
+                "/orders/o1/correction-preview",
+                "{\"expected_version\":3,\"reason\":\"金額の誤記\",\"fee_lines\":[]}"),
+            bareStorePost(
+                "/orders/o1/completion-invalidation",
+                "{\"expected_version\":3,\"reason\":\"誤完了\"}"),
+            bareStorePost(
+                "/orders/o1/point-rollback",
+                "{\"reason\":\"返還\",\"expected_total_fee\":0,\"expected_offset_amount\":0}"));
+    for (var request : requests) {
+      mockMvc
+          .perform(
+              request
+                  .header("If-Match", "\"3\"")
+                  .with(jwtUser(USER_ID, EVERY_ORDER_WRITE_PERMISSION)))
+          .andExpect(status().isBadRequest());
+    }
+    verifyNoInteractions(
+        orderService, orderCorrectionService, orderPointRollbackService, orderAttributionService);
+  }
+
+  @Test
+  @DisplayName("If-Match の版がそのまま各サービスへ渡ること")
+  void theIfMatchVersionReachesEveryService() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    when(orderService.update(any(), any(), anyLong(), any(), anyLong(), anyBoolean()))
+        .thenReturn(
+            new OrderDetail(
+                view("o1", OrderStatus.CONFIRMED), null, List.of(), 0, 0, List.of(), List.of()));
+    when(orderService.previewUpdate(any(), any(), anyLong(), any(), anyLong(), anyBoolean()))
+        .thenReturn(emptyPreview());
+    when(orderService.complete(any(), any(), anyLong(), any(), anyLong()))
+        .thenReturn(new OrderCompletionResult(null));
+    when(orderService.completionPreview(any(), any(), anyLong(), any(), anyLong()))
+        .thenReturn(emptyPreview());
+    when(orderCorrectionService.correct(any(), any(), anyLong(), any(), anyLong()))
+        .thenReturn(correctionOutcome(0, 0));
+    when(orderCorrectionService.preview(any(), any(), anyLong(), any(), anyLong()))
+        .thenReturn(emptyPreview());
+    when(orderPointRollbackService.rollback(any(), any(), anyLong(), any(), anyLong()))
+        .thenReturn(new PointRollbackHistory("1", "理由", 1L, null, 0, 0, 0, 0));
+    when(orderAttributionService.invalidate(any(), any(), any(), anyLong(), any(), anyLong()))
+        .thenReturn(OrderAttributionState.none());
+
+    for (var request : versionedWrites()) {
+      mockMvc
+          .perform(
+              request
+                  .header("If-Match", "\"3\"")
+                  .with(jwtUser(USER_ID, EVERY_ORDER_WRITE_PERMISSION)))
+          .andExpect(status().is2xxSuccessful());
+    }
+
+    verify(orderService).update(eq(1L), eq("o1"), eq(3L), any(), eq(USER_ID), anyBoolean());
+    verify(orderService).previewUpdate(eq(1L), eq("o1"), eq(3L), any(), eq(USER_ID), anyBoolean());
+    verify(orderService).complete(eq(1L), eq("o1"), eq(3L), any(), eq(USER_ID));
+    verify(orderService).completionPreview(eq(1L), eq("o1"), eq(3L), any(), eq(USER_ID));
+    verify(orderService).cancel(1L, "o1", 3L, "客都合", USER_ID);
+    verify(orderCorrectionService).correct(eq(1L), eq("o1"), eq(3L), any(), eq(USER_ID));
+    verify(orderCorrectionService).preview(eq(1L), eq("o1"), eq(3L), any(), eq(USER_ID));
+    verify(orderCorrectionService).invalidateCompletion(1L, "o1", 3L, "誤完了", USER_ID);
+    verify(orderPointRollbackService).rollback(eq(1L), eq("o1"), eq(3L), any(), eq(USER_ID));
+    verify(orderAttributionService).invalidate(1L, "o1", 1L, 3L, "取り違え", USER_ID);
+  }
+
+  @Test
+  @DisplayName("版の不一致は 412、試算後の変化は details の無い 409、利用ポイントの不足は details.use_points 付きの 409 で返ること")
+  void staleAndPreviewConflictsMapToTheirStatuses() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    when(orderService.complete(any(), any(), anyLong(), any(), anyLong()))
+        .thenThrow(new PreconditionFailedException("この受注は別の操作者が更新しました。最新の内容を読み直してからやり直してください"))
+        .thenThrow(new OrderConfirmationConflict())
+        .thenThrow(OrderConfirmationConflict.usePoints("ポイントが足りません"));
+
+    mockMvc
+        .perform(
+            storePost("/orders/o1/completion", COMPLETION_BODY)
+                .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
+        .andExpect(status().isPreconditionFailed())
+        .andExpect(jsonPath("$.error").isNotEmpty())
+        .andExpect(jsonPath("$.details").doesNotExist());
+    mockMvc
+        .perform(
+            storePost("/orders/o1/completion", COMPLETION_BODY)
+                .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.details").doesNotExist());
+    mockMvc
+        .perform(
+            storePost("/orders/o1/completion", COMPLETION_BODY)
+                .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.error").value("ポイントが足りません"))
+        .andExpect(jsonPath("$.details.use_points").value("ポイントが足りません"));
+  }
+
+  @Test
+  @DisplayName("巻き戻しの下見と帰属の現況は、実行時に If-Match で送り返す版を返すこと")
+  void rollbackPreviewAndAttributionCarryTheVersion() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    when(orderPointRollbackService.preview(1L, "o1"))
+        .thenReturn(new OrderPointRollbackPreview(false, null, 0, 0, 0, 0, 0, null, 8L));
+    when(orderAttributionService.currentAttribution(1L, "o1"))
+        .thenReturn(new OrderAttributionState(5L, true, "M1", "COMPLETION", null, null, null, 2L));
+
+    mockMvc
+        .perform(
+            storeGet("/orders/o1/point-rollback-preview")
+                .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE", "PERM_POINT_ADJUST")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.version").value(8));
+    mockMvc
+        .perform(storeGet("/orders/o1/attribution").with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.id").value(5))
+        .andExpect(jsonPath("$.version").value(2));
+  }
+
   private static OrderPreview emptyPreview() {
     return new OrderPreview(
         "token",
@@ -1076,6 +1214,7 @@ class OrderControllerTest {
             switch (invocation.getMethod().getName()) {
               case "getId" -> id;
               case "getStatus" -> status;
+              case "getVersion" -> 6L;
               default -> RETURNS_DEFAULTS.answer(invocation);
             });
   }
@@ -1107,8 +1246,23 @@ class OrderControllerTest {
     return post(path).header("X-Store-ID", "1");
   }
 
+  /** 版を照合する書き込みには、画面と同じく読んだ版（3）を {@code If-Match} で添える。 */
   private MockHttpServletRequestBuilder storePost(String path, String body) {
+    return withReadVersion(path, bareStorePost(path, body));
+  }
+
+  private MockHttpServletRequestBuilder bareStorePost(String path, String body) {
     return storePost(path).contentType(MediaType.APPLICATION_JSON).content(body);
+  }
+
+  private static final Pattern VERSIONED_PATH =
+      Pattern.compile(
+          "/orders/o1(/(preview|completion|completion-preview|corrections|correction-preview"
+              + "|completion-invalidation|cancellation|point-rollback|attribution/invalidation))?");
+
+  private static MockHttpServletRequestBuilder withReadVersion(
+      String path, MockHttpServletRequestBuilder request) {
+    return VERSIONED_PATH.matcher(path).matches() ? request.header("If-Match", "\"3\"") : request;
   }
 
   private MockHttpServletRequestBuilder storeGet(String path) {
@@ -1116,6 +1270,10 @@ class OrderControllerTest {
   }
 
   private MockHttpServletRequestBuilder storePut(String path, String body) {
+    return withReadVersion(path, bareStorePut(path, body));
+  }
+
+  private MockHttpServletRequestBuilder bareStorePut(String path, String body) {
     return put(path)
         .header("X-Store-ID", "1")
         .contentType(MediaType.APPLICATION_JSON)

@@ -9,7 +9,7 @@ import com.kizuna.audit.recording.AuditWriter;
 import com.kizuna.order.domain.OrderRepository;
 import com.kizuna.order.infrastructure.ReceiptTokenGenerator;
 import com.kizuna.shared.exception.CommonExceptionHandler;
-import com.kizuna.shared.exception.ServiceException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.LiquibaseSchemaJpaConfig;
 import com.kizuna.shared.persistence.RowLockProbe;
@@ -64,8 +64,7 @@ class OrderAttributionInvalidationIntegrationTest {
   }
 
   @Test
-  void overlappingSecondInvalidationWaitsOnTheOrderAndIsRejectedAsAlreadyInvalidated()
-      throws Exception {
+  void overlappingSecondInvalidationWaitsOnTheOrderAndIsRejectedAsStale() throws Exception {
     long store = store();
     String order = order(store);
     long attribution = attribution(order);
@@ -84,13 +83,13 @@ class OrderAttributionInvalidationIntegrationTest {
               () ->
                   tx.executeWithoutResult(
                       status -> {
-                        service.invalidate(store, order, attribution, "一つ目の理由", first);
+                        service.invalidate(store, order, attribution, 0L, "一つ目の理由", first);
                         invalidated.countDown();
                         await(commit);
                       }));
       assertThat(invalidated.await(10, TimeUnit.SECONDS)).isTrue();
       var losing =
-          pool.submit(() -> service.invalidate(store, order, attribution, "二つ目の理由", second));
+          pool.submit(() -> service.invalidate(store, order, attribution, 0L, "二つ目の理由", second));
       try {
         blocked = probe.awaitBlockedStatement();
       } finally {
@@ -105,13 +104,13 @@ class OrderAttributionInvalidationIntegrationTest {
 
     assertThat(rejection).isInstanceOf(ExecutionException.class);
     assertThat(rejection.getCause())
-        .as("順に実行したときと同じく「帰属していない」で撥ねる")
-        .isInstanceOf(ServiceException.class);
+        .as("待った後に版の進んだ記録を読み、同じ版を送った二つ目は 412 で撥ねる")
+        .isInstanceOf(PreconditionFailedException.class);
     assertThat(
             new CommonExceptionHandler()
-                .handle((ServiceException) rejection.getCause())
+                .handle((PreconditionFailedException) rejection.getCause())
                 .getStatusCode())
-        .isEqualTo(HttpStatus.BAD_REQUEST);
+        .isEqualTo(HttpStatus.PRECONDITION_FAILED);
     // pg_stat_activity は長い文を途中で切るので、受注を引く文の表名までは届かない。待つ select は
     // ロック付きの読みだけで、帰属記録の版の照合で待つなら短い update がそのまま見える。
     assertThat(blocked)

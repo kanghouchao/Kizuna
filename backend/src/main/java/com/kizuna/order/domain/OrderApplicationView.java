@@ -42,4 +42,6 @@ public interface OrderApplicationView {
   String getOrderId();
 
   String getDeclinedReason();
+
+  Long getVersion();
 }

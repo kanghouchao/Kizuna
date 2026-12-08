@@ -12,6 +12,7 @@ import {
   storePath,
   useKeyedResource,
   useResourceInitialization,
+  useVersionedWrite,
   useWrite,
 } from '@/shared/lib';
 import {
@@ -25,6 +26,7 @@ import {
   FormMessage,
   RegionError,
   Textarea,
+  VersionConflictNotice,
 } from '@/shared/ui';
 import { customerHeadingText } from '../lib/customerLabel';
 import { AttributionCorrectionStep } from './AttributionCorrectionStep';
@@ -78,7 +80,6 @@ function Attribution({ id }: { id: string }) {
   const listHref = storePath(storeId, '/orders');
   const form = useForm<InvalidationFormValues>({ defaultValues: { reason: '' } });
   const { control, handleSubmit, reset } = form;
-  const invalidation = useWrite();
   const reissuing = useWrite();
   // 差し引きの書きは親で持つ。送信中に離れると、成立したか分からないまま冪等キーが失われる
   const correction = useWrite();
@@ -89,6 +90,8 @@ function Attribution({ id }: { id: string }) {
     orderApi.attribution(id)
   );
   const { data: attribution, isLoading, failure, reload } = resource;
+  // 無効化が送る版は帰属の現況が運ぶ。版の競合の後の取り直しはこれを通す
+  const invalidation = useVersionedWrite(reload);
   const initialized = useResourceInitialization(resource.success, () => reset({ reason: '' }));
   // 差し引きの宛先に渡す ID。サーバが名指す「まだ差し引かれていない誤付与を持つ記録」で、現況の記録とは
   // 別でありうる。閉包の中で直に読むと省略可能なままで型が絞れないため、束縛を 1 つ挟む。
@@ -105,18 +108,21 @@ function Attribution({ id }: { id: string }) {
   const invalidate = (values: InvalidationFormValues) => {
     // 対象は画面が読み口で得た記録そのものを名指す。受注から導く形へ戻すと、開いたまま別の操作者が
     // 訂正を一巡させた場合に、この理由が新しく成立した正しい帰属へ当たって来店を消す
-    if (attribution?.id === undefined || !initialized || isLoading) return;
+    if (attribution?.id === undefined || attribution.version === undefined) return;
+    if (!initialized || isLoading) return;
     const operation = resource.capture();
+    const version = attribution.version;
     const target = { attributionId: attribution.id, memberCode: attribution.member_code };
     return invalidation.write(
       () =>
-        orderApi.invalidateAttribution(id, {
+        orderApi.invalidateAttribution(id, version, {
           attribution_id: target.attributionId,
           reason: values.reason,
         }),
       {
-        failure: error => {
-          if (!operation.isCurrent()) return;
+        failure: (error, kind) => {
+          // 版の競合は無効化のそばの案内が述べる。取り直すと理由の欄が播き直されるので、読み込みは操作者が選ぶ
+          if (!operation.isCurrent() || kind === 'conflict') return;
           // 帰属していない・既に無効化済みは、サーバが対処できる文言を返す。汎用文言に潰さない。
           notify.error(getApiErrorMessage(error, '帰属の無効化に失敗しました'));
         },
@@ -205,7 +211,7 @@ function Attribution({ id }: { id: string }) {
               onDone={() => {
                 setCorrecting(null);
                 // 差し引きが済むと残りの誤付与も変わる。取り直さないと、差し引きへの導線が済んだ訂正を指し続ける
-                void reload();
+                void invalidation.reload();
               }}
             />
           </section>
@@ -319,10 +325,13 @@ function Attribution({ id }: { id: string }) {
                 </p>
               )}
 
+              {showsInvalidationForm && invalidation.conflict && (
+                <VersionConflictNotice busy={isBusy} onLoad={() => void invalidation.reload()} />
+              )}
               <div className="flex justify-end gap-3">
                 {backButton}
                 {showsInvalidationForm && (
-                  <Button type="submit" disabled={isBusy}>
+                  <Button type="submit" disabled={isBusy || invalidation.conflict}>
                     {invalidation.busy ? '処理中...' : '無効化する'}
                   </Button>
                 )}

@@ -19,6 +19,7 @@ import com.kizuna.order.domain.OrderApplicationStatus;
 import com.kizuna.order.infrastructure.GuestApplicationRateLimiter;
 import com.kizuna.shared.exception.TooManyRequestsException;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.annotation.security.PermitAll;
 import jakarta.servlet.http.HttpServletRequest;
@@ -133,6 +134,7 @@ public class OrderApplicationController {
   public ResponseEntity<OrderResponse> confirm(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody OrderApplicationConfirmationRequest request,
       Authentication authentication) {
     var command = orderMapper.toCommand(request);
@@ -144,6 +146,7 @@ public class OrderApplicationController {
                   orderService.confirmApplication(
                       storeId,
                       id,
+                      version,
                       command,
                       JwtClaims.userIdOf(authentication),
                       canManageCustomers)));
@@ -154,6 +157,7 @@ public class OrderApplicationController {
                   orderService.confirmApplication(
                       storeId,
                       id,
+                      version,
                       command,
                       JwtClaims.userIdOf(authentication),
                       canManageCustomers)));
@@ -166,10 +170,11 @@ public class OrderApplicationController {
   public ResponseEntity<Void> decline(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody OrderApplicationDeclineRequest request,
       Principal principal) {
     orderService.declineApplication(
-        storeId, id, request.getReason(), JwtClaims.userIdOf(principal));
+        storeId, id, version, request.getReason(), JwtClaims.userIdOf(principal));
     return ResponseEntity.noContent().build();
   }
 
@@ -178,12 +183,14 @@ public class OrderApplicationController {
   public OrderPreviewResponse preview(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody OrderApplicationConfirmationRequest request,
       Authentication authentication) {
     return orderMapper.toPreviewResponse(
         orderService.previewConfirmation(
             storeId,
             id,
+            version,
             orderMapper.toCommand(request),
             JwtClaims.userIdOf(authentication),
             CustomerManagementAuthority.held(authentication)));

@@ -85,13 +85,14 @@ public class MemberOrderApplicationService {
         .map(view -> toResult(view, today));
   }
 
-  /** 本人が申請した未処理の予約を取り下げる。確定・謝絶の後は動かせない（終端）。 */
+  /** 本人が申請した未処理の予約を取り下げる。版を状態より先に照合し、取り下げ済みなら書かずに現況を返す。確定・謝絶の後は動かせない（終端）。 */
   @Transactional
-  public MemberOrderApplicationResult withdraw(long userId, String applicationId) {
+  public MemberOrderApplicationResult withdraw(long userId, String applicationId, long version) {
     MemberLookup member = resolveMemberByUserId(userId);
     OrderApplication application = ownedApplication(member.memberId(), applicationId);
-    application.withdraw(userId, Timestamps.now());
-    orderApplicationRepository.save(application);
+    application.requireVersion(version);
+    if (application.withdraw(userId, Timestamps.now()))
+      orderApplicationRepository.save(application);
     return toResult(member.memberId(), applicationId);
   }
 
@@ -127,6 +128,7 @@ public class MemberOrderApplicationService {
         view.getPax(),
         view.getCastName(),
         view.getStatus(),
-        OrderApplication.isExpired(view.getStatus(), view.getBusinessDate(), currentBusinessDate));
+        OrderApplication.isExpired(view.getStatus(), view.getBusinessDate(), currentBusinessDate),
+        view.getVersion());
   }
 }

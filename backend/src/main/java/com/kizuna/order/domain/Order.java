@@ -1,5 +1,6 @@
 package com.kizuna.order.domain;
 
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
@@ -19,7 +20,6 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -640,9 +640,14 @@ public class Order extends StoreScopedEntity {
     recalculateTotalFee();
   }
 
-  /** 画面が読み込んだ版と現物を突き合わせる。ずれは競合（409）で、画面は {@code expected_version} を契機に取り直す。 */
-  public void requireVersion(Long expected) {
-    if (!Objects.equals(getVersion(), expected)) throw new OrderVersionConflictException();
+  /** {@code If-Match} の版と現物を突き合わせる。ずれは 412 で、画面は受注を読み直してから送り直す。 */
+  public void requireVersion(long expected) {
+    if (getVersion() == null || getVersion() != expected) throw changedByAnotherOperation();
+  }
+
+  /** 画面が読んだ受注が、もう現況でない（版が進んだ・押さえる先が替わった）ことを表す。 */
+  public static PreconditionFailedException changedByAnotherOperation() {
+    return new PreconditionFailedException("この受注は別の操作者が更新しました。最新の内容を読み直してからやり直してください");
   }
 
   /** 完了後訂正の前提（完了済みかつ無効化されていない）。試算と訂正が副作用の前に同じ規則で撥ねるための検査だけを行う。 */
@@ -673,10 +678,10 @@ public class Order extends StoreScopedEntity {
   }
 
   /**
-   * 完了の前提を台帳へ触る前に検査する。版の照合が状態の検査より先 — 別の操作者が終端化させた受注へ陳腐化した版で届く要求は 競合であり、400 で返すと画面が取り直しの契機を得られない。
+   * 完了の前提を台帳へ触る前に検査する。版の照合が状態の検査より先 — 別の操作者が終端化させた受注へ陳腐化した版で届く要求は 412 であり、400 で返すと画面が取り直しの契機を得られない。
    */
-  public void requireCompletable(Long expectedVersion) {
-    requireVersion(expectedVersion);
+  public void requireCompletable(long version) {
+    requireVersion(version);
     requireUnfinished();
   }
 

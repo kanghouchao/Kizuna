@@ -50,7 +50,6 @@ import com.kizuna.order.domain.OrderReceiptTokenRepository;
 import com.kizuna.order.domain.OrderReceiptTokenStatus;
 import com.kizuna.order.domain.OrderRepository;
 import com.kizuna.order.domain.OrderStatus;
-import com.kizuna.order.domain.OrderVersionConflictException;
 import com.kizuna.order.domain.OrderView;
 import com.kizuna.order.domain.ReceptionRoute;
 import com.kizuna.order.infrastructure.OrderSearchQuery;
@@ -62,6 +61,7 @@ import com.kizuna.service.application.OrderServiceTerms;
 import com.kizuna.settings.application.BusinessDateService;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shift.application.ConfirmedShiftLookupService;
 import com.kizuna.user.application.BusinessAudit;
@@ -151,20 +151,28 @@ class OrderServiceTest {
             catalog, confirmation, new OrderFeeLineSelection(catalog), specialServices));
     Mockito.lenient()
         .when(orderRepository.findByIdAndStoreIdForUpdate(nullable(String.class), eq(STORE_ID)))
-        .thenAnswer(inv -> orderRepository.findByIdAndStoreId(inv.getArgument(0), STORE_ID));
+        .thenAnswer(
+            inv ->
+                orderRepository
+                    .findByIdAndStoreId(inv.getArgument(0), STORE_ID)
+                    .map(OrderServiceTest::loaded));
     Mockito.lenient()
         .when(orderRepository.findLockTargets(nullable(String.class), eq(STORE_ID)))
         .thenAnswer(
             inv ->
                 orderRepository
                     .findByIdAndStoreId(inv.getArgument(0), STORE_ID)
+                    .map(OrderServiceTest::loaded)
                     .map(OrderServiceTest::lockTargets));
     Mockito.lenient()
         .when(
             orderApplicationRepository.findByIdAndStoreIdForUpdate(
                 nullable(String.class), eq(STORE_ID)))
         .thenAnswer(
-            inv -> orderApplicationRepository.findByIdAndStoreId(inv.getArgument(0), STORE_ID));
+            inv ->
+                orderApplicationRepository
+                    .findByIdAndStoreId(inv.getArgument(0), STORE_ID)
+                    .map(OrderServiceTest::loaded));
 
     ReflectionTestUtils.setField(
         service,
@@ -187,6 +195,13 @@ class OrderServiceTest {
         "customerProvisioningService",
         new CustomerProvisioningService(
             customerRepository, customerMemberLinkRepository, customerReferenceResolver));
+  }
+
+  /** 読み出した行は必ず版を持つ。組み立てただけの行には、要求が {@code If-Match} で送る現在の版を持たせる。 */
+  private static <T> T loaded(T entity) {
+    if (ReflectionTestUtils.getField(entity, "version") == null)
+      ReflectionTestUtils.setField(entity, "version", CURRENT_VERSION);
+    return entity;
   }
 
   /** 受注をロックせずに読んだ参照先。押さえるまでに変わらなければ、押さえた受注と同じ値になる。 */
@@ -595,7 +610,7 @@ class OrderServiceTest {
     req.setCastId("g2");
     req.setReceptionistId(2L);
 
-    service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true);
+    service.update(STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true);
 
     assertThat(existing.getCastId()).isEqualTo("g2");
     assertThat(existing.getReceptionistId()).isEqualTo(2L);
@@ -619,7 +634,9 @@ class OrderServiceTest {
       req.setPax(9);
 
       assertThatThrownBy(
-              () -> service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true))
+              () ->
+                  service.update(
+                      STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true))
           .as("状態 %s の受注が編集を撥ねること", terminal)
           .isInstanceOf(ServiceException.class)
           .hasMessage(
@@ -651,7 +668,7 @@ class OrderServiceTest {
     req.setReceptionistId(2L);
     req.setPax(3);
 
-    service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true);
+    service.update(STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true);
 
     assertThat(existing.getPax()).isEqualTo(3);
     captureAudit("ORDER_UPDATED");
@@ -673,7 +690,7 @@ class OrderServiceTest {
     when(userRepository.findById(ACTOR_ID)).thenReturn(Optional.of(actor));
     when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
-    service.cancel(STORE_ID, "o1", "客都合。当日夕方に体調不良の連絡あり", ACTOR_ID);
+    service.cancel(STORE_ID, "o1", CURRENT_VERSION, "客都合。当日夕方に体調不良の連絡あり", ACTOR_ID);
 
     assertThat(confirmed.getStatus()).isEqualTo(OrderStatus.CANCELLED);
     assertThat(confirmed.getCancelledReason()).isEqualTo("客都合。当日夕方に体調不良の連絡あり");
@@ -697,11 +714,26 @@ class OrderServiceTest {
               .status(status)
               .build();
       when(orderRepository.findByIdAndStoreId("o1", STORE_ID)).thenReturn(Optional.of(order));
-      assertThatThrownBy(() -> service.cancel(STORE_ID, "o1", "理由", ACTOR_ID))
+      assertThatThrownBy(() -> service.cancel(STORE_ID, "o1", CURRENT_VERSION, "理由", ACTOR_ID))
           .as("状態 %s からの取消が拒否されること", status)
           .isInstanceOf(IllegalOrderStateTransitionException.class);
       assertThat(order.getStatus()).isEqualTo(status);
     }
+    verify(orderRepository, never()).save(any(Order.class));
+    verifyNoInteractions(businessAudit);
+  }
+
+  @Test
+  void cancelWithAStaleVersionIsAPreconditionFailureEvenWhenAlreadyCancelled() {
+    Order order =
+        Order.builder()
+            .course(OrderCourses.course("基本", 60, 0))
+            .status(OrderStatus.CANCELLED)
+            .build();
+    when(orderRepository.findByIdAndStoreId("o1", STORE_ID)).thenReturn(Optional.of(order));
+
+    assertThatThrownBy(() -> service.cancel(STORE_ID, "o1", CURRENT_VERSION - 1, "理由", ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
     verify(orderRepository, never()).save(any(Order.class));
     verifyNoInteractions(businessAudit);
   }
@@ -724,7 +756,7 @@ class OrderServiceTest {
     OrderUpdateRequest req = new OrderUpdateRequest();
     req.setContactSnapshot(new ContactSnapshotRequest("正しい名前", "09099998888", null, null));
 
-    service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true);
+    service.update(STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true);
 
     assertThat(existing.getContactName()).isEqualTo("正しい名前");
     assertThat(existing.getContactPhoneNumber()).isEqualTo("+819099998888");
@@ -749,7 +781,7 @@ class OrderServiceTest {
     OrderUpdateRequest req = new OrderUpdateRequest();
     req.setPax(9);
 
-    service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true);
+    service.update(STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true);
 
     assertThat(linked.getPax()).isEqualTo(9);
   }
@@ -772,7 +804,10 @@ class OrderServiceTest {
     req.setCastId("none");
     req.setReceptionistId(2L);
 
-    assertThatThrownBy(() -> service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true))
+    assertThatThrownBy(
+            () ->
+                service.update(
+                    STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true))
         .isInstanceOf(ServiceException.class)
         .isNotInstanceOf(NotFoundException.class)
         .hasMessageContaining("在籍中のキャスト");
@@ -802,7 +837,7 @@ class OrderServiceTest {
     req.setReceptionistId(3L);
     req.setPax(5);
 
-    service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true);
+    service.update(STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true);
 
     assertThat(confirmed.getPax()).isEqualTo(5);
     assertThat(confirmed.getCastId()).isEqualTo("g1");
@@ -887,7 +922,7 @@ class OrderServiceTest {
     OrderUpdateRequest req = new OrderUpdateRequest();
     req.setPax(5);
 
-    service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true);
+    service.update(STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true);
 
     assertThat(order.getAcquisition())
         .isEqualTo(new OrderAcquisition(AcquisitionSource.MEDIA, "m1"));
@@ -903,12 +938,12 @@ class OrderServiceTest {
     keep.setAcquisitionSource(AcquisitionSource.MEDIA);
     keep.setMediumId("m1");
 
-    service.update(STORE_ID, "o1", mapper.toCommand(keep), ACTOR_ID, true);
+    service.update(STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(keep), ACTOR_ID, true);
     verify(mediumLookup).requireSelectable(STORE_ID, "m1", "m1");
 
     OrderUpdateRequest referral = new OrderUpdateRequest();
     referral.setAcquisitionSource(AcquisitionSource.REFERRAL);
-    service.update(STORE_ID, "o1", mapper.toCommand(referral), ACTOR_ID, true);
+    service.update(STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(referral), ACTOR_ID, true);
     assertThat(order.getAcquisition())
         .isEqualTo(new OrderAcquisition(AcquisitionSource.REFERRAL, null));
   }
@@ -920,7 +955,10 @@ class OrderServiceTest {
     OrderUpdateRequest req = new OrderUpdateRequest();
     req.setMediumId("m2");
 
-    assertThatThrownBy(() -> service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true))
+    assertThatThrownBy(
+            () ->
+                service.update(
+                    STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true))
         .isInstanceOf(ServiceException.class)
         .hasMessage("媒体は知った経路が媒体のときだけ指定できます");
     assertThat(order.getMediumId()).isEqualTo("m1");
@@ -946,7 +984,7 @@ class OrderServiceTest {
     req.setReceptionistId(3L);
     req.setPax(5);
 
-    service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true);
+    service.update(STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true);
 
     assertThat(confirmed.getPax()).isEqualTo(5);
     assertThat(confirmed.getReceptionistId()).isEqualTo(3L);
@@ -972,7 +1010,10 @@ class OrderServiceTest {
     req.setCastId("g2");
     req.setReceptionistId(2L);
 
-    assertThatThrownBy(() -> service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true))
+    assertThatThrownBy(
+            () ->
+                service.update(
+                    STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("受付担当者が見つかりません");
     verify(orderRepository, never()).save(any());
@@ -995,7 +1036,10 @@ class OrderServiceTest {
     req.setCastId("g2");
     req.setReceptionistId(2L);
 
-    assertThatThrownBy(() -> service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true))
+    assertThatThrownBy(
+            () ->
+                service.update(
+                    STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("受付担当者が見つかりません");
     verify(orderRepository, never()).save(any());
@@ -1022,7 +1066,7 @@ class OrderServiceTest {
     req.setPax(5);
     req.setRemarks("人数を直した");
 
-    service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true);
+    service.update(STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true);
 
     assertThat(confirmed.getPax()).isEqualTo(5);
     assertThat(confirmed.getRemarks()).isEqualTo("人数を直した");
@@ -1048,7 +1092,7 @@ class OrderServiceTest {
     OrderUpdateRequest req = new OrderUpdateRequest();
     req.setPax(4);
 
-    service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true);
+    service.update(STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true);
 
     assertThat(confirmed.getPax()).isEqualTo(4);
     assertThat(confirmed.getReceptionistId()).as("未設定のままであること").isNull();
@@ -1080,7 +1124,7 @@ class OrderServiceTest {
     req.setReceptionistId(1L);
     req.setFeeLines(List.of());
 
-    service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true);
+    service.update(STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true);
 
     assertThat(storeOrder.editableFeeLines()).isEmpty();
     assertThat(storeOrder.getTotalFee()).as("内訳が空なら合計も 0 であること").isZero();
@@ -1102,7 +1146,10 @@ class OrderServiceTest {
     OrderUpdateRequest req = new OrderUpdateRequest();
     req.setPax(9);
 
-    assertThatThrownBy(() -> service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true))
+    assertThatThrownBy(
+            () ->
+                service.update(
+                    STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("指名を外すことはできません");
     // 撥ねる要求は集約を触る前に止める（拒否の健全さをトランザクションの巻き戻しだけに委ねない）
@@ -1127,7 +1174,10 @@ class OrderServiceTest {
     req.setCastId("g1");
     req.setPax(9);
 
-    assertThatThrownBy(() -> service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true))
+    assertThatThrownBy(
+            () ->
+                service.update(
+                    STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("受付担当を外すことはできません");
     assertThat(storeOrder.getReceptionistId()).isEqualTo(3L);
@@ -1151,7 +1201,10 @@ class OrderServiceTest {
     req.setCastId("");
     req.setPax(9);
 
-    assertThatThrownBy(() -> service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true))
+    assertThatThrownBy(
+            () ->
+                service.update(
+                    STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("指名を外すことはできません");
     verify(nominatableCast, never()).findForUpdate(any(), anyString());
@@ -1223,7 +1276,8 @@ class OrderServiceTest {
     when(customerRepository.save(any(Customer.class))).thenReturn(provisioned);
     stubOrderCreation();
 
-    service.confirmApplication(STORE_ID, "a1", mapper.toCommand(confirmation()), ACTOR_ID, true);
+    service.confirmApplication(
+        STORE_ID, "a1", CURRENT_VERSION, mapper.toCommand(confirmation()), ACTOR_ID, true);
 
     verify(orderRepository).save(orderCaptor.capture());
     Order created = orderCaptor.getValue();
@@ -1281,7 +1335,7 @@ class OrderServiceTest {
     stubOrderCreation();
 
     service.confirmApplication(
-        STORE_ID, "a1", mapper.toCommand(guestConfirmation()), ACTOR_ID, true);
+        STORE_ID, "a1", CURRENT_VERSION, mapper.toCommand(guestConfirmation()), ACTOR_ID, true);
 
     verify(orderRepository).save(orderCaptor.capture());
     assertThat(orderCaptor.getValue().getReceptionRoute()).isEqualTo(ReceptionRoute.GUEST_WEB);
@@ -1298,7 +1352,8 @@ class OrderServiceTest {
     stubConfirmActor();
     stubOrderCreation();
 
-    service.confirmApplication(STORE_ID, "a1", mapper.toCommand(confirmation()), ACTOR_ID, true);
+    service.confirmApplication(
+        STORE_ID, "a1", CURRENT_VERSION, mapper.toCommand(confirmation()), ACTOR_ID, true);
 
     verify(orderRepository).save(orderCaptor.capture());
     assertThat(orderCaptor.getValue().getReceptionRoute()).isEqualTo(ReceptionRoute.MEMBER_WEB);
@@ -1336,7 +1391,8 @@ class OrderServiceTest {
     OrderApplicationConfirmationRequest request = guestConfirmation();
     request.setCustomerSelection(
         new CustomerSelectionRequest(CustomerSelectionRequest.Mode.EXISTING, "cust-既存", null));
-    service.confirmApplication(STORE_ID, "a1", mapper.toCommand(request), ACTOR_ID, true);
+    service.confirmApplication(
+        STORE_ID, "a1", CURRENT_VERSION, mapper.toCommand(request), ACTOR_ID, true);
 
     verify(orderRepository).save(orderCaptor.capture());
     assertThat(orderCaptor.getValue().getCustomerId()).isEqualTo("cust-既存");
@@ -1354,7 +1410,7 @@ class OrderServiceTest {
     stubOrderCreation();
 
     service.confirmApplication(
-        STORE_ID, "a1", mapper.toCommand(guestConfirmation()), ACTOR_ID, true);
+        STORE_ID, "a1", CURRENT_VERSION, mapper.toCommand(guestConfirmation()), ACTOR_ID, true);
 
     verify(orderRepository).save(orderCaptor.capture());
     Order created = orderCaptor.getValue();
@@ -1380,7 +1436,7 @@ class OrderServiceTest {
     assertThatThrownBy(
             () ->
                 service.confirmApplication(
-                    STORE_ID, "a1", mapper.toCommand(request), ACTOR_ID, true))
+                    STORE_ID, "a1", CURRENT_VERSION, mapper.toCommand(request), ACTOR_ID, true))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("会員の申請では顧客を選べません");
     verify(orderRepository, never()).save(any(Order.class));
@@ -1396,7 +1452,8 @@ class OrderServiceTest {
     stubConfirmActor();
     stubOrderCreation();
 
-    service.confirmApplication(STORE_ID, "a1", mapper.toCommand(confirmation()), ACTOR_ID, true);
+    service.confirmApplication(
+        STORE_ID, "a1", CURRENT_VERSION, mapper.toCommand(confirmation()), ACTOR_ID, true);
 
     verify(orderRepository).save(orderCaptor.capture());
     assertThat(orderCaptor.getValue().getReceptionistId()).isEqualTo(ACTOR_ID);
@@ -1414,7 +1471,8 @@ class OrderServiceTest {
     when(userRepository.findById(ACTOR_ID)).thenReturn(Optional.of(otherStoreActor));
     stubOrderCreation();
 
-    service.confirmApplication(STORE_ID, "a1", mapper.toCommand(confirmation()), ACTOR_ID, true);
+    service.confirmApplication(
+        STORE_ID, "a1", CURRENT_VERSION, mapper.toCommand(confirmation()), ACTOR_ID, true);
 
     verify(orderRepository).save(orderCaptor.capture());
     assertThat(orderCaptor.getValue().getReceptionistId()).as("適格でない実行者は受付担当に据えないこと").isNull();
@@ -1439,7 +1497,7 @@ class OrderServiceTest {
     assertThatThrownBy(
             () ->
                 service.confirmApplication(
-                    STORE_ID, "a1", mapper.toCommand(request), ACTOR_ID, true))
+                    STORE_ID, "a1", CURRENT_VERSION, mapper.toCommand(request), ACTOR_ID, true))
         .isInstanceOf(NotFoundException.class);
     assertThat(application.getStatus()).isEqualTo(OrderApplicationStatus.PENDING);
     verify(orderRepository, never()).save(any(Order.class));
@@ -1470,7 +1528,8 @@ class OrderServiceTest {
     stubConfirmActor();
     stubOrderCreation();
 
-    service.confirmApplication(STORE_ID, "a1", mapper.toCommand(confirmation()), ACTOR_ID, true);
+    service.confirmApplication(
+        STORE_ID, "a1", CURRENT_VERSION, mapper.toCommand(confirmation()), ACTOR_ID, true);
 
     verify(orderRepository).save(orderCaptor.capture());
     assertThat(orderCaptor.getValue().getCustomerId()).isEqualTo("cust-1");
@@ -1497,7 +1556,8 @@ class OrderServiceTest {
     when(customerRepository.save(any(Customer.class))).thenReturn(provisioned);
     stubOrderCreation();
 
-    service.confirmApplication(STORE_ID, "a1", mapper.toCommand(confirmation()), ACTOR_ID, true);
+    service.confirmApplication(
+        STORE_ID, "a1", CURRENT_VERSION, mapper.toCommand(confirmation()), ACTOR_ID, true);
 
     verify(customerRepository).save(customerCaptor.capture());
     Customer created = customerCaptor.getValue();
@@ -1535,7 +1595,8 @@ class OrderServiceTest {
     when(customerRepository.save(any(Customer.class))).thenReturn(provisioned);
     stubOrderCreation();
 
-    service.confirmApplication(STORE_ID, "a1", mapper.toCommand(confirmation()), ACTOR_ID, true);
+    service.confirmApplication(
+        STORE_ID, "a1", CURRENT_VERSION, mapper.toCommand(confirmation()), ACTOR_ID, true);
 
     verify(customerRepository).save(customerCaptor.capture());
     assertThat(customerCaptor.getValue().getName()).as("名乗りが無ければ氏名は空のままであること").isNull();
@@ -1559,7 +1620,8 @@ class OrderServiceTest {
     stubConfirmActor();
     stubOrderCreation();
 
-    service.confirmApplication(STORE_ID, "a1", mapper.toCommand(confirmation()), ACTOR_ID, true);
+    service.confirmApplication(
+        STORE_ID, "a1", CURRENT_VERSION, mapper.toCommand(confirmation()), ACTOR_ID, true);
 
     assertThat(application.getStatus()).isEqualTo(OrderApplicationStatus.CONFIRMED);
     verify(orderRepository).save(orderCaptor.capture());
@@ -1584,7 +1646,7 @@ class OrderServiceTest {
     assertThatThrownBy(
             () ->
                 service.confirmApplication(
-                    STORE_ID, "a1", mapper.toCommand(request), ACTOR_ID, true))
+                    STORE_ID, "a1", CURRENT_VERSION, mapper.toCommand(request), ACTOR_ID, true))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("在籍中でない");
     assertThat(application.getStatus()).isEqualTo(OrderApplicationStatus.PENDING);
@@ -1610,7 +1672,7 @@ class OrderServiceTest {
     assertThatThrownBy(
             () ->
                 service.confirmApplication(
-                    STORE_ID, "a1", mapper.toCommand(request), ACTOR_ID, true))
+                    STORE_ID, "a1", CURRENT_VERSION, mapper.toCommand(request), ACTOR_ID, true))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("確定シフトが無い");
     assertThat(application.getStatus()).isEqualTo(OrderApplicationStatus.PENDING);
@@ -1634,7 +1696,8 @@ class OrderServiceTest {
     OrderApplicationConfirmationRequest request = confirmation();
     request.setCastId("cast-1");
 
-    service.confirmApplication(STORE_ID, "a1", mapper.toCommand(request), ACTOR_ID, true);
+    service.confirmApplication(
+        STORE_ID, "a1", CURRENT_VERSION, mapper.toCommand(request), ACTOR_ID, true);
 
     assertThat(application.getStatus()).isEqualTo(OrderApplicationStatus.CONFIRMED);
     verify(orderRepository).save(orderCaptor.capture());
@@ -1654,7 +1717,12 @@ class OrderServiceTest {
     assertThatThrownBy(
             () ->
                 service.confirmApplication(
-                    STORE_ID, "a1", mapper.toCommand(confirmation()), ACTOR_ID, true))
+                    STORE_ID,
+                    "a1",
+                    CURRENT_VERSION,
+                    mapper.toCommand(confirmation()),
+                    ACTOR_ID,
+                    true))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("失効");
     assertThat(application.getStatus()).isEqualTo(OrderApplicationStatus.PENDING);
@@ -1673,7 +1741,12 @@ class OrderServiceTest {
     assertThatThrownBy(
             () ->
                 service.confirmApplication(
-                    STORE_ID, "a1", mapper.toCommand(confirmation()), ACTOR_ID, true))
+                    STORE_ID,
+                    "a1",
+                    CURRENT_VERSION,
+                    mapper.toCommand(confirmation()),
+                    ACTOR_ID,
+                    true))
         .isInstanceOf(ServiceException.class);
     verify(orderRepository, never()).save(any(Order.class));
   }
@@ -1685,7 +1758,12 @@ class OrderServiceTest {
     assertThatThrownBy(
             () ->
                 service.confirmApplication(
-                    STORE_ID, "nope", mapper.toCommand(confirmation()), ACTOR_ID, true))
+                    STORE_ID,
+                    "nope",
+                    CURRENT_VERSION,
+                    mapper.toCommand(confirmation()),
+                    ACTOR_ID,
+                    true))
         .isInstanceOf(NotFoundException.class);
   }
 
@@ -1695,12 +1773,12 @@ class OrderServiceTest {
     application.setStoreId(STORE_ID);
     stubBusinessDate();
     when(orderApplicationRepository.findByIdAndStoreId("a1", STORE_ID))
-        .thenReturn(Optional.of(application));
+        .thenReturn(Optional.of(loaded(application)));
     stubConfirmActor();
     when(orderApplicationRepository.save(any(OrderApplication.class)))
         .thenAnswer(i -> i.getArgument(0));
 
-    service.declineApplication(STORE_ID, "a1", "満席のためお受けできません", ACTOR_ID);
+    service.declineApplication(STORE_ID, "a1", CURRENT_VERSION, "満席のためお受けできません", ACTOR_ID);
 
     assertThat(application.getStatus()).isEqualTo(OrderApplicationStatus.DECLINED);
     assertThat(application.getDeclinedReason()).isEqualTo("満席のためお受けできません");
@@ -1723,16 +1801,43 @@ class OrderServiceTest {
     application.setStoreId(STORE_ID);
     stubBusinessDate();
     when(orderApplicationRepository.findByIdAndStoreId("a1", STORE_ID))
-        .thenReturn(Optional.of(application));
+        .thenReturn(Optional.of(loaded(application)));
     stubConfirmActor();
     when(orderApplicationRepository.save(any(OrderApplication.class)))
         .thenAnswer(i -> i.getArgument(0));
 
-    service.declineApplication(STORE_ID, "a1", "満席", ACTOR_ID);
+    service.declineApplication(STORE_ID, "a1", CURRENT_VERSION, "満席", ACTOR_ID);
 
     assertThat(application.getStatus()).isEqualTo(OrderApplicationStatus.DECLINED);
     verify(customerRepository, never()).save(any(Customer.class));
     verify(customerMemberLinkRepository, never()).saveAndFlush(any(CustomerMemberLink.class));
+    verify(orderRepository, never()).save(any(Order.class));
+  }
+
+  @Test
+  void applicationWritesWithAStaleVersionAreAPreconditionFailureBeforeTheStatusIsJudged() {
+    // 処理済み・失効のどちらでも、版のずれを状態の判定より先に返す
+    var stale = CURRENT_VERSION - 1;
+    for (OrderApplication application :
+        List.of(
+            pendingApplication().status(OrderApplicationStatus.CONFIRMED).build(),
+            pendingApplication().businessDate(CURRENT_BUSINESS_DATE.minusDays(1)).build())) {
+      application.setStoreId(STORE_ID);
+      lenient().when(businessDateService.currentBusinessDate()).thenReturn(CURRENT_BUSINESS_DATE);
+      when(orderApplicationRepository.findByIdAndStoreId("a1", STORE_ID))
+          .thenReturn(Optional.of(loaded(application)));
+      var command = mapper.toCommand(confirmation());
+
+      assertThatThrownBy(
+              () -> service.confirmApplication(STORE_ID, "a1", stale, command, ACTOR_ID, true))
+          .isInstanceOf(PreconditionFailedException.class);
+      assertThatThrownBy(
+              () -> service.previewConfirmation(STORE_ID, "a1", stale, command, ACTOR_ID, true))
+          .isInstanceOf(PreconditionFailedException.class);
+      assertThatThrownBy(() -> service.declineApplication(STORE_ID, "a1", stale, "理由", ACTOR_ID))
+          .isInstanceOf(PreconditionFailedException.class);
+    }
+    verify(orderApplicationRepository, never()).save(any(OrderApplication.class));
     verify(orderRepository, never()).save(any(Order.class));
   }
 
@@ -1743,10 +1848,11 @@ class OrderServiceTest {
     application.setStoreId(STORE_ID);
     stubBusinessDate();
     when(orderApplicationRepository.findByIdAndStoreId("a1", STORE_ID))
-        .thenReturn(Optional.of(application));
+        .thenReturn(Optional.of(loaded(application)));
     stubConfirmActor();
 
-    assertThatThrownBy(() -> service.declineApplication(STORE_ID, "a1", "理由", ACTOR_ID))
+    assertThatThrownBy(
+            () -> service.declineApplication(STORE_ID, "a1", CURRENT_VERSION, "理由", ACTOR_ID))
         .isInstanceOf(ServiceException.class);
     assertThat(application.getStatus()).isEqualTo(OrderApplicationStatus.CONFIRMED);
     verify(orderApplicationRepository, never()).save(any(OrderApplication.class));
@@ -1759,10 +1865,11 @@ class OrderServiceTest {
     application.setStoreId(STORE_ID);
     stubBusinessDate();
     when(orderApplicationRepository.findByIdAndStoreId("a1", STORE_ID))
-        .thenReturn(Optional.of(application));
+        .thenReturn(Optional.of(loaded(application)));
     stubConfirmActor();
 
-    assertThatThrownBy(() -> service.declineApplication(STORE_ID, "a1", "理由", ACTOR_ID))
+    assertThatThrownBy(
+            () -> service.declineApplication(STORE_ID, "a1", CURRENT_VERSION, "理由", ACTOR_ID))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("失効");
     assertThat(application.getStatus()).isEqualTo(OrderApplicationStatus.PENDING);
@@ -1826,23 +1933,10 @@ class OrderServiceTest {
     when(userRepository.findById(ACTOR_ID)).thenReturn(Optional.of(actor));
   }
 
-  /**
-   * 会計の内訳。合計が {@code totalFee} になる加算 1 行だけを持つ（内訳の形そのものは集約の試験が受け持つ）。
-   *
-   * <p>版は対象の受注が現に持つ値を載せる。ここを省くと null 同士の一致で照合が素通りし、版の門が居ないことに気付けない。
-   */
+  /** 会計の内訳。合計が {@code totalFee} になる加算 1 行だけを持つ（内訳の形そのものは集約の試験が受け持つ）。 */
   private static OrderCompletionCommand completion(Integer totalFee, Integer usePoints) {
-    return completionAt(CURRENT_VERSION, totalFee, usePoints);
-  }
-
-  /** 版を明示した完了要求。陳腐化した要求の拒否を見るテストだけが直に使う。 */
-  private static OrderCompletionCommand completionAt(
-      Long expectedVersion, Integer totalFee, Integer usePoints) {
     return new OrderCompletionCommand(
-        expectedVersion,
-        List.of(manualLine(OrderFeeLineKind.CREDIT_SURCHARGE, "会計", totalFee)),
-        usePoints,
-        null);
+        List.of(manualLine(OrderFeeLineKind.CREDIT_SURCHARGE, "会計", totalFee)), usePoints, null);
   }
 
   private static OrderFeeLineInput manualLine(OrderFeeLineKind kind, String name, Integer amount) {
@@ -1876,7 +1970,7 @@ class OrderServiceTest {
     stubQuote(new PointQuote(100000L, 100, 120, null));
     stubWriteBackResponse();
 
-    service.complete(STORE_ID, "o1", completion(12000, 300), ACTOR_ID);
+    service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, 300), ACTOR_ID);
 
     verifyCompletionMaterialized(12000, 300);
     assertThat(order.getStatus()).isEqualTo(OrderStatus.COMPLETED);
@@ -1914,7 +2008,7 @@ class OrderServiceTest {
     stubQuote(new PointQuote(100000L, 100, 120, null));
     stubWriteBackResponse();
 
-    service.complete(STORE_ID, "o1", completion(12000, null), ACTOR_ID);
+    service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, null), ACTOR_ID);
 
     verifyCompletionMaterialized(12000, 0);
     assertThat(usedPointsOf(order)).isZero();
@@ -1940,7 +2034,7 @@ class OrderServiceTest {
     stubQuote(new PointQuote(0L, 100, 0, null));
     stubWriteBackResponse();
 
-    service.complete(STORE_ID, "o1", completion(12000, null), ACTOR_ID);
+    service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, null), ACTOR_ID);
 
     assertThat(order.getStatus()).isEqualTo(OrderStatus.COMPLETED);
     assertThat(order.getAutoGrantPoints()).isZero();
@@ -1955,7 +2049,9 @@ class OrderServiceTest {
             STORE_ID, "cust-1", LinkStatus.ACTIVE))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.complete(STORE_ID, "o1", completion(12000, 300), ACTOR_ID))
+    assertThatThrownBy(
+            () ->
+                service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, 300), ACTOR_ID))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("非会員の受注ではポイントを利用できません");
     assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
@@ -1970,7 +2066,9 @@ class OrderServiceTest {
     when(orderRepository.findByIdAndStoreId("o1", STORE_ID)).thenReturn(Optional.of(order));
     stubActiveLink(MEMBER_ID);
 
-    assertThatThrownBy(() -> service.complete(STORE_ID, "o1", completion(5000, 6000), ACTOR_ID))
+    assertThatThrownBy(
+            () ->
+                service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(5000, 6000), ACTOR_ID))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("利用ポイントは会計金額を超えられません");
     assertThat(order.getFeeLines()).isEmpty();
@@ -1984,7 +2082,8 @@ class OrderServiceTest {
     when(orderRepository.findByIdAndStoreId("o1", STORE_ID)).thenReturn(Optional.of(order));
     stubActiveLink(MEMBER_ID);
 
-    assertThatThrownBy(() -> service.complete(STORE_ID, "o1", completion(0, 100), ACTOR_ID))
+    assertThatThrownBy(
+            () -> service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(0, 100), ACTOR_ID))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("利用ポイントは会計金額を超えられません");
     assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
@@ -2001,7 +2100,7 @@ class OrderServiceTest {
     stubActor();
     stubWriteBackResponse();
 
-    service.complete(STORE_ID, "o1", completion(300, 300), ACTOR_ID);
+    service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(300, 300), ACTOR_ID);
 
     verifyCompletionMaterialized(300, 300);
     assertThat(order.getStatus()).isEqualTo(OrderStatus.COMPLETED);
@@ -2018,8 +2117,8 @@ class OrderServiceTest {
     assertThatThrownBy(
             () ->
                 service.complete(
-                    STORE_ID, "o1", completionAt(CURRENT_VERSION - 1, 12000, null), ACTOR_ID))
-        .isInstanceOf(ConflictException.class)
+                    STORE_ID, "o1", CURRENT_VERSION - 1, completion(12000, null), ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class)
         .hasMessage("この受注は別の操作者が更新しました。最新の内容を読み直してからやり直してください");
     assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
     assertThat(order.getFeeLines()).as("撥ねた要求は内訳を当てないこと").isEmpty();
@@ -2036,7 +2135,7 @@ class OrderServiceTest {
     stubActor();
     stubWriteBackResponse();
 
-    service.complete(STORE_ID, "o1", completionAt(CURRENT_VERSION, 12000, null), ACTOR_ID);
+    service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, null), ACTOR_ID);
 
     assertThat(order.getStatus()).isEqualTo(OrderStatus.COMPLETED);
     assertThat(order.getTotalFee()).isEqualTo(12000);
@@ -2052,14 +2151,13 @@ class OrderServiceTest {
     // 入力の金額は正値で送る（引くことは種別が表す）。総和は 12000 - 13000 で負になる
     var request =
         new OrderCompletionCommand(
-            CURRENT_VERSION,
             List.of(
                 manualLine(OrderFeeLineKind.CREDIT_SURCHARGE, "会計", 12000),
                 manualLine(OrderFeeLineKind.DISCOUNT, "割引", 13000)),
             100,
             null);
 
-    assertThatThrownBy(() -> service.complete(STORE_ID, "o1", request, ACTOR_ID))
+    assertThatThrownBy(() -> service.complete(STORE_ID, "o1", CURRENT_VERSION, request, ACTOR_ID))
         .isInstanceOf(InvalidOrderFeeLineException.class)
         .hasMessage("内訳の総和が負になっています。割引・調整の金額を見直してください")
         .hasMessageNotContaining("利用ポイントは会計金額を超えられません");
@@ -2084,7 +2182,7 @@ class OrderServiceTest {
     stubReceiptTokenIssuance();
     stubWriteBackResponse();
 
-    service.complete(STORE_ID, "o1", completion(12000, null), ACTOR_ID);
+    service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, null), ACTOR_ID);
 
     assertThat(order.getStatus()).isEqualTo(OrderStatus.COMPLETED);
     assertThat(order.getAutoGrantPoints()).isZero();
@@ -2105,7 +2203,7 @@ class OrderServiceTest {
     stubActor();
     stubWriteBackResponse();
 
-    service.complete(STORE_ID, "o1", completion(12000, null), ACTOR_ID);
+    service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, null), ACTOR_ID);
 
     verifyCompletionMaterialized(12000, 0);
   }
@@ -2130,7 +2228,7 @@ class OrderServiceTest {
     stubActor();
     stubWriteBackResponse();
 
-    service.complete(STORE_ID, "o1", completion(12000, null), ACTOR_ID);
+    service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, null), ACTOR_ID);
 
     verify(materializer)
         .materialize(
@@ -2155,7 +2253,7 @@ class OrderServiceTest {
     stubReceiptTokenIssuance();
     stubWriteBackResponse();
 
-    service.complete(STORE_ID, "o1", completion(12000, null), ACTOR_ID);
+    service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, null), ACTOR_ID);
 
     verifyNoInteractions(materializer);
   }
@@ -2169,7 +2267,7 @@ class OrderServiceTest {
     stubActor();
     stubWriteBackResponse();
 
-    service.complete(STORE_ID, "o1", completion(0, null), ACTOR_ID);
+    service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(0, null), ACTOR_ID);
 
     assertThat(order.getAutoGrantPoints()).isZero();
     verifyCompletionMaterialized(0, 0);
@@ -2185,7 +2283,7 @@ class OrderServiceTest {
     stubReceiptTokenIssuance();
     stubWriteBackResponse();
 
-    service.complete(STORE_ID, "o1", completion(12000, null), ACTOR_ID);
+    service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, null), ACTOR_ID);
 
     assertThat(order.getStatus()).isEqualTo(OrderStatus.COMPLETED);
     verifyNoInteractions(materializer);
@@ -2210,7 +2308,7 @@ class OrderServiceTest {
     stubReceiptTokenIssuance();
     stubWriteBackResponse();
 
-    service.complete(STORE_ID, "o1", completion(12000, null), ACTOR_ID);
+    service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, null), ACTOR_ID);
 
     assertThat(order.getStatus()).isEqualTo(OrderStatus.COMPLETED);
     verifyNoInteractions(materializer);
@@ -2259,7 +2357,7 @@ class OrderServiceTest {
     stubWriteBackResponse();
 
     OrderCompletionResult response =
-        service.complete(STORE_ID, "o1", completion(12000, null), ACTOR_ID);
+        service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, null), ACTOR_ID);
 
     OrderReceiptToken token = savedReceiptToken();
     assertThat(token.getOrderId()).isEqualTo("o1");
@@ -2287,7 +2385,7 @@ class OrderServiceTest {
     stubReceiptTokenIssuance();
     stubWriteBackResponse();
 
-    service.complete(STORE_ID, "o1", completion(12000, null), ACTOR_ID);
+    service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, null), ACTOR_ID);
 
     assertThat(savedReceiptToken().getPlannedPoints()).isEqualTo(120);
   }
@@ -2310,7 +2408,7 @@ class OrderServiceTest {
     stubWriteBackResponse();
 
     OrderCompletionResult response =
-        service.complete(STORE_ID, "o1", completion(0, null), ACTOR_ID);
+        service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(0, null), ACTOR_ID);
 
     assertThat(savedReceiptToken().getPlannedPoints()).isZero();
     assertThat(response.receiptToken()).isEqualTo(RAW_TOKEN);
@@ -2326,7 +2424,7 @@ class OrderServiceTest {
     stubWriteBackResponse();
 
     OrderCompletionResult response =
-        service.complete(STORE_ID, "o1", completion(12000, null), ACTOR_ID);
+        service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, null), ACTOR_ID);
 
     verifyNoInteractions(orderReceiptTokenRepository, receiptTokenGenerator);
     assertThat(response.receiptToken()).isNull();
@@ -2343,7 +2441,9 @@ class OrderServiceTest {
     when(detached.getMemberId()).thenReturn(null);
     stubLink(detached);
 
-    assertThatThrownBy(() -> service.complete(STORE_ID, "o1", completion(12000, 300), ACTOR_ID))
+    assertThatThrownBy(
+            () ->
+                service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, 300), ACTOR_ID))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("非会員の受注ではポイントを利用できません");
     verifyNoInteractions(pointLedgerService, materializer);
@@ -2363,7 +2463,9 @@ class OrderServiceTest {
                 .build());
     when(orderRepository.findByIdAndStoreId("o1", STORE_ID)).thenReturn(Optional.of(cancelled));
 
-    assertThatThrownBy(() -> service.complete(STORE_ID, "o1", completion(12000, 300), ACTOR_ID))
+    assertThatThrownBy(
+            () ->
+                service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, 300), ACTOR_ID))
         .isInstanceOf(IllegalOrderStateTransitionException.class);
     assertThat(cancelled.getStatus()).isEqualTo(OrderStatus.CANCELLED);
     verifyNoInteractions(pointLedgerService, materializer);
@@ -2387,8 +2489,8 @@ class OrderServiceTest {
     assertThatThrownBy(
             () ->
                 service.complete(
-                    STORE_ID, "o1", completionAt(CURRENT_VERSION - 1, 12000, null), ACTOR_ID))
-        .isInstanceOf(ConflictException.class)
+                    STORE_ID, "o1", CURRENT_VERSION - 1, completion(12000, null), ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class)
         .hasMessage("この受注は別の操作者が更新しました。最新の内容を読み直してからやり直してください");
     verifyNoInteractions(pointLedgerService, materializer);
     verify(orderRepository, never()).save(any(Order.class));
@@ -2398,7 +2500,10 @@ class OrderServiceTest {
   void completeThrowsWhenOrderMissing() {
     when(orderRepository.findByIdAndStoreId("nope", STORE_ID)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.complete(STORE_ID, "nope", completion(12000, null), ACTOR_ID))
+    assertThatThrownBy(
+            () ->
+                service.complete(
+                    STORE_ID, "nope", CURRENT_VERSION, completion(12000, null), ACTOR_ID))
         .isInstanceOf(NotFoundException.class);
     verifyNoInteractions(pointLedgerService, materializer);
   }
@@ -2413,7 +2518,7 @@ class OrderServiceTest {
     stubActor();
     stubWriteBackResponse();
 
-    service.complete(STORE_ID, "o1", completion(12000, 300), ACTOR_ID);
+    service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, 300), ACTOR_ID);
 
     InOrder inOrder = inOrder(customerRepository, orderRepository, customerMemberLinkRepository);
     inOrder.verify(customerRepository).findByIdAndStoreIdForUpdate("cust-1", STORE_ID);
@@ -2429,7 +2534,7 @@ class OrderServiceTest {
     when(orderRepository.findByIdAndStoreId("o1", STORE_ID)).thenReturn(Optional.of(order));
     stubActiveLink(MEMBER_ID);
 
-    service.completionPreview(STORE_ID, "o1", completion(12000, 0), ACTOR_ID);
+    service.completionPreview(STORE_ID, "o1", CURRENT_VERSION, completion(12000, 0), ACTOR_ID);
 
     InOrder inOrder = inOrder(customerRepository, orderRepository);
     inOrder.verify(customerRepository).findByIdAndStoreIdForUpdate("cust-1", STORE_ID);
@@ -2447,8 +2552,9 @@ class OrderServiceTest {
     when(stale.getCustomerId()).thenReturn("cust-merged");
     Mockito.doReturn(Optional.of(stale)).when(orderRepository).findLockTargets("o1", STORE_ID);
 
-    assertThatThrownBy(() -> service.complete(STORE_ID, "o1", completion(12000, 0), ACTOR_ID))
-        .isInstanceOf(OrderVersionConflictException.class);
+    assertThatThrownBy(
+            () -> service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, 0), ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
     assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
     verifyNoInteractions(materializer);
   }
@@ -2460,8 +2566,9 @@ class OrderServiceTest {
     when(orderRepository.findByIdAndStoreId("o1", STORE_ID)).thenReturn(Optional.of(order));
     when(customerRepository.isMerged(STORE_ID, "cust-1")).thenReturn(true);
 
-    assertThatThrownBy(() -> service.complete(STORE_ID, "o1", completion(12000, 0), ACTOR_ID))
-        .isInstanceOf(OrderVersionConflictException.class);
+    assertThatThrownBy(
+            () -> service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, 0), ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
     verify(orderRepository, never()).findByIdAndStoreIdForUpdate(any(), any());
   }
 
@@ -2476,12 +2583,11 @@ class OrderServiceTest {
     stubWriteBackResponse();
 
     OrderUpdateRequest req = new OrderUpdateRequest();
-    req.setExpectedVersion(CURRENT_VERSION);
     req.setCastId("g2");
     req.setCustomerSelection(
         new CustomerSelectionRequest(CustomerSelectionRequest.Mode.EXISTING, "cust-0", null));
 
-    service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true);
+    service.update(STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true);
 
     InOrder inOrder = inOrder(nominatableCast, customerRepository, orderRepository);
     inOrder.verify(nominatableCast).findForUpdate(STORE_ID, "g2");
@@ -2499,13 +2605,15 @@ class OrderServiceTest {
     when(orderRepository.findByIdAndStoreId("o1", STORE_ID)).thenReturn(Optional.of(order));
 
     OrderUpdateRequest req = new OrderUpdateRequest();
-    req.setExpectedVersion(CURRENT_VERSION - 1);
     req.setCastId("g2");
     req.setCustomerSelection(
         new CustomerSelectionRequest(CustomerSelectionRequest.Mode.EXISTING, "cust-0", null));
 
-    assertThatThrownBy(() -> service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true))
-        .isInstanceOf(OrderVersionConflictException.class);
+    assertThatThrownBy(
+            () ->
+                service.update(
+                    STORE_ID, "o1", CURRENT_VERSION - 1, mapper.toCommand(req), ACTOR_ID, true))
+        .isInstanceOf(PreconditionFailedException.class);
     verifyNoInteractions(nominatableCast, customerRepository);
     verify(orderRepository, never()).findByIdAndStoreIdForUpdate(any(), any());
   }
@@ -2522,12 +2630,14 @@ class OrderServiceTest {
     }
 
     OrderUpdateRequest req = new OrderUpdateRequest();
-    req.setExpectedVersion(CURRENT_VERSION);
     req.setCastId("cast-1");
     req.setCustomerSelection(
         new CustomerSelectionRequest(CustomerSelectionRequest.Mode.EXISTING, "cust-0", null));
 
-    assertThatThrownBy(() -> service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true))
+    assertThatThrownBy(
+            () ->
+                service.update(
+                    STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("顧客が見つかりません");
     assertThat(order.getCustomerId()).isEqualTo("cust-1");
@@ -2542,12 +2652,14 @@ class OrderServiceTest {
         .thenReturn(Optional.empty());
 
     OrderUpdateRequest req = new OrderUpdateRequest();
-    req.setExpectedVersion(CURRENT_VERSION);
     req.setCastId("cast-1");
     req.setCustomerSelection(
         new CustomerSelectionRequest(CustomerSelectionRequest.Mode.EXISTING, "cust-1", null));
 
-    assertThatThrownBy(() -> service.update(STORE_ID, "o1", mapper.toCommand(req), ACTOR_ID, true))
+    assertThatThrownBy(
+            () ->
+                service.update(
+                    STORE_ID, "o1", CURRENT_VERSION, mapper.toCommand(req), ACTOR_ID, true))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("顧客が見つかりません");
     verify(orderRepository, never()).findByIdAndStoreIdForUpdate(any(), any());
@@ -2560,7 +2672,9 @@ class OrderServiceTest {
     stubActiveLink(MEMBER_ID);
     stubQuote(new PointQuote(100L, 100, 120, "ポイント残高が不足しています（残高: 100）"));
 
-    assertThatThrownBy(() -> service.complete(STORE_ID, "o1", completion(12000, 300), ACTOR_ID))
+    assertThatThrownBy(
+            () ->
+                service.complete(STORE_ID, "o1", CURRENT_VERSION, completion(12000, 300), ACTOR_ID))
         .isInstanceOf(ServiceException.class)
         .isNotInstanceOf(ConflictException.class)
         .hasMessage("ポイント残高が不足しています（残高: 100）");
@@ -2575,13 +2689,12 @@ class OrderServiceTest {
     when(orderRepository.findByIdAndStoreId("o1", STORE_ID)).thenReturn(Optional.of(order));
     stubActiveLink(MEMBER_ID);
     stubQuote(new PointQuote(100L, 100, 120, "ポイント残高が不足しています（残高: 100）"));
-    var request =
-        new OrderCompletionCommand(
-            CURRENT_VERSION, completion(12000, 300).feeLines(), 300, "confirmed");
-    when(confirmation.wasPreviewed(STORE_ID, "COMPLETE", "o1", ACTOR_ID, request, "confirmed"))
+    var request = new OrderCompletionCommand(completion(12000, 300).feeLines(), 300, "confirmed");
+    when(confirmation.wasPreviewed(
+            STORE_ID, "COMPLETE", "o1", CURRENT_VERSION, ACTOR_ID, request, "confirmed"))
         .thenReturn(true);
 
-    assertThatThrownBy(() -> service.complete(STORE_ID, "o1", request, ACTOR_ID))
+    assertThatThrownBy(() -> service.complete(STORE_ID, "o1", CURRENT_VERSION, request, ACTOR_ID))
         .isInstanceOfSatisfying(
             ConflictException.class, ex -> assertThat(ex.details()).containsOnlyKeys("use_points"))
         .hasMessage("ポイント残高が不足しています（残高: 100）");
@@ -2596,7 +2709,9 @@ class OrderServiceTest {
     stubQuote(new PointQuote(800L, 100, 120, null));
 
     var preview =
-        service.completionPreview(STORE_ID, "o1", completion(12000, 0), ACTOR_ID).points();
+        service
+            .completionPreview(STORE_ID, "o1", CURRENT_VERSION, completion(12000, 0), ACTOR_ID)
+            .points();
 
     assertThat(preview.memberLinked()).isTrue();
     assertThat(preview.pointBalance()).isEqualTo(800);
@@ -2615,7 +2730,9 @@ class OrderServiceTest {
     when(pointLedgerService.usageUnit()).thenReturn(100);
 
     var preview =
-        service.completionPreview(STORE_ID, "o1", completion(12000, 0), ACTOR_ID).points();
+        service
+            .completionPreview(STORE_ID, "o1", CURRENT_VERSION, completion(12000, 0), ACTOR_ID)
+            .points();
 
     assertThat(preview.memberLinked()).isFalse();
     assertThat(preview.pointBalance()).as("非会員に残高は存在しない").isNull();
@@ -2630,10 +2747,9 @@ class OrderServiceTest {
     Order order = confirmedOrderWithCustomer();
     when(orderRepository.findByIdAndStoreId("o1", STORE_ID)).thenReturn(Optional.of(order));
     stubActiveLink(MEMBER_ID);
-    var request =
-        new OrderCompletionCommand(
-            CURRENT_VERSION, completion(12000, null).feeLines(), null, "confirmed");
-    when(confirmation.wasPreviewed(STORE_ID, "COMPLETE", "o1", ACTOR_ID, request, "confirmed"))
+    var request = new OrderCompletionCommand(completion(12000, null).feeLines(), null, "confirmed");
+    when(confirmation.wasPreviewed(
+            STORE_ID, "COMPLETE", "o1", CURRENT_VERSION, ACTOR_ID, request, "confirmed"))
         .thenReturn(true);
     var failure = new ServiceException("付与ポイントが扱える上限を超えています。付与設定か会計金額を確認してください");
     if (duringMaterialization) {
@@ -2645,7 +2761,8 @@ class OrderServiceTest {
       when(pointLedgerService.quote(MEMBER_ID, 12000, 0)).thenThrow(failure);
     }
 
-    assertThatThrownBy(() -> service.complete(STORE_ID, "o1", request, ACTOR_ID)).isSameAs(failure);
+    assertThatThrownBy(() -> service.complete(STORE_ID, "o1", CURRENT_VERSION, request, ACTOR_ID))
+        .isSameAs(failure);
     assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
     verify(orderRepository, never()).save(any(Order.class));
   }
@@ -2660,7 +2777,9 @@ class OrderServiceTest {
     stubLink(detached);
 
     var preview =
-        service.completionPreview(STORE_ID, "o1", completion(12000, 0), ACTOR_ID).points();
+        service
+            .completionPreview(STORE_ID, "o1", CURRENT_VERSION, completion(12000, 0), ACTOR_ID)
+            .points();
 
     assertThat(preview.memberLinked()).isFalse();
     assertThat(preview.memberCode()).isNull();
@@ -2678,7 +2797,9 @@ class OrderServiceTest {
         .thenReturn(Optional.empty());
 
     assertThatThrownBy(
-            () -> service.completionPreview(STORE_ID, "o1", completion(12000, 300), ACTOR_ID))
+            () ->
+                service.completionPreview(
+                    STORE_ID, "o1", CURRENT_VERSION, completion(12000, 300), ACTOR_ID))
         .isInstanceOf(InvalidOrderFeeLineException.class)
         .hasMessage("非会員の受注ではポイントを利用できません");
     verifyNoInteractions(pointLedgerService, materializer);
@@ -2691,7 +2812,9 @@ class OrderServiceTest {
     stubActiveLink(MEMBER_ID);
 
     assertThatThrownBy(
-            () -> service.completionPreview(STORE_ID, "o1", completion(200, 300), ACTOR_ID))
+            () ->
+                service.completionPreview(
+                    STORE_ID, "o1", CURRENT_VERSION, completion(200, 300), ACTOR_ID))
         .isInstanceOf(InvalidOrderFeeLineException.class)
         .hasMessage("利用ポイントは会計金額を超えられません");
     verifyNoInteractions(materializer);
@@ -2702,7 +2825,10 @@ class OrderServiceTest {
     // 会計金額は要求パラメータのため契約の下限を持てない。素通りすると負の付与が見込みとして返る
     when(orderRepository.findByIdAndStoreId("o1", STORE_ID))
         .thenReturn(Optional.of(confirmedOrderWithCustomer()));
-    assertThatThrownBy(() -> service.completionPreview(STORE_ID, "o1", completion(-1, 0), ACTOR_ID))
+    assertThatThrownBy(
+            () ->
+                service.completionPreview(
+                    STORE_ID, "o1", CURRENT_VERSION, completion(-1, 0), ACTOR_ID))
         .isInstanceOf(com.kizuna.order.domain.InvalidOrderFeeLineException.class);
     verifyNoInteractions(pointLedgerService, materializer);
   }

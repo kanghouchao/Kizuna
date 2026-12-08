@@ -9,8 +9,10 @@ import {
   createStaffFixture,
   authorizedStoreIds,
   getAuthorizedStores,
+  getApplicationVersion,
   getOrder,
   getOrderReceptionists,
+  ifMatch,
   loginAsStoreAdmin,
   loginUser,
   registerMember,
@@ -143,7 +145,6 @@ When(
       const created = await createOrder(request, token);
       const initial = await getOrder(request, token, STORE1_ID, created.id);
       const update = {
-        expected_version: initial.version,
         cast_id: castId,
         receptionist_id: receptionistId,
         pax: 3,
@@ -155,7 +156,7 @@ When(
         `/api/orders/${created.id}/preview`,
         `/api/orders/${created.id}`,
         update,
-        "put",
+        { method: "put", version: initial.version },
       );
       expected.push({
         target: created.id,
@@ -164,16 +165,16 @@ When(
         after: "CONFIRMED",
       });
       const stale = await request.put(`/api/orders/${created.id}`, {
-        headers: storeHeaders(token),
+        headers: { ...storeHeaders(token), ...ifMatch(initial.version) },
         data: update,
       });
-      expect(stale.status(), await stale.text()).toBe(409);
+      expect(stale.status(), await stale.text()).toBe(412);
       const updated = await getOrder(request, token, STORE1_ID, created.id);
       const start = await request.post(
         `/api/orders/${created.id}/start`,
         {
-          headers: storeHeaders(token),
-          data: { expected_version: updated.version, reason: privateText },
+          headers: { ...storeHeaders(token), ...ifMatch(updated.version) },
+          data: { reason: privateText },
         },
       );
       expect(start.status(), await start.text()).toBe(200);
@@ -190,7 +191,8 @@ When(
           token,
           `/api/orders/${created.id}/completion-preview`,
           `/api/orders/${created.id}/completion`,
-          { expected_version: started.version, fee_lines: [] },
+          { fee_lines: [] },
+          { version: started.version },
         )
       ).json();
       if (completed.receipt_token) receiptSecrets.push(completed.receipt_token);
@@ -200,29 +202,46 @@ When(
         before: "IN_SERVICE",
         after: "COMPLETED",
       });
+      const finished = await getOrder(request, token, STORE1_ID, created.id);
       const refused = await request.post(
         `/api/orders/${created.id}/cancellation`,
-        { headers: storeHeaders(token), data: { reason: privateText } },
+        {
+          headers: { ...storeHeaders(token), ...ifMatch(finished.version) },
+          data: { reason: privateText },
+        },
       );
       expect(refused.status()).toBe(400);
 
       const cancelled = await createOrder(request, token);
+      const cancelVersion = ifMatch(
+        (await getOrder(request, token, STORE1_ID, cancelled.id)).version,
+      );
       const forbidden = await request.post(
         `/api/orders/${cancelled.id}/cancellation`,
-        { headers: storeHeaders(auditor), data: { reason: privateText } },
+        {
+          headers: { ...storeHeaders(auditor), ...cancelVersion },
+          data: { reason: privateText },
+        },
       );
       expect(forbidden.status()).toBe(403);
       const crossStore = await request.post(
         `/api/orders/${cancelled.id}/cancellation`,
         {
-          headers: { ...storeHeaders(token), "X-Store-ID": otherStoreId },
+          headers: {
+            ...storeHeaders(token),
+            ...cancelVersion,
+            "X-Store-ID": otherStoreId,
+          },
           data: { reason: privateText },
         },
       );
       expect(crossStore.status()).toBe(404);
       const cancellation = await request.post(
         `/api/orders/${cancelled.id}/cancellation`,
-        { headers: storeHeaders(token), data: { reason: privateText } },
+        {
+          headers: { ...storeHeaders(token), ...cancelVersion },
+          data: { reason: privateText },
+        },
       );
       expect(cancellation.status()).toBe(204);
       expected.push({
@@ -245,6 +264,9 @@ When(
             pax: 2,
             receptionist_id: receptionistId,
           },
+          {
+            version: await getApplicationVersion(request, token, application),
+          },
         )
       ).json();
       expected.push({
@@ -263,7 +285,13 @@ When(
       const declinedId = await createApplication(request);
       const declined = await request.post(
         `/api/order-applications/${declinedId}/refusal`,
-        { headers: storeHeaders(token), data: { reason: privateText } },
+        {
+          headers: {
+            ...storeHeaders(token),
+            ...ifMatch(await getApplicationVersion(request, token, declinedId)),
+          },
+          data: { reason: privateText },
+        },
       );
       expect(declined.status()).toBe(204);
       expected.push({

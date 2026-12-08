@@ -1105,8 +1105,7 @@ When("営業広告と零円を含む有効受注の記録を用意する", async
             ? { acquisition_source: "REPEAT" }
             : { acquisition_source: "MEDIA", medium_id: await medium(request, source) }),
       },
-      "post",
-      storeId,
+      { storeId },
     );
     const id = (await response.json()).id;
     if (state === "COMPLETED" || state === "INVALID") {
@@ -1117,12 +1116,8 @@ When("営業広告と零円を含む有効受注の記録を用意する", async
           orderCostWriter,
           `/api/orders/${id}/completion-preview`,
           `/api/orders/${id}/completion`,
-          {
-            expected_version: current.version,
-            fee_lines: [{ kind: "DISCOUNT", name: "全額割引", amount: 12000 }],
-          },
-          "post",
-          storeId,
+          { fee_lines: [{ kind: "DISCOUNT", name: "全額割引", amount: 12000 }] },
+          { storeId, version: current.version },
         );
       } else await completeAgreedOrder(request, orderCostWriter, id, storeId);
     }

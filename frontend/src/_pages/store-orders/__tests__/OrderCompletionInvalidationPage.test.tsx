@@ -88,10 +88,7 @@ test('未提供と理由を確認し、表示した版で無効化する', async
   expect(await screen.findByText(/全く提供していない/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '未提供を確認して無効化' }));
   await waitFor(() =>
-    expect(orderApi.invalidateCompletion).toHaveBeenCalledWith('o1', {
-      expected_version: 4,
-      reason: '提供前の誤完了',
-    })
+    expect(orderApi.invalidateCompletion).toHaveBeenCalledWith('o1', 4, '提供前の誤完了')
   );
   expect(await screen.findByText(/変更 ID：change-1/)).toBeInTheDocument();
   expect(await screen.findByText('有効な請求 9,000 円 → 0 円')).toBeInTheDocument();
@@ -135,7 +132,7 @@ test('取得失敗は再試行でき、店舗切替で旧記録を隠す', async
 
 test('競合では自動再送せず更新された版を再確認する', async () => {
   (orderApi.invalidateCompletion as jest.Mock).mockRejectedValueOnce({
-    response: { status: 409, data: { error: '別の操作者が更新しました' } },
+    response: { status: 412, data: { error: '別の操作者が更新しました' } },
   });
   (orderApi.get as jest.Mock)
     .mockResolvedValueOnce(order)

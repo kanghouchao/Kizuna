@@ -1,9 +1,9 @@
 package com.kizuna.order.domain;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.kizuna.shared.exception.PreconditionFailedException;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -24,29 +24,26 @@ class OrderCompletionGuardTest {
   }
 
   @Test
-  @DisplayName("版がずれた要求は expected_version を指す競合で撥ねること")
-  void staleVersionIsAConflictNamingTheField() {
+  @DisplayName("If-Match の版がずれた要求は前提条件の不一致で撥ねること")
+  void staleVersionIsAPreconditionFailure() {
     Order order = order(OrderStatus.CONFIRMED, 1000);
 
     assertThatCode(() -> order.requireVersion(VERSION)).doesNotThrowAnyException();
     assertThatThrownBy(() -> order.requireVersion(VERSION - 1))
-        .isInstanceOfSatisfying(
-            OrderVersionConflictException.class,
-            ex -> assertThat(ex.details()).containsOnlyKeys("expected_version"));
-    assertThatThrownBy(() -> order.requireVersion(null))
-        .isInstanceOf(OrderVersionConflictException.class);
+        .isInstanceOf(PreconditionFailedException.class)
+        .hasMessage("この受注は別の操作者が更新しました。最新の内容を読み直してからやり直してください");
   }
 
   @ParameterizedTest
   @EnumSource(
       value = OrderStatus.class,
       names = {"COMPLETED", "CANCELLED"})
-  @DisplayName("終端の受注へ陳腐化した版で届く完了は状態の誤りではなく競合として撥ねること")
+  @DisplayName("終端の受注へ陳腐化した版で届く完了は状態の誤りではなく前提条件の不一致として撥ねること")
   void staleVersionWinsOverTerminalStatus(OrderStatus terminal) {
     Order order = order(terminal, 1000);
 
     assertThatThrownBy(() -> order.requireCompletable(VERSION - 1))
-        .isInstanceOf(OrderVersionConflictException.class);
+        .isInstanceOf(PreconditionFailedException.class);
     assertThatThrownBy(() -> order.requireCompletable(VERSION))
         .isInstanceOf(IllegalOrderStateTransitionException.class);
   }

@@ -8,7 +8,6 @@ import com.kizuna.order.domain.OrderReceiptToken;
 import com.kizuna.order.domain.OrderReceiptTokenRepository;
 import com.kizuna.order.domain.OrderRepository;
 import com.kizuna.order.infrastructure.ReceiptTokenGenerator;
-import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.Timestamps;
@@ -57,22 +56,23 @@ public class OrderAttributionService {
    *
    * <p>誤って付与されたポイントはここでは動かない。無効化で台帳を機械的に巻き戻すと、誤りの上に誤りを重ねる危険が 誤りを残す危険を上回る（ADR 0009）。
    *
-   * <p>対象は受注から導かず、要求が名指した記録と現に有効な記録の一致を確かめる。画面を開いたまま別の操作者が訂正を一巡 （無効化 → 再発行 →
-   * 正しい本人の申領）させると、受注から導く実装では古い理由が<b>新しく成立した正しい帰属</b>へ当たり、 取り戻したばかりの来店を消したうえに誤った監査記録を残す。ずれていれば書かずに
-   * 409 で差し戻す。
+   * <p>対象は受注から導かず、要求が名指した記録が直近の記録で、その版が {@code If-Match} と一致することを確かめる。画面を開いたまま別の操作者が訂正を一巡 （無効化 →
+   * 再発行 → 正しい本人の申領）させると、受注から導く実装では古い理由が<b>新しく成立した正しい帰属</b>へ当たり、
+   * 取り戻したばかりの来店を消したうえに誤った監査記録を残す。ずれていれば書かずに 412 で差し戻す。
    */
   @Transactional
   public OrderAttributionState invalidate(
-      Long storeId, String orderId, Long attributionId, String reason, long actorId) {
-    // 受注を押さえてから帰属記録を読む。重なった二つ目は待った後に無効化済みの記録を読み、
-    // 順に実行したときと同じ答えになる。押さえずに読むと、帰属記録の版で負けて 412 に化ける。
+      Long storeId, String orderId, Long attributionId, long version, String reason, long actorId) {
+    // 受注を押さえてから帰属記録を読む。重なった二つ目は待った後に版の進んだ記録を読み、照合で 412 になる。
+    // 押さえずに読むと、照合を通った後に帰属記録の楽観ロックで負ける。
     lockScopedOrder(storeId, orderId);
     OrderAttribution attribution =
         latestAttribution(storeId, orderId)
-            .filter(row -> row.getStatus() == OrderAttributionStatus.ACTIVE)
-            .orElseThrow(() -> new ServiceException("この受注は会員へ帰属していません"));
-    if (!attribution.getId().equals(attributionId)) {
-      throw new ConflictException("この受注の帰属は別の操作で変わりました。最新の状態を確認してからやり直してください");
+            .filter(row -> row.getId().equals(attributionId))
+            .orElseThrow(OrderAttribution::changedByAnotherOperation);
+    attribution.requireVersion(version);
+    if (attribution.getStatus() != OrderAttributionStatus.ACTIVE) {
+      throw new ServiceException("この受注は会員へ帰属していません");
     }
 
     String beforeVersion = String.valueOf(attribution.getVersion());
@@ -224,6 +224,7 @@ public class OrderAttributionService {
         attribution.getSource().name(),
         attribution.getAttributedAt(),
         attribution.getInvalidatedReason(),
-        attribution.getInvalidatedAt());
+        attribution.getInvalidatedAt(),
+        attribution.getVersion());
   }
 }

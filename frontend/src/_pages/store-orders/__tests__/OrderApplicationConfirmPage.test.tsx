@@ -1,7 +1,9 @@
 import { useMe } from '@/entities/user';
 import type { PermissionCode } from '@/entities/user';
 import { chooseCourse, confirmPreview } from '../lib/orderTestSupport';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { LOAD_LATEST_LABEL } from '@/shared/ui';
+import { notify } from '@/shared/notify';
 import OrderApplicationConfirmPage from '../ui/OrderApplicationConfirmPage';
 import { OrderApplicationDetail, orderApi, orderApplicationApi } from '@/entities/order';
 
@@ -76,6 +78,7 @@ function guestApplication(overrides: Partial<OrderApplicationDetail> = {}): Orde
     pax: 2,
     status: 'PENDING',
     expired: false,
+    version: 4,
     contact_snapshot: { name: 'ゲスト花子', phone_number: '09000000000' },
     business_contact_permissions: [],
     contact_imports: [],
@@ -92,6 +95,7 @@ function memberApplication(
     pax: 2,
     status: 'PENDING',
     expired: false,
+    version: 4,
     requester_member_code: '123456789012',
     requester_declared_name: '名乗り太郎',
     business_contact_permissions: [],
@@ -145,8 +149,15 @@ describe('予約申請の確定画面', () => {
     await confirmPreview();
 
     await waitFor(() => expect(mockedConfirm).toHaveBeenCalled());
-    const [id, body] = mockedConfirm.mock.calls[0];
+    const [id, version, body] = mockedConfirm.mock.calls[0];
     expect(id).toBe('app-2');
+    // 試算と確定は、画面が読んだ申請の版を If-Match で運ぶ
+    expect(version).toBe(4);
+    expect(orderApplicationApi.previewConfirmation).toHaveBeenCalledWith(
+      'app-2',
+      4,
+      expect.anything()
+    );
     // 確定端点は未知の項目を 400 で拒む。受注作成だけの項目（受付経路・業務連絡の可否など）を載せない
     expect(Object.keys(JSON.parse(JSON.stringify(body))).sort()).toEqual(
       [
@@ -252,6 +263,109 @@ describe('予約申請の確定画面', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '確定する' })).toBeEnabled());
   });
 
+  it('確定の 409 は入力を残したまま申請を取り直し、取り直し終えれば同じ入力で送り直せる', async () => {
+    mockedConfirm
+      .mockRejectedValueOnce({
+        response: {
+          status: 409,
+          data: {
+            error: '受注または採用条件が変更されています。再試算して変更内容を確認してください',
+          },
+        },
+      })
+      .mockResolvedValue({ id: 'o1' });
+    renderPage(guestApplication());
+    await chooseCourse();
+    fireEvent.change(await screen.findByLabelText('備考'), { target: { value: '書き足した備考' } });
+    fireEvent.click(confirmButton());
+    await confirmPreview();
+
+    await waitFor(() =>
+      expect(notify.error).toHaveBeenCalledWith(
+        '受注または採用条件が変更されています。再試算して変更内容を確認してください'
+      )
+    );
+    await waitFor(() => expect(mockedDetail).toHaveBeenCalledTimes(2));
+    // 業務の競合は申請の版の食い違いではない。読み込みの案内は出さず、入力は外さない
+    expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
+    await waitFor(() => expect(confirmButton()).toBeEnabled());
+    expect(screen.getByLabelText('備考')).toHaveValue('書き足した備考');
+    fireEvent.click(confirmButton());
+    await confirmPreview();
+    await waitFor(() => expect(mockedConfirm).toHaveBeenCalledTimes(2));
+    expect(mockedConfirm.mock.calls[1][2]).toEqual(
+      expect.objectContaining({ remarks: '書き足した備考' })
+    );
+  });
+
+  it('確定の 412 は入力を残して止め、読み込むと最新の申請と版で組み直す', async () => {
+    mockedConfirm
+      .mockRejectedValueOnce({
+        response: { status: 412, data: { error: '他の操作と競合しました' } },
+      })
+      .mockResolvedValue({ id: 'o1' });
+    renderPage(guestApplication());
+    await chooseCourse();
+    fireEvent.change(await screen.findByLabelText('備考'), { target: { value: '書き足した備考' } });
+    fireEvent.click(confirmButton());
+    await confirmPreview();
+
+    // 取り直すとフォームが申請から組み直されて入力が消える。止めた理由と読み込みの口を確定のそばに出す
+    const load = await screen.findByRole('button', { name: LOAD_LATEST_LABEL });
+    await waitFor(() => expect(confirmButton()).toBeDisabled());
+    expect(confirmButton().closest('form')).toContainElement(load);
+    expect(screen.getByLabelText('備考')).toHaveValue('書き足した備考');
+    expect(mockedDetail).toHaveBeenCalledTimes(1);
+    expect(notify.error).not.toHaveBeenCalled();
+
+    mockedDetail.mockResolvedValue(guestApplication({ version: 5, remarks: '店が直した備考' }));
+    await waitFor(() => expect(load).toBeEnabled());
+    fireEvent.click(load);
+    await waitFor(() => expect(screen.getByLabelText('備考')).toHaveValue('店が直した備考'));
+    expect(mockedDetail).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
+    await chooseCourse();
+    await waitFor(() => expect(confirmButton()).toBeEnabled());
+    fireEvent.click(confirmButton());
+    await confirmPreview();
+    await waitFor(() => expect(mockedConfirm).toHaveBeenCalledTimes(2));
+    expect(mockedConfirm.mock.calls[1][1]).toBe(5);
+  });
+
+  it('試算の 412 で入力に戻ると確定のそばに読み込みが出て、ダイアログから読み込めば組み直す', async () => {
+    const preview = jest.mocked(orderApplicationApi.previewConfirmation);
+    preview.mockRejectedValueOnce({
+      response: { status: 412, data: { error: '他の操作と競合しました' } },
+    });
+    renderPage(guestApplication());
+    await chooseCourse();
+    fireEvent.change(await screen.findByLabelText('備考'), { target: { value: '書き足した備考' } });
+    fireEvent.click(confirmButton());
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByRole('button', { name: LOAD_LATEST_LABEL });
+    fireEvent.click(within(dialog).getByRole('button', { name: '入力に戻る' }));
+
+    const load = await screen.findByRole('button', { name: LOAD_LATEST_LABEL });
+    expect(confirmButton()).toBeDisabled();
+    expect(screen.getByLabelText('備考')).toHaveValue('書き足した備考');
+    expect(mockedConfirm).not.toHaveBeenCalled();
+
+    preview.mockRejectedValueOnce({
+      response: { status: 412, data: { error: '他の操作と競合しました' } },
+    });
+    mockedDetail.mockResolvedValue(guestApplication({ version: 5 }));
+    await act(async () => fireEvent.click(load));
+    await waitFor(() => expect(mockedDetail).toHaveBeenCalledTimes(2));
+    await chooseCourse();
+    await waitFor(() => expect(confirmButton()).toBeEnabled());
+    fireEvent.click(confirmButton());
+    // ダイアログの読み込みは、入力に戻らずその場で申請を取り直す
+    const again = await screen.findByRole('dialog');
+    fireEvent.click(await within(again).findByRole('button', { name: LOAD_LATEST_LABEL }));
+    await waitFor(() => expect(mockedDetail).toHaveBeenCalledTimes(3));
+    expect(preview.mock.calls.map(call => call[1])).toEqual([4, 5]);
+  });
+
   it('新規顧客への連絡先と販促同意の取り込みをそれぞれ明示する', async () => {
     const application = guestApplication({
       contact_consent: {
@@ -279,6 +393,7 @@ describe('予約申請の確定画面', () => {
     await waitFor(() =>
       expect(mockedConfirm).toHaveBeenCalledWith(
         'app-1',
+        4,
         expect.objectContaining({
           contact_imports: [{ type: 'PHONE', import_marketing_consent: true }],
         })
@@ -343,8 +458,8 @@ describe('予約申請の確定画面', () => {
     fireEvent.click(confirmButton());
     await confirmPreview();
     await waitFor(() => expect(mockedConfirm).toHaveBeenCalled());
-    expect(mockedConfirm.mock.calls[0][1].customer_selection).toBeUndefined();
-    expect(mockedConfirm.mock.calls[0][1].contact_snapshot.name).toBe('名乗り太郎');
+    expect(mockedConfirm.mock.calls[0][2].customer_selection).toBeUndefined();
+    expect(mockedConfirm.mock.calls[0][2].contact_snapshot.name).toBe('名乗り太郎');
   });
 
   it.each([false, true])(
@@ -388,13 +503,13 @@ describe('予約申請の確定画面', () => {
       fireEvent.click(confirmButton());
       await confirmPreview();
       await waitFor(() => expect(mockedConfirm).toHaveBeenCalled());
-      expect(jest.mocked(orderApplicationApi.previewConfirmation).mock.calls.at(-1)?.[1]).toEqual(
+      expect(jest.mocked(orderApplicationApi.previewConfirmation).mock.calls.at(-1)?.[2]).toEqual(
         expect.objectContaining({
           special_service_ids: [],
           cast_id: restore ? 'cast-1' : undefined,
         })
       );
-      expect(mockedConfirm.mock.calls[0][1]).toEqual(
+      expect(mockedConfirm.mock.calls[0][2]).toEqual(
         expect.objectContaining({
           special_service_ids: [],
           cast_id: restore ? 'cast-1' : undefined,
@@ -416,7 +531,7 @@ describe('予約申請の確定画面', () => {
     fireEvent.click(confirmButton());
     await confirmPreview();
     await waitFor(() => expect(mockedConfirm).toHaveBeenCalled());
-    expect(mockedConfirm.mock.calls[0][1].receptionist_id).toBe(7);
+    expect(mockedConfirm.mock.calls[0][2].receptionist_id).toBe(7);
   });
 
   it('ゲスト申請では顧客の決め方を店員に選ばせる', async () => {
@@ -455,9 +570,9 @@ describe('予約申請の確定画面', () => {
 
     await waitFor(() => expect(mockedConfirm).toHaveBeenCalled());
     // 既定で台帳行を起こすと、店員が判断しないまま重複した行が積み上がる
-    expect(mockedConfirm.mock.calls[0][1].receptionist_id).toBeUndefined();
-    expect(mockedConfirm.mock.calls[0][1].customer_selection).toEqual({ mode: 'NONE' });
-    expect(mockedConfirm.mock.calls[0][1].new_customer).toBeUndefined();
+    expect(mockedConfirm.mock.calls[0][2].receptionist_id).toBeUndefined();
+    expect(mockedConfirm.mock.calls[0][2].customer_selection).toEqual({ mode: 'NONE' });
+    expect(mockedConfirm.mock.calls[0][2].new_customer).toBeUndefined();
   });
 
   it('新規作成を選んだ確定は new_customer を送る', async () => {
@@ -474,7 +589,7 @@ describe('予約申請の確定画面', () => {
     await confirmPreview();
 
     await waitFor(() => expect(mockedConfirm).toHaveBeenCalled());
-    expect(mockedConfirm.mock.calls[0][1].customer_selection).toEqual({
+    expect(mockedConfirm.mock.calls[0][2].customer_selection).toEqual({
       mode: 'NEW',
       new_customer: { name: '台帳の名前' },
     });
@@ -500,11 +615,11 @@ describe('予約申請の確定画面', () => {
     await confirmPreview();
 
     await waitFor(() => expect(mockedConfirm).toHaveBeenCalled());
-    expect(mockedConfirm.mock.calls[0][1].customer_selection).toEqual({
+    expect(mockedConfirm.mock.calls[0][2].customer_selection).toEqual({
       mode: 'EXISTING',
       customer_id: 'cust-1',
     });
-    expect(mockedConfirm.mock.calls[0][1].new_customer).toBeUndefined();
+    expect(mockedConfirm.mock.calls[0][2].new_customer).toBeUndefined();
   });
 
   it('ゲスト申請の確定でも、顧客の決め方と一緒に選択したコースを運ぶ', async () => {
@@ -523,8 +638,8 @@ describe('予約申請の確定画面', () => {
     await confirmPreview();
 
     await waitFor(() => expect(mockedConfirm).toHaveBeenCalled());
-    expect(mockedConfirm.mock.calls[0][1].course_id).toBe('course-1');
-    expect(mockedConfirm.mock.calls[0][1].customer_selection).toEqual({
+    expect(mockedConfirm.mock.calls[0][2].course_id).toBe('course-1');
+    expect(mockedConfirm.mock.calls[0][2].customer_selection).toEqual({
       mode: 'NEW',
       new_customer: { name: '台帳の名前' },
     });

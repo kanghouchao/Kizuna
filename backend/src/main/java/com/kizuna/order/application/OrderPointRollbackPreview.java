@@ -11,4 +11,5 @@ public record OrderPointRollbackPreview(
     int currentTotalFee,
     int offsetAmount,
     int resultingTotalFee,
-    PointRollbackHistory rollback) {}
+    PointRollbackHistory rollback,
+    long version) {}

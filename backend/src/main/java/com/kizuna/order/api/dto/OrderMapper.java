@@ -247,6 +247,7 @@ public interface OrderMapper {
         .orderId(view.getOrderId())
         .declinedReason(view.getDeclinedReason())
         .expired(item.expired())
+        .version(view.getVersion())
         .build();
   }
 
@@ -291,7 +292,8 @@ public interface OrderMapper {
         preview.currentTotalFee(),
         preview.offsetAmount(),
         preview.resultingTotalFee(),
-        preview.rollback() == null ? null : toResponse(preview.rollback()));
+        preview.rollback() == null ? null : toResponse(preview.rollback()),
+        preview.version());
   }
 
   GuestOrderApplicationCommand toCommand(GuestOrderApplicationCreateRequest request);

@@ -47,7 +47,6 @@ class OrderConfirmationTest {
 
   private static OrderCompletionCommand command(Integer usePoints, String token) {
     return new OrderCompletionCommand(
-        4L,
         List.of(
             new OrderFeeLineInput(
                 null, OrderFeeLineKind.CREDIT_SURCHARGE, "会計", 12000, null, null, null, null)),
@@ -83,11 +82,33 @@ class OrderConfirmationTest {
   void tokenSignedAtPreviewProvesTheSameCommandAtCompletion() {
     // 試算は確認値なし、完了は確認値つきで同じ型を送る。確認値が署名の入力から外れないと両者は一致しない
     var consent = consent(calculatedAt(OffsetDateTime.now()), 130, 800L);
-    String token = confirmation.sign(7L, "COMPLETE", "o1", ACTOR, command(300, null), consent);
+    String token = confirmation.sign(7L, "COMPLETE", "o1", 4L, ACTOR, command(300, null), consent);
 
-    assertThat(confirmation.wasPreviewed(7L, "COMPLETE", "o1", ACTOR, command(300, token), token))
+    assertThat(
+            confirmation.wasPreviewed(7L, "COMPLETE", "o1", 4L, ACTOR, command(300, token), token))
         .isTrue();
-    assertThat(confirmation.wasPreviewed(7L, "COMPLETE", "o1", ACTOR, command(400, token), token))
+    assertThat(
+            confirmation.wasPreviewed(7L, "COMPLETE", "o1", 4L, ACTOR, command(400, token), token))
+        .isFalse();
+  }
+
+  @Test
+  void aTokenSignedAtOneVersionDoesNotConfirmAnother() {
+    // 版は本文から外れて If-Match で届く。署名に含めないと、別の版の受注へ同じ内容の試算を流用して確定できる
+    var consent = consent(calculatedAt(OffsetDateTime.now()), 130, 800L);
+    String token = confirmation.sign(7L, "COMPLETE", "o1", 4L, ACTOR, command(300, null), consent);
+
+    assertThat(
+            confirmation.wasPreviewed(7L, "COMPLETE", "o1", 5L, ACTOR, command(300, token), token))
+        .isFalse();
+    assertThatThrownBy(
+            () ->
+                confirmation.verify(
+                    token,
+                    confirmation.sign(
+                        7L, "COMPLETE", "o1", 5L, ACTOR, command(300, token), consent)))
+        .isInstanceOf(OrderConfirmationConflict.class);
+    assertThat(confirmation.wasPreviewed(7L, "CREATE", "", null, ACTOR, command(300, null), token))
         .isFalse();
   }
 
@@ -95,12 +116,13 @@ class OrderConfirmationTest {
   private void assertTokenBindsInput(
       String operation, Function<String, Object> input, Function<String, Object> changedInput) {
     var consent = consent(calculatedAt(OffsetDateTime.now()), 130, 800L);
-    String token = confirmation.sign(7L, operation, "id", ACTOR, input.apply(null), consent);
+    String token = confirmation.sign(7L, operation, "id", 4L, ACTOR, input.apply(null), consent);
 
-    assertThat(confirmation.wasPreviewed(7L, operation, "id", ACTOR, input.apply(token), token))
+    assertThat(confirmation.wasPreviewed(7L, operation, "id", 4L, ACTOR, input.apply(token), token))
         .isTrue();
     assertThat(
-            confirmation.wasPreviewed(7L, operation, "id", ACTOR, changedInput.apply(token), token))
+            confirmation.wasPreviewed(
+                7L, operation, "id", 4L, ACTOR, changedInput.apply(token), token))
         .isFalse();
   }
 
@@ -131,7 +153,6 @@ class OrderConfirmationTest {
         pax ->
             token -> {
               var req = new OrderUpdateRequest();
-              req.setExpectedVersion(4L);
               req.setPax(pax);
               req.setConfirmationToken(token);
               return mapper.toCommand(req);
@@ -164,7 +185,6 @@ class OrderConfirmationTest {
         reason ->
             token -> {
               var req = new OrderCorrectionRequest();
-              req.setExpectedVersion(4L);
               req.setReason(reason);
               req.setFeeLines(List.of());
               req.setConfirmationToken(token);
@@ -177,15 +197,15 @@ class OrderConfirmationTest {
   @Test
   void anotherOperatorCannotCommitThePreview() {
     var consent = consent(calculatedAt(OffsetDateTime.now()), 130, 800L);
-    String token = confirmation.sign(7L, "COMPLETE", "o1", ACTOR, command(300, null), consent);
+    String token = confirmation.sign(7L, "COMPLETE", "o1", 4L, ACTOR, command(300, null), consent);
 
-    assertThat(confirmation.wasPreviewed(7L, "COMPLETE", "o1", 8L, command(300, token), token))
+    assertThat(confirmation.wasPreviewed(7L, "COMPLETE", "o1", 4L, 8L, command(300, token), token))
         .isFalse();
     assertThatThrownBy(
             () ->
                 confirmation.verify(
                     token,
-                    confirmation.sign(7L, "COMPLETE", "o1", 8L, command(300, token), consent)))
+                    confirmation.sign(7L, "COMPLETE", "o1", 4L, 8L, command(300, token), consent)))
         .isInstanceOf(OrderConfirmationConflict.class);
   }
 
@@ -196,6 +216,7 @@ class OrderConfirmationTest {
             7L,
             "COMPLETE",
             "o1",
+            4L,
             ACTOR,
             command(300, null),
             consent(calculatedAt(OffsetDateTime.now().minusMinutes(5)), 130, 800L));
@@ -209,6 +230,7 @@ class OrderConfirmationTest {
                         7L,
                         "COMPLETE",
                         "o1",
+                        4L,
                         ACTOR,
                         command(300, previewed),
                         consent(calculatedAt(OffsetDateTime.now()), 130, 500L))))
@@ -222,6 +244,7 @@ class OrderConfirmationTest {
                         7L,
                         "COMPLETE",
                         "o1",
+                        4L,
                         ACTOR,
                         command(300, previewed),
                         consent(calculatedAt(OffsetDateTime.now()), 120, 800L))))
@@ -242,24 +265,26 @@ class OrderConfirmationTest {
                       "cast", 1, null, null, null, null, null, null, null),
               token ->
                   new OrderUpdateCommand(
-                      null, token, "c", 1L, null, null, null, null, null, 1, null, null, null, null,
+                      null, token, "c", null, null, null, null, null, 1, null, null, null, null,
                       null, null, null, null, null, null, null),
               token ->
                   new OrderApplicationConfirmationCommand(
                       null, null, token, "c", null, null, null, null, null, null, 1, null, null,
                       null, null, null),
-              token -> new OrderCorrectionInput(null, token, null, 1L, "理由", null, null, List.of()),
+              token -> new OrderCorrectionInput(null, token, null, "理由", null, null, List.of()),
               token -> command(300, token))) {
         String issued =
             confirmation.sign(
                 7L,
                 "OP",
                 "o1",
+                4L,
                 ACTOR,
                 inputs.apply(null),
                 consent(calculatedAt(OffsetDateTime.now()), 130, 800L));
         for (var token : tokens) {
-          assertThat(confirmation.wasPreviewed(7L, "OP", "o1", ACTOR, inputs.apply(token), issued))
+          assertThat(
+                  confirmation.wasPreviewed(7L, "OP", "o1", 4L, ACTOR, inputs.apply(token), issued))
               .isTrue();
         }
       }

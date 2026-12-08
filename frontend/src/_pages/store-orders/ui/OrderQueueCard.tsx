@@ -12,7 +12,8 @@ import {
   isWebApplicationRoute,
   orderApi,
 } from '@/entities/order';
-import { requireId, storePath, useWrite } from '@/shared/lib';
+import { getApiErrorMessage, requireId, storePath, useVersionedWrite } from '@/shared/lib';
+import { notify } from '@/shared/notify';
 import { UNLINKED_NOTE, customerLabel } from '../lib/customerLabel';
 import {
   Badge,
@@ -34,6 +35,8 @@ interface OrderQueueCardProps {
   order: OrderWorkQueueRow;
   /** 取消のように、この受注が群から外れる処理が終わったとき。promise を返すと、その完了まで操作を塞ぐ。 */
   onProcessed: (id: string) => unknown;
+  /** 作業キューを取り直す。取消が送る版はキューの行が運ぶので、版の競合の後はここを通して取り直す。 */
+  onReload: () => Promise<unknown>;
   /** 完了画面の URL（一覧の検索条件を持つ）。識別子の無い受注には無い。 */
   completionHref?: string;
 }
@@ -68,29 +71,43 @@ function CardMeta({ order }: { order: OrderWorkQueueRow }) {
  *
  * <p>取消はモーダルを開かず、カードがその場で理由入力に変わる（二段）。一覧の中で完結させるのが この画面の主張なので、確認だけを外へ出さない。
  */
-export function OrderQueueCard({ order, onProcessed, completionHref }: OrderQueueCardProps) {
+export function OrderQueueCard({
+  order,
+  onProcessed,
+  onReload,
+  completionHref,
+}: OrderQueueCardProps) {
   const storeId = useCurrentStoreId();
   const router = useRouter();
-  const { busy, write } = useWrite();
+  const writer = useVersionedWrite(onReload);
+  const { busy } = writer;
   const [cancelling, setCancelling] = useState(false);
   const cancelForm = useForm<{ reason: string }>({ defaultValues: { reason: '' } });
 
   // 取消した受注はもう「対応が要る」群の対象ではないので、手元から取り除く。群から外す行を名指すのに
   // 確かな識別子が要るので、名指せないなら送る前に止める
-  const cancel = (reason: string) =>
-    write(
+  // 版の競合ではすぐに取り直す。取り直しはカードを外さず理由の欄も播き直さないので、書いた理由は残る
+  const cancel = async (reason: string) => {
+    const outcome = await writer.write(
       async () => {
         const id = requireId(order.id, '受注');
-        await orderApi.cancel(id, { reason });
+        await orderApi.cancel(id, order.version, { reason });
         // 一覧はカードより長く生きる。反映（onSuccess）に置くと、応答の前にカードが外れたとき呼ばれない
         await onProcessed(id);
       },
       {
         success: '受注を取消しました',
-        // 指名の再検証や終端の凍結など、サーバは対処方法を含む文言を返す。汎用文言に潰さない
-        failure: '取消に失敗しました',
+        failure: (error, kind) =>
+          kind === 'conflict'
+            ? notify.warning(
+                '受注が他の操作で更新されていたため、取消していません。最新の内容を読み込みます'
+              )
+            : // 指名の再検証や終端の凍結など、サーバは対処方法を含む文言を返す。汎用文言に潰さない
+              notify.error(getApiErrorMessage(error, '取消に失敗しました')),
       }
     );
+    if (outcome === 'conflict') await writer.reload();
+  };
 
   return (
     <li className="bg-card space-y-3 rounded-lg border p-4 shadow-sm">
@@ -207,7 +224,12 @@ export function OrderQueueCard({ order, onProcessed, completionHref }: OrderQueu
                 やめる
               </Button>
               {/* 検証では塞がない — 灰色のボタンは何が足りないかを言わない。押せば欄の傍が言う */}
-              <Button type="submit" variant="destructive" size="sm" disabled={busy}>
+              <Button
+                type="submit"
+                variant="destructive"
+                size="sm"
+                disabled={busy || writer.conflict}
+              >
                 取消する
               </Button>
             </div>

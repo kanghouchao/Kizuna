@@ -10,9 +10,10 @@ public record OrderAttributionState(
     String source,
     OffsetDateTime attributedAt,
     String invalidatedReason,
-    OffsetDateTime invalidatedAt) {
+    OffsetDateTime invalidatedAt,
+    Long version) {
 
   public static OrderAttributionState none() {
-    return new OrderAttributionState(null, false, null, null, null, null, null);
+    return new OrderAttributionState(null, false, null, null, null, null, null, null);
   }
 }

@@ -101,7 +101,8 @@ Given('会員に帰属した完了受注を用意する', async ({ page, request
     token,
     `/api/orders/${orderId}/completion-preview`,
     `/api/orders/${orderId}/completion`,
-    { expected_version: (await getOrder(request, token, STORE1_ID, orderId)).version, fee_lines: [] },
+    { fee_lines: [] },
+    { version: (await getOrder(request, token, STORE1_ID, orderId)).version },
   );
   const attribution = await request.get(`/api/orders/${orderId}/attribution`, { headers });
   expect(attribution.status()).toBe(200);

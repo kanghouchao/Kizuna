@@ -15,10 +15,6 @@ public class OrderCorrectionRequest {
   private String confirmationToken;
   private String courseRevisionId;
 
-  /** 表示後の変更を古い内容で上書きしないため、画面が読んだ版と現物の版を照合する。 */
-  @NotNull(message = "訂正の対象バージョンは必須です")
-  private Long expectedVersion;
-
   /**
    * 訂正の理由。凍結済みの記録を動かす特権操作なので必須で、取消（ADR 0013）と同じ重さで扱う。
    *

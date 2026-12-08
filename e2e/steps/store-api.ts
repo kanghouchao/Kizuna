@@ -810,10 +810,15 @@ export async function declineApplication(
   id: string,
   reason: string,
 ): Promise<void> {
+  const version = await getApplicationVersion(request, token, id);
   const res = await request.post(
     `/api/order-applications/${id}/refusal`,
     {
-      headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+      headers: {
+        ...STORE_HEADERS,
+        Authorization: `Bearer ${token}`,
+        ...ifMatch(version),
+      },
       data: { reason },
     },
   );
@@ -822,6 +827,24 @@ export async function declineApplication(
       `refuse application failed: ${res.status()} ${await res.text()}`,
     );
   }
+}
+
+/** 予約申請の詳細から、決定・謝絶の If-Match に載せる版を読む。 */
+export async function getApplicationVersion(
+  request: APIRequestContext,
+  token: string,
+  id: string,
+  storeId: string = STORE1_ID,
+): Promise<number> {
+  const response = await request.get(`/api/order-applications/${id}`, {
+    headers: {
+      ...STORE_HEADERS,
+      "X-Store-ID": storeId,
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  expect(response.status(), await response.text()).toBe(200);
+  return (await response.json()).version;
 }
 
 export async function getOrder(
@@ -870,8 +893,14 @@ export async function cancelOrder(
   reason: string,
   storeId: string = STORE1_ID,
 ): Promise<void> {
+  const order = await getOrder(request, token, storeId, id);
   const res = await request.post(`/api/orders/${id}/cancellation`, {
-    headers: { ...STORE_HEADERS, "X-Store-ID": storeId, Authorization: `Bearer ${token}` },
+    headers: {
+      ...STORE_HEADERS,
+      "X-Store-ID": storeId,
+      Authorization: `Bearer ${token}`,
+      ...ifMatch(order.version),
+    },
     data: { reason },
   });
   if (!res.ok()) {
@@ -978,9 +1007,13 @@ export async function correctOrderExtension(
   storeId: string = STORE1_ID,
 ): Promise<void> {
   const order = await getOrder(request, token, storeId, orderId);
-  const headers = { ...STORE_HEADERS, "X-Store-ID": storeId, Authorization: `Bearer ${token}` };
+  const headers = {
+    ...STORE_HEADERS,
+    "X-Store-ID": storeId,
+    Authorization: `Bearer ${token}`,
+    ...ifMatch(order.version),
+  };
   const data = {
-    expected_version: order.version,
     reason,
     fee_lines: [{ kind: "EXTENSION", name: "追加延長", duration_minutes: 30, amount: 4000, remuneration: 2000 }],
   };
@@ -1066,13 +1099,14 @@ export async function submitConfirmedStoreRequest(
   previewPath: string,
   path: string,
   data: object,
-  method: "post" | "put" = "post",
-  storeId: string = STORE1_ID,
+  options: { method?: "post" | "put"; storeId?: string; version?: number } = {},
 ): Promise<APIResponse> {
+  const { method = "post", storeId = STORE1_ID, version } = options;
   const headers = {
     ...STORE_HEADERS,
     "X-Store-ID": storeId,
     Authorization: `Bearer ${token}`,
+    ...(version === undefined ? {} : ifMatch(version)),
   };
   const preview = await request.post(previewPath, { headers, data });
   expect(preview.status(), await preview.text()).toBe(200);
@@ -1123,8 +1157,7 @@ export async function createAgreedOrder(
     "/api/orders/preview",
     "/api/orders",
     data,
-    "post",
-    options.storeId,
+    { storeId: options.storeId },
   );
   expect(result.status()).toBe(201);
   return (await result.json()).id;
@@ -1137,15 +1170,13 @@ export async function completeAgreedOrder(
   storeId: string = STORE1_ID,
 ): Promise<void> {
   const order = await getOrder(request, token, storeId, id);
-  const data = { expected_version: order.version, fee_lines: [] };
   await submitConfirmedStoreRequest(
     request,
     token,
     `/api/orders/${id}/completion-preview`,
     `/api/orders/${id}/completion`,
-    data,
-    "post",
-    storeId,
+    { fee_lines: [] },
+    { storeId, version: order.version },
   );
 }
 
@@ -1160,7 +1191,7 @@ export async function invalidateOrder(
   const order = await getOrder(request, token, storeId, id);
   const result = await request.post(
     `/api/orders/${id}/completion-invalidation`,
-    { headers, data: { expected_version: order.version, reason } },
+    { headers: { ...headers, ...ifMatch(order.version) }, data: { reason } },
   );
   expect(result.status()).toBe(201);
 }

@@ -10,6 +10,7 @@ import com.kizuna.order.application.OrderSpecialServices;
 import com.kizuna.service.application.OrderSpecialServiceCatalog;
 import com.kizuna.service.application.SpecialServiceTerms;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.validation.Valid;
 import java.security.Principal;
@@ -84,15 +85,11 @@ public class OrderSpecialServiceController {
   public OrderResponse start(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody OrderStartRequest request,
       Principal principal) {
     return orderMapper.toResponse(
-        orders.start(
-            storeId,
-            id,
-            request.expectedVersion(),
-            request.reason(),
-            JwtClaims.userIdOf(principal)));
+        orders.start(storeId, id, version, request.reason(), JwtClaims.userIdOf(principal)));
   }
 
   public record Candidate(

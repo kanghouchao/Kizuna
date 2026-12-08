@@ -11,6 +11,7 @@ import {
   getAuditEvent,
   getOrder,
   getOrderReceptionists,
+  ifMatch,
   linkMemberToCustomer,
   listAuditEvents,
   loginAsStoreAdmin,
@@ -96,7 +97,8 @@ When(
       staff,
       `/api/orders/${orderId}/completion-preview`,
       `/api/orders/${orderId}/completion`,
-      { expected_version: order.version, fee_lines: [] },
+      { fee_lines: [] },
+      { version: order.version },
     );
     expect(completed.status()).toBe(200);
 
@@ -104,13 +106,15 @@ When(
       headers: storeHeaders(staff),
     });
     expect(current.status()).toBe(200);
-    attributionId = (await current.json()).id;
+    const attribution = await current.json();
+    attributionId = attribution.id;
     expect(attributionId).toBeGreaterThan(0);
+    expect(attribution.version).toEqual(expect.any(Number));
 
     const invalidation = await request.post(
       `/api/orders/${orderId}/attribution/invalidation`,
       {
-        headers: storeHeaders(staff),
+        headers: { ...storeHeaders(staff), ...ifMatch(attribution.version) },
         data: { attribution_id: attributionId, reason },
       },
     );
@@ -149,15 +153,22 @@ When(
     expect(reissued.status(), await reissued.text()).toBe(201);
     secrets.push((await reissued.json()).receipt_token);
 
-    const latest = await getOrder(request, staff, STORE1_ID, orderId);
+    const rollbackVersion = async () => {
+      const preview = await request.get(
+        `/api/orders/${orderId}/point-rollback-preview`,
+        { headers: storeHeaders(staff) },
+      );
+      expect(preview.status(), await preview.text()).toBe(200);
+      return ifMatch((await preview.json()).version);
+    };
     const rollback = await request.post(`/api/orders/${orderId}/point-rollback`, {
-      headers: storeHeaders(staff),
-      data: { expected_total_fee: latest.total_fee, expected_offset_amount: 0, reason },
+      headers: { ...storeHeaders(staff), ...(await rollbackVersion()) },
+      data: { expected_offset_amount: 0, reason },
     });
     expect(rollback.status(), await rollback.text()).toBe(201);
     const again = await request.post(`/api/orders/${orderId}/point-rollback`, {
-      headers: storeHeaders(staff),
-      data: { expected_total_fee: latest.total_fee, expected_offset_amount: 0, reason },
+      headers: { ...storeHeaders(staff), ...(await rollbackVersion()) },
+      data: { expected_offset_amount: 0, reason },
     });
     expect(again.status()).toBe(409);
   },

@@ -11,7 +11,6 @@ public record OrderUpdateCommand(
     List<String> specialServiceIds,
     @JsonIgnore String confirmationToken,
     String courseId,
-    Long expectedVersion,
     Long receptionistId,
     LocalDate businessDate,
     LocalTime arrivalScheduledStartTime,

@@ -1,5 +1,6 @@
 package com.kizuna.order.domain;
 
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -107,6 +108,16 @@ public class OrderAttribution extends BaseEntity {
       String orderId, Long memberId, String memberCode, OffsetDateTime attributedAt) {
     return new OrderAttribution(
         orderId, memberId, memberCode, OrderAttributionSource.RECEIPT_TOKEN, attributedAt);
+  }
+
+  /** {@code If-Match} の版と現物を突き合わせる。ずれは 412 で、画面は帰属の現況を読み直してから送り直す。 */
+  public void requireVersion(long expected) {
+    if (getVersion() == null || getVersion() != expected) throw changedByAnotherOperation();
+  }
+
+  /** 画面が見ていた帰属記録が、もう現況でない（別の記録に替わった・版が進んだ）ことを表す。 */
+  public static PreconditionFailedException changedByAnotherOperation() {
+    return new PreconditionFailedException("この受注の帰属は別の操作で変わりました。最新の状態を確認してからやり直してください");
   }
 
   /**

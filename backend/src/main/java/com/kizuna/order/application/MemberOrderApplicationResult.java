@@ -14,4 +14,5 @@ public record MemberOrderApplicationResult(
     Integer pax,
     String castName,
     OrderApplicationStatus status,
-    boolean expired) {}
+    boolean expired,
+    Long version) {}
