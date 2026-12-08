@@ -35,7 +35,13 @@ interface CastFieldCreateFormValues {
 /** カスタムフィールド定義の新規作成モーダル(key・label・公開設定)。 */
 export function CastFieldCreateModal({ open, onClose, onCreated }: CastFieldCreateModalProps) {
   const form = useForm<CastFieldCreateFormValues>();
-  const { control, register, handleSubmit, reset } = form;
+  const {
+    control,
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = form;
   const { busy, write } = useWrite();
 
   useEffect(() => {
@@ -131,6 +137,11 @@ export function CastFieldCreateModal({ open, onClose, onCreated }: CastFieldCrea
             <input type="checkbox" {...register('is_public')} />
             公開する(公開詳細ページに表示)
           </Label>
+          {errors.is_public && (
+            <p role="alert" className="text-sm text-destructive">
+              {errors.is_public.message}
+            </p>
+          )}
           <p className="text-sm text-muted-foreground">
             公開区分は作成後に変更できません。変更には削除と再作成が必要です。
           </p>

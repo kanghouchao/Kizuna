@@ -183,6 +183,21 @@ describe('従業員追加ページ', () => {
     );
   });
 
+  it('担当店舗を名指した誤り（400）は店舗の選択の傍に出し、案内に頼らない', async () => {
+    const REJECTED = '指定された店舗が存在しません';
+    mockedStaffApi.create.mockRejectedValueOnce({
+      response: { status: 400, data: { error: REJECTED, details: { store_ids: REJECTED } } },
+    });
+    render(<StaffCreatePage />);
+    fillIdentity();
+    fireEvent.click(await screen.findByRole('checkbox', { name: '店長' }));
+    fireEvent.click(screen.getByRole('button', { name: '追加する' }));
+
+    expect(await screen.findByText(REJECTED)).toBeInTheDocument();
+    expect(mockedNotify.error).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
   it('この設定の結果が氏名・ロール・店舗の選択に追従する', async () => {
     render(<StaffCreatePage />);
     const result = screen.getByRole('region', { name: 'この設定の結果' });
