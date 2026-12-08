@@ -455,7 +455,8 @@ public class AdminStaffService {
             () -> new ServiceException("指定されたロールが存在しません")));
   }
 
-  private static DuplicateValueException duplicateEmail() {
+  /** 従業員のメールアドレスの重複。初期設定の最初の管理者の登録も同じ欄・文言で返す。 */
+  static DuplicateValueException duplicateEmail() {
     return new DuplicateValueException("email", "このメールアドレスは既に登録されています");
   }
 

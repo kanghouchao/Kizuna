@@ -1,10 +1,14 @@
 'use client';
 
-import { useId } from 'react';
+import { useId, type ComponentProps } from 'react';
 import { AuthorizedStore } from '@/entities/user';
 import { StoreChecklist } from './StoreChecklist';
 
-interface StoreSetPickerProps {
+/** 組へ付ける id と誤りの関連付け。FormControl で包むと差し込まれる。 */
+interface StoreSetPickerProps extends Pick<
+  ComponentProps<'div'>,
+  'id' | 'aria-describedby' | 'aria-invalid'
+> {
   label?: string;
   stores: AuthorizedStore[];
   isLoading: boolean;
@@ -23,11 +27,12 @@ export function StoreSetPicker({
   onReload,
   storeIds,
   onChange,
+  ...group
 }: StoreSetPickerProps) {
   const labelId = useId();
 
   return (
-    <div role="group" aria-labelledby={labelId} className="space-y-2">
+    <div {...group} role="group" aria-labelledby={labelId} className="space-y-2">
       <span id={labelId} className="block text-sm font-medium text-foreground">
         {label}
       </span>

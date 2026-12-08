@@ -34,14 +34,10 @@ interface CastFieldCreateFormValues {
 
 /** カスタムフィールド定義の新規作成モーダル(key・label・公開設定)。 */
 export function CastFieldCreateModal({ open, onClose, onCreated }: CastFieldCreateModalProps) {
-  const form = useForm<CastFieldCreateFormValues>();
-  const {
-    control,
-    register,
-    handleSubmit,
-    reset,
-    formState: { errors },
-  } = form;
+  const form = useForm<CastFieldCreateFormValues>({
+    defaultValues: { key: '', label: '', is_public: false },
+  });
+  const { control, handleSubmit, reset } = form;
   const { busy, write } = useWrite();
 
   useEffect(() => {
@@ -133,15 +129,26 @@ export function CastFieldCreateModal({ open, onClose, onCreated }: CastFieldCrea
               </FormItem>
             )}
           />
-          <Label className="font-normal">
-            <input type="checkbox" {...register('is_public')} />
-            公開する(公開詳細ページに表示)
-          </Label>
-          {errors.is_public && (
-            <p role="alert" className="text-sm text-destructive">
-              {errors.is_public.message}
-            </p>
-          )}
+          <FormField
+            control={control}
+            name="is_public"
+            render={({ field: { value, onChange, ...field } }) => (
+              <FormItem className="gap-1">
+                <Label className="font-normal">
+                  <FormControl>
+                    <input
+                      type="checkbox"
+                      checked={value}
+                      onChange={event => onChange(event.target.checked)}
+                      {...field}
+                    />
+                  </FormControl>
+                  公開する(公開詳細ページに表示)
+                </Label>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
           <p className="text-sm text-muted-foreground">
             公開区分は作成後に変更できません。変更には削除と再作成が必要です。
           </p>

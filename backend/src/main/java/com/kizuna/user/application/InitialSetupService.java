@@ -2,7 +2,6 @@ package com.kizuna.user.application;
 
 import com.kizuna.shared.config.AppProperties;
 import com.kizuna.shared.exception.DbConstraint;
-import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.user.domain.Role;
@@ -94,8 +93,6 @@ public class InitialSetupService {
   private User save(User user) {
     return IntegrityViolations.translateOnFailure(
         () -> userRepository.saveAndFlush(user),
-        Map.of(
-            DbConstraint.UQ_T_USERS_EMAIL,
-            () -> new DuplicateValueException("email", "このメールアドレスは既に登録されています")));
+        Map.of(DbConstraint.UQ_T_USERS_EMAIL, AdminStaffService::duplicateEmail));
   }
 }

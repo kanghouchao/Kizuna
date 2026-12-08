@@ -311,6 +311,35 @@ test('改名の 404 は一覧を取り直し、ダイアログを削除済みの
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 });
 
+// 削除済みの案内は欄を持たず、閉じても失う誤りが無い。送信中の守りを掛けない
+test.each([
+  ['閉じる', () => fireEvent.click(screen.getByRole('button', { name: '閉じる' }))],
+  ['×', () => fireEvent.click(screen.getByRole('button', { name: 'Close' }))],
+  ['Escape', () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })],
+])('削除済みの案内は、他の書き込みの送信中でも%sで閉じる', async (_, close) => {
+  const other: MediumSummary = { id: 'm2', name: '求人サイト', status: 'ACTIVE', version: 1 };
+  api.list.mockResolvedValue([medium, other]);
+  let finishDelete: () => void = () => {};
+  api.delete.mockReturnValueOnce(new Promise<void>(resolve => (finishDelete = resolve)));
+  api.rename.mockRejectedValueOnce({
+    response: { status: 404, data: { error: '媒体が見つかりません' } },
+  });
+  render(<MediaPage />);
+  fireEvent.click(await screen.findByRole('button', { name: '「求人サイト」を削除' }));
+  fireEvent.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', { name: '削除する' })
+  );
+  await waitFor(() => expect(api.delete).toHaveBeenCalledTimes(1));
+  const dialog = await openRename();
+  api.list.mockResolvedValue([other]);
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存する' }));
+  expect(await screen.findByText('この媒体は削除されています。')).toBeVisible();
+
+  close();
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  await act(async () => finishDelete());
+});
+
 test('改名後の取り直しが失敗したら、入力を残したままダイアログ内で一覧を再試行させる', async () => {
   api.rename.mockRejectedValue(rejected(412, STALE));
   render(<MediaPage />);
