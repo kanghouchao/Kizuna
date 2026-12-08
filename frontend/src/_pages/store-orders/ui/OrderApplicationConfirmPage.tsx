@@ -15,7 +15,7 @@ import { RegionError } from '@/shared/ui';
 import { toApplicationConfirmationBody } from '../lib/orderFormAssembly';
 import { orderListHref } from '../lib/orderListHref';
 import { OrderForm, type OrderFormData } from './OrderForm';
-import { INPUT_KEPT_MESSAGE } from './orderStaleMessages';
+import { INPUT_KEPT_MESSAGE, LATEST_LOADED_MESSAGE } from './orderStaleMessages';
 import { StaleOrderError, useOrderConfirmation } from './useOrderConfirmation';
 
 export default function OrderApplicationConfirmPage() {
@@ -55,6 +55,7 @@ function ApplicationConfirm({ id }: { id: string }) {
   const loadLatest = async () => {
     await writer.reload();
     setStale(false);
+    notify.success(LATEST_LOADED_MESSAGE);
   };
   const reloadKeepingInput = async () => {
     setKeepingInput(true);
