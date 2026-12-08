@@ -5,6 +5,7 @@ import com.kizuna.medium.domain.MediumRepository;
 import com.kizuna.medium.domain.MediumStatus;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DbConstraint;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.user.application.BusinessAudit;
@@ -144,8 +145,8 @@ public class MediumService {
     return new ConflictException("記録から参照されている媒体は削除できません。使わない場合は停止してください");
   }
 
-  private static ConflictException duplicate() {
-    return new ConflictException("同じ名前の媒体が既に登録されています");
+  private static DuplicateValueException duplicate() {
+    return new DuplicateValueException("name", "同じ名前の媒体が既に登録されています");
   }
 
   // 監査には利用者が入力した名前の原文を複製せず、改名は変更項目名だけで残す。

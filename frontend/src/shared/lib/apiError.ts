@@ -1,3 +1,5 @@
+import type { ErrorOption } from 'react-hook-form';
+
 /**
  * 画面が持っているデータでは要求を組めないときの失敗。後端まで行かずにここで止める。
  *
@@ -67,4 +69,31 @@ export function isForbidden(error: unknown): boolean {
 function statusOf(error: unknown): number | undefined {
   if (!error || typeof error !== 'object' || !('response' in error)) return undefined;
   return (error as { response?: { status?: number } }).response?.status;
+}
+
+/** 応答の details を写す先。react-hook-form の useForm の戻り値をそのまま渡す。 */
+export interface FieldErrorTarget {
+  setError(name: string, error: ErrorOption, options?: { shouldFocus: boolean }): void;
+  getFieldState(name: string): { error?: { ref?: unknown } };
+  clearErrors(name?: string | readonly string[]): void;
+}
+
+/**
+ * 400 と 409 の details を、同じ path の欄の誤りとして出し、先頭の欄へフォーカスする。一つでも出せたら true。
+ * 欄の無い path に残した誤りは送信の検証で消えず、以後の送信をすべて止めるので、setError が欄の ref を
+ * 結び付けなかった誤りは取り消して出せなかったものとする。
+ */
+export function applyFieldErrors(error: unknown, form: FieldErrorTarget): boolean {
+  if (!isBadRequest(error) && !isConflict(error)) return false;
+  const details = (error as { response?: { data?: { details?: unknown } } }).response?.data
+    ?.details;
+  if (!details || typeof details !== 'object') return false;
+  let applied = false;
+  for (const [path, message] of Object.entries(details)) {
+    if (typeof message !== 'string') continue;
+    form.setError(path, { type: 'server', message }, { shouldFocus: !applied });
+    if (form.getFieldState(path).error?.ref) applied = true;
+    else form.clearErrors(path);
+  }
+  return applied;
 }

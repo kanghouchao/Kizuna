@@ -72,6 +72,8 @@ import tools.jackson.databind.json.JsonMapper;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class MediumIntegrationTest {
   private static final String ACTOR = "medium@example.test";
+  private static final String DUPLICATE_BODY =
+      "{\"error\":\"同じ名前の媒体が既に登録されています\",\"details\":{\"name\":\"同じ名前の媒体が既に登録されています\"}}";
   private long actorId;
   private ConfigurableApplicationContext context;
   private JdbcTemplate jdbc;
@@ -152,15 +154,36 @@ class MediumIntegrationTest {
   }
 
   @Test
-  void concurrentSameNameLoserGetsTheSameConflictThroughTheConstraint() throws Exception {
+  void overHttpASameNameOnCreateAndRenameIsAConflictNamingTheNameField() throws Exception {
+    long store = store();
+    media.create(store, actorId, "使用中");
+    String id = media.create(store, actorId, "改名前");
+
+    for (var response :
+        List.of(
+            respond(post("/media"), store, null, "{\"name\":\" 使用中 \"}"),
+            respond(put("/media/" + id), store, "\"0\"", "{\"name\":\"使用中\"}"))) {
+      assertThat(response.getStatus()).isEqualTo(409);
+      assertThat(json.readTree(response.getContentAsString(StandardCharsets.UTF_8)))
+          .isEqualTo(json.readTree(DUPLICATE_BODY));
+    }
+  }
+
+  /**
+   * 勝者の INSERT を未確定のまま保ち、敗者の逐次の検査を素通りさせて一意索引の待ちに入れる。勝者の確定後に一意制約で負けた敗者が、逐次の検査と同じ 409 と {@code
+   * details} を返すことを確かめる。
+   */
+  @Test
+  void overHttpTheLoserOfAConcurrentSameNameCreateGetsTheSameConflictThroughTheConstraint()
+      throws Exception {
     long store = store();
     var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
     var inserted = new CountDownLatch(1);
     var release = new CountDownLatch(1);
-    var executor = Executors.newSingleThreadExecutor();
+    var pool = Executors.newFixedThreadPool(2);
     try {
       var winner =
-          executor.submit(
+          pool.submit(
               () ->
                   transactions.executeWithoutResult(
                       status -> {
@@ -169,24 +192,20 @@ class MediumIntegrationTest {
                         await(release);
                       }));
       await(inserted);
-      var loser = Executors.newSingleThreadExecutor();
+      var loser = pool.submit(() -> respond(post("/media"), store, null, "{\"name\":\"同時\"}"));
       try {
-        var attempt =
-            loser.submit(
-                () -> {
-                  return media.create(store, actorId, "同時");
-                });
-        Thread.sleep(300);
-        release.countDown();
-        winner.get(10, TimeUnit.SECONDS);
-        assertThatThrownBy(() -> attempt.get(10, TimeUnit.SECONDS))
-            .hasCauseInstanceOf(ConflictException.class);
+        awaitLockWaiters(1);
       } finally {
-        loser.shutdownNow();
+        release.countDown();
       }
+      winner.get(10, TimeUnit.SECONDS);
+      var response = loser.get(10, TimeUnit.SECONDS);
+      assertThat(response.getStatus()).isEqualTo(409);
+      assertThat(json.readTree(response.getContentAsString(StandardCharsets.UTF_8)))
+          .isEqualTo(json.readTree(DUPLICATE_BODY));
     } finally {
       release.countDown();
-      executor.shutdownNow();
+      pool.shutdownNow();
     }
     assertThat(media.list(store, null)).singleElement().returns("同時", Medium::getName);
   }
@@ -407,7 +426,7 @@ class MediumIntegrationTest {
           >= expected) return;
       Thread.sleep(10);
     }
-    throw new AssertionError("二つの改名が行ロックで待機しませんでした");
+    throw new AssertionError("ロックで待機する要求が " + expected + " 件に達しませんでした");
   }
 
   private List<String> audits(String id) {

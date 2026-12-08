@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useTransition } from 'react';
 import { notify } from '@/shared/notify';
-import { getApiErrorMessage } from '../apiError';
+import { applyFieldErrors, getApiErrorMessage, type FieldErrorTarget } from '../apiError';
 
 export interface WriteOptions<R> {
   /** 省くと成功の案内を出さない */
@@ -13,6 +13,8 @@ export interface WriteOptions<R> {
   onSuccess?: (result: R) => unknown;
   /** 失敗の後の反映（取り直し等）。promise を返したら、その完了まで busy が残る。 */
   onFailure?: (error: unknown) => unknown;
+  /** 渡すと、応答の details が名指した欄に誤りを出す。一つでも出せたら failure の案内は出さない。 */
+  form?: FieldErrorTarget;
 }
 
 /** 失敗の案内。文言ならサーバが返した理由を優先してエラーの案内を出し、関数なら案内を任せる。 */
@@ -59,13 +61,13 @@ export function useWrite() {
 
   const run = async <R>(
     send: () => Promise<R>,
-    { success, failure, onSuccess, onFailure }: WriteOptions<R>
+    { success, failure, onSuccess, onFailure, form }: WriteOptions<R>
   ): Promise<'success' | 'failed'> => {
     let result: R;
     try {
       result = await send();
     } catch (error) {
-      announceFailure(failure, error);
+      if (!(form && applyFieldErrors(error, form))) announceFailure(failure, error);
       await reflect(onFailure && (() => onFailure(error)));
       return 'failed';
     }

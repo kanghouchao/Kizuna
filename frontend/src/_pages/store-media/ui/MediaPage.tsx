@@ -7,6 +7,7 @@ import { mediumApi, type MediumSummary } from '@/entities/medium';
 import { MePending, hasPermission, useCurrentStoreId, useMe } from '@/entities/user';
 import {
   storePath,
+  type FieldErrorTarget,
   useDeleteAction,
   useResource,
   useVersionedWrite,
@@ -78,14 +79,15 @@ function MediaList({ manage }: { manage: boolean }) {
     );
   };
 
-  // 版の食い違い（412）でも名前の重複（409）でも、入力を残すためにダイアログは開いたままにする
-  const submitName = async (name: string) => {
+  // 失敗では入力を残すためにダイアログを開いたままにする。名前の重複は欄に出て、取り直さない
+  const submitName = async (name: string, form: FieldErrorTarget) => {
     let outcome: WriteOutcome = 'refused';
     if (renaming === null)
       outcome = await writer.write(() => mediumApi.create(name), {
         success: '媒体を登録しました',
         failure: '媒体の登録に失敗しました',
         onSuccess: () => void reload(),
+        form,
       });
     else if (renamingNow)
       outcome = await writer.write(
@@ -94,6 +96,7 @@ function MediaList({ manage }: { manage: boolean }) {
           success: '媒体名を変更しました',
           failure: '媒体名の変更に失敗しました',
           onSuccess: replace,
+          form,
         }
       );
     if (resync(outcome) === 'success') setModalOpen(false);
