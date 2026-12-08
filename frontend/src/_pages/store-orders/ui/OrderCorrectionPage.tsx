@@ -1,6 +1,6 @@
 'use client';
 
-import { orderConflictField, StaleOrderError, useOrderConfirmation } from './useOrderConfirmation';
+import { StaleOrderError, useOrderConfirmation } from './useOrderConfirmation';
 import { INPUT_KEPT_MESSAGE, LATEST_LOADED_MESSAGE, STALE_MESSAGE } from './orderStaleMessages';
 
 import { OrderCourseField } from './OrderCourseField';
@@ -23,6 +23,7 @@ import {
 import { ExternalLinkIcon } from 'lucide-react';
 import {
   getApiErrorMessage,
+  isPreconditionFailed,
   storePath,
   useKeyedResource,
   useResourceInitialization,
@@ -218,10 +219,10 @@ function CorrectionEditor() {
       return;
     }
     const operation = resource.capture();
+    // 開いた時点の版をそのまま返す。全量を送る口なので、間に別の操作者の訂正が挟まっていれば
+    // サーバが 412 で差し戻す（読み直さずに送ると、その訂正を黙って巻き戻す）
+    const version = current.version;
     const request = {
-      // 開いた時点の版をそのまま返す。全量を送る口なので、間に別の操作者の訂正が挟まっていれば
-      // サーバが 409 で差し戻す（読み直さずに送ると、その訂正を黙って巻き戻す）
-      expected_version: current.version,
       reason: values.reason.trim(),
       actual_arrival_time: optionalTime(values.actual_arrival_time),
       actual_end_time: optionalTime(values.actual_end_time),
@@ -231,7 +232,9 @@ function CorrectionEditor() {
     };
     let token: string | null;
     try {
-      token = await confirmation.confirm(() => orderApi.previewCorrection(orderId, request));
+      token = await confirmation.confirm(() =>
+        orderApi.previewCorrection(orderId, version, request)
+      );
     } catch (error) {
       // 試算が版の食い違いで止まったときだけここへ来る
       if (error instanceof StaleOrderError && error.reloadNow) await loadLatest();
@@ -239,20 +242,14 @@ function CorrectionEditor() {
       return;
     }
     if (!token) return;
-    let conflictField: string | undefined;
+    let stale = false;
     const outcome = await writer.write(
-      () => orderApi.correct(orderId, { ...request, confirmation_token: token }),
+      () => orderApi.correct(orderId, version, { ...request, confirmation_token: token }),
       {
-        failure: (error, kind) => {
-          if (kind === 'conflict') conflictField = orderConflictField(error);
-          if (!operation.isCurrent()) return;
-          if (conflictField === 'confirmation_token') {
-            notify.warning(
-              '採用条件が変更されたため訂正できませんでした。入力を残したまま最新の状態を取得します'
-            );
-          } else if (conflictField !== 'expected_version') {
-            notify.error(getApiErrorMessage(error, '受注の訂正に失敗しました'));
-          }
+        failure: error => {
+          stale = isPreconditionFailed(error);
+          if (!operation.isCurrent() || stale) return;
+          notify.error(getApiErrorMessage(error, '受注の訂正に失敗しました'));
         },
         onSuccess: corrected => {
           if (!operation.isCurrent()) return;
@@ -271,8 +268,8 @@ function CorrectionEditor() {
       }
     );
     if (outcome !== 'conflict') return;
-    // 版の食い違いは操作者の読み込みを待つ。それ以外の 409 は入力を残したまま版を取り直す
-    if (conflictField === 'expected_version') {
+    // 版の食い違い（412）は操作者の読み込みを待つ。業務の競合（409）は入力を残したまま版を取り直す
+    if (stale) {
       markStale();
       return;
     }

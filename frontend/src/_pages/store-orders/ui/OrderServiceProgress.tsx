@@ -5,14 +5,14 @@ import { useStoreContext } from '@/entities/user';
 import { Order, orderApi, ORDER_STATUS_LABELS } from '@/entities/order';
 import {
   getApiErrorMessage,
+  isPreconditionFailed,
   KeyedResource,
   useKeyedResource,
   useVersionedWrite,
 } from '@/shared/lib';
 import { Button, Input, Label, Pager, RegionError, VersionConflictNotice } from '@/shared/ui';
-import { orderConflictField } from './useOrderConfirmation';
 
-/** 編集画面と同じ受注の版を送るので、書き込みは編集画面のものを共有する。409 はどちらの送信も塞ぐ。 */
+/** 編集画面と同じ受注の版を送るので、書き込みは編集画面のものを共有する。競合はどちらの送信も塞ぐ。 */
 type OrderWriter = Pick<ReturnType<typeof useVersionedWrite>, 'busy' | 'conflict' | 'write'>;
 
 export function OrderServiceProgress({
@@ -51,8 +51,8 @@ export function OrderServiceProgress({
       () => orderApi.start(order.id!, order.version!, reason.trim()),
       {
         // 失敗は toast ではなく、この節の中に出す
-        failure: (e, kind) => {
-          versionConflict = kind === 'conflict' && orderConflictField(e) === 'expected_version';
+        failure: e => {
+          versionConflict = isPreconditionFailed(e);
         },
         onSuccess: onOrderUpdated,
         onFailure: e => {

@@ -81,7 +81,8 @@ When(
       staff,
       `/api/orders/${orderId}/completion-preview`,
       `/api/orders/${orderId}/completion`,
-      { expected_version: order.version, fee_lines: [] },
+      { fee_lines: [] },
+      { version: order.version },
     );
     expect(completed.status()).toBe(200);
     const receiptToken = (await completed.json()).receipt_token as string;

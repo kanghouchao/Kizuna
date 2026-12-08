@@ -44,4 +44,7 @@ public class OrderWorkQueueResponse {
 
   /** 申請時に会員が店舗へ名乗った名前。当店に台帳行の無い会員の未確定申請では、これが唯一の名乗りになる。 */
   private String requesterDeclaredName;
+
+  /** 行から取消すとき {@code If-Match} に送り返す受注の版。 */
+  private Long version;
 }

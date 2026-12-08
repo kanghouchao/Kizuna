@@ -4,6 +4,7 @@ import com.kizuna.order.api.dto.MemberOrderApplicationCreateRequest;
 import com.kizuna.order.api.dto.MemberOrderApplicationResponse;
 import com.kizuna.order.api.dto.OrderMapper;
 import com.kizuna.order.application.MemberOrderApplicationService;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.validation.Valid;
 import java.security.Principal;
@@ -58,13 +59,13 @@ public class MemberOrderApplicationController {
             .map(orderMapper::toResponse));
   }
 
-  /** 未処理の申請を取り下げる（WITHDRAWN）。確定・謝絶の後は 400 で撥ねられる。 */
+  /** 未処理の申請を取り下げる（WITHDRAWN）。取り下げ済みならそのまま 200、確定・謝絶の後は 400 で撥ねられる。 */
   @PostMapping("/{id}/withdrawal")
   @PreAuthorize("hasRole('MEMBER')")
   public ResponseEntity<MemberOrderApplicationResponse> withdraw(
-      Principal principal, @PathVariable String id) {
+      Principal principal, @PathVariable String id, @IfMatchVersion long version) {
     return ResponseEntity.ok(
         orderMapper.toResponse(
-            memberOrderApplicationService.withdraw(JwtClaims.userIdOf(principal), id)));
+            memberOrderApplicationService.withdraw(JwtClaims.userIdOf(principal), id, version)));
   }
 }

@@ -5,6 +5,7 @@ import OrderAttributionPage from '../ui/OrderAttributionPage';
 import { Order, OrderAttribution, orderApi } from '@/entities/order';
 import { useMe } from '@/entities/user';
 import type { PermissionCode } from '@/entities/user';
+import { LOAD_LATEST_LABEL } from '@/shared/ui';
 jest.mock('@/entities/user', () => ({
   ...jest.requireActual('@/entities/user'),
   useCurrentStoreId: () => '1',
@@ -112,6 +113,7 @@ const attributed: OrderAttribution = {
   member_code: '123456789012',
   source: 'COMPLETION',
   attributed_at: '2026-08-10T19:00:00Z',
+  version: 0,
 };
 
 const invalidated: OrderAttribution = {
@@ -183,8 +185,8 @@ describe('OrderAttributionPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '無効化する' }));
 
     await waitFor(() =>
-      expect(mockedInvalidate).toHaveBeenCalledWith('o1', {
-        // 受注から導かせず、画面が読み口で得た記録そのものを名指す
+      // 受注から導かせず、画面が読み口で得た記録そのものを、その記録の版とともに名指す
+      expect(mockedInvalidate).toHaveBeenCalledWith('o1', 0, {
         attribution_id: 501,
         reason: '別人の来店を取り違えたため',
       })
@@ -496,6 +498,48 @@ describe('OrderAttributionPage', () => {
     expect(screen.getByRole('button', { name: '戻る' })).toBeDisabled();
     await act(async () => settle({ receipt_token: 'raw-token-value' }));
     expect(await screen.findByTestId('qr')).toBeInTheDocument();
+  });
+
+  it('帰属記録の版が古ければ入力を残して止め、読み込むと最新の記録と版で無効化できる', async () => {
+    mockedInvalidate
+      .mockRejectedValueOnce({
+        response: { status: 412, data: { error: '他の操作と競合しました' } },
+      })
+      .mockResolvedValue(invalidated);
+    mockedAttribution
+      .mockResolvedValueOnce(attributed)
+      .mockResolvedValue({ ...attributed, id: 503, member_code: '555555555555', version: 2 });
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('無効化の理由'), {
+      target: { value: '取り違え' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '無効化する' }));
+
+    // 取り直すと理由の欄が播き直されるので、自動では取り直さない。止めた理由と読み込みの口を無効化のそばに出す
+    const load = await screen.findByRole('button', { name: LOAD_LATEST_LABEL });
+    const submit = await screen.findByRole('button', { name: '無効化する' });
+    expect(submit.closest('form')).toContainElement(load);
+    expect(submit).toBeDisabled();
+    expect(screen.getByLabelText('無効化の理由')).toHaveValue('取り違え');
+    expect(mockedAttribution).toHaveBeenCalledTimes(1);
+    expect(notify.error).not.toHaveBeenCalled();
+
+    // 読み込みは帰属の現況（版を運ぶ読み口）を取り直す
+    await waitFor(() => expect(load).toBeEnabled());
+    fireEvent.click(load);
+    expect(await screen.findByText('555555555555')).toBeInTheDocument();
+    expect(mockedAttribution).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('無効化の理由'), { target: { value: '取り違え' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: '無効化する' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: '無効化する' }));
+    await waitFor(() =>
+      expect(mockedInvalidate).toHaveBeenLastCalledWith('o1', 2, {
+        attribution_id: 503,
+        reason: '取り違え',
+      })
+    );
   });
 
   it('無効化の失敗はサーバの文言をそのまま知らせ、入力を残す', async () => {

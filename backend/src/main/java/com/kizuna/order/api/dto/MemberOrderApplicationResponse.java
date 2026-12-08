@@ -28,4 +28,7 @@ public class MemberOrderApplicationResponse {
 
   /** 希望日を過ぎても店舗が処理していない申請（失効）。表示専用の導出で、行の状態は PENDING のまま動かない。 */
   private boolean expired;
+
+  /** 取り下げで {@code If-Match} に送り返す申請の版。 */
+  private Long version;
 }

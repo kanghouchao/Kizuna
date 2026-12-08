@@ -180,9 +180,8 @@ describe('完了後訂正のページ', () => {
 
     await waitFor(() => expect(mockedOrderApi.correct).toHaveBeenCalled());
     // 訂正は選択した条件と編集可能明細の全量を運ぶ。
-    expect(mockedOrderApi.correct).toHaveBeenCalledWith('o1', {
-      // 開いた時点の版をそのまま返す。読み直さずに送ると、間に挟まった別の訂正を黙って巻き戻す
-      expected_version: 7,
+    // 開いた時点の版を If-Match で返す。読み直さずに送ると、間に挟まった別の訂正を黙って巻き戻す
+    expect(mockedOrderApi.correct).toHaveBeenCalledWith('o1', 7, {
       reason: 'コースの取り違え',
       actual_arrival_time: '19:35:00',
       actual_end_time: '22:40:00',
@@ -321,17 +320,10 @@ describe('完了後訂正のページ', () => {
     expect(screen.getByText(/会員コード 不明/)).toBeInTheDocument();
   });
 
-  it.each([
-    [
-      '版の照合で弾かれた 409',
-      409,
-      { details: { expected_version: '最新の内容を読み直してください' } },
-    ],
-    ['保存の直前に先を越された 412', 412, { error: '他の操作と競合しました' }],
-  ])(
+  it.each([['送った版が古い 412', 412, { error: '他の操作と競合しました' }]])(
     '%s では通知して入力を残し、読み込むと最新の内容でフォームを組み直すこと',
     async (_name, status, data) => {
-      // 読み込まないと画面は古い版を持ったままで、その場の再送は何度でも 409 になる（死に筋）
+      // 読み込まないと画面は古い版を持ったままで、その場の再送は何度でも 412 になる（死に筋）
       mockedOrderApi.get.mockResolvedValueOnce(completedOrder()).mockResolvedValue(
         completedOrder({
           version: 9,
@@ -490,10 +482,7 @@ test('最新の読み込み中は編集を止め、失敗したら再試行を�
     })
   );
   mockedOrderApi.correct.mockRejectedValueOnce({
-    response: {
-      status: 409,
-      data: { details: { expected_version: '最新の内容を読み直してください' } },
-    },
+    response: { status: 412, data: { error: '他の操作と競合しました' } },
   });
   render(<OrderCorrectionPage />);
   fireEvent.change(await screen.findByLabelText('理由'), { target: { value: '変更理由' } });

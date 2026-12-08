@@ -9,7 +9,6 @@ public record OrderCorrectionInput(
     List<String> specialServiceRevisionIds,
     @JsonIgnore String confirmationToken,
     String courseRevisionId,
-    Long expectedVersion,
     String reason,
     LocalTime actualArrivalTime,
     LocalTime actualEndTime,

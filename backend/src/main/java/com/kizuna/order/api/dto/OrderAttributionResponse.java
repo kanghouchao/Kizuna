@@ -19,6 +19,7 @@ import java.time.OffsetDateTime;
  * @param attributedAt 帰属が確定した日時。記録が無ければ欠落する
  * @param invalidatedReason 直近の記録が無効化済みならその理由。有効な記録・記録なしでは欠落する
  * @param invalidatedAt 無効化した日時。同上
+ * @param version 直近の帰属記録の版。無効化で {@code If-Match} に送り返す。記録が無ければ欠落する
  * @param pendingCorrectionAttributionId まだ差し引かれていない誤付与を持つ帰属記録の ID。無ければ欠落する
  * @param pendingCorrectionMemberCode その記録の会員コード。同上
  */
@@ -30,6 +31,7 @@ public record OrderAttributionResponse(
     OffsetDateTime attributedAt,
     String invalidatedReason,
     OffsetDateTime invalidatedAt,
+    Long version,
     Long pendingCorrectionAttributionId,
     String pendingCorrectionMemberCode) {
 
@@ -51,6 +53,7 @@ public record OrderAttributionResponse(
         attributedAt,
         invalidatedReason,
         invalidatedAt,
+        version,
         attributionId,
         memberCode);
   }

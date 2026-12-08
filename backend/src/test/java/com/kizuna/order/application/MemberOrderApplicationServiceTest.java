@@ -22,6 +22,7 @@ import com.kizuna.order.domain.OrderApplicationRepository;
 import com.kizuna.order.domain.OrderApplicationStatus;
 import com.kizuna.settings.application.BusinessDateService;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.exception.StaleSessionException;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
@@ -33,6 +34,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.InOrder;
@@ -44,6 +47,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class MemberOrderApplicationServiceTest {
@@ -52,6 +56,7 @@ class MemberOrderApplicationServiceTest {
   private static final long OTHER_STORE_ID = 2L;
   private static final long MEMBER_ID = 100L;
   private static final long USER_ID = 50L;
+  private static final long VERSION = 3L;
   private static final String MEMBER_CODE = "123456789012";
   private static final String DECLARED_NAME = "名乗り太郎";
   private static final String TIMEZONE = "Asia/Tokyo";
@@ -214,17 +219,65 @@ class MemberOrderApplicationServiceTest {
             .businessDate(today())
             .requesterMemberId(MEMBER_ID)
             .build();
+    ReflectionTestUtils.setField(own, "version", VERSION);
     when(orderApplicationRepository.findByIdAndRequesterMemberId("a1", MEMBER_ID))
         .thenReturn(Optional.of(own));
     when(orderApplicationRepository.save(any(OrderApplication.class)))
         .thenAnswer(i -> i.getArgument(0));
-    when(orderApplicationRepository.findMemberView(MEMBER_ID, "a1"))
-        .thenReturn(Optional.of(mock(MemberOrderApplicationView.class)));
+    var view = mock(MemberOrderApplicationView.class);
+    when(view.getVersion()).thenReturn(VERSION + 1);
+    when(orderApplicationRepository.findMemberView(MEMBER_ID, "a1")).thenReturn(Optional.of(view));
 
-    service.withdraw(USER_ID, "a1");
+    assertThat(service.withdraw(USER_ID, "a1", VERSION).version()).isEqualTo(VERSION + 1);
 
     assertThat(own.getStatus()).isEqualTo(OrderApplicationStatus.WITHDRAWN);
     assertThat(own.getProcessedBy()).isEqualTo(USER_ID);
+  }
+
+  @Test
+  @DisplayName("取り下げ済みの申請への取り下げは書かずに現況を返すこと（内容を持たない遷移）")
+  void withdrawOfAWithdrawnApplicationReturnsItUnchanged() {
+    OrderApplication own =
+        OrderApplication.builder()
+            .status(OrderApplicationStatus.WITHDRAWN)
+            .businessDate(today())
+            .requesterMemberId(MEMBER_ID)
+            .processedBy(USER_ID + 1)
+            .build();
+    ReflectionTestUtils.setField(own, "version", VERSION);
+    when(orderApplicationRepository.findByIdAndRequesterMemberId("a1", MEMBER_ID))
+        .thenReturn(Optional.of(own));
+    var view = mock(MemberOrderApplicationView.class);
+    when(view.getStatus()).thenReturn(OrderApplicationStatus.WITHDRAWN);
+    when(orderApplicationRepository.findMemberView(MEMBER_ID, "a1")).thenReturn(Optional.of(view));
+
+    assertThat(service.withdraw(USER_ID, "a1", VERSION).status())
+        .isEqualTo(OrderApplicationStatus.WITHDRAWN);
+    assertThat(own.getProcessedBy()).isEqualTo(USER_ID + 1);
+    verify(orderApplicationRepository, never()).save(any(OrderApplication.class));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = OrderApplicationStatus.class,
+      names = {"PENDING", "WITHDRAWN", "CONFIRMED"})
+  @DisplayName("読んだ版がずれた取り下げは状態に依らず 412 で撥ね、何も書かないこと")
+  void withdrawWithAStaleVersionIsAPreconditionFailureWhateverTheStatus(
+      OrderApplicationStatus status) {
+    OrderApplication own =
+        OrderApplication.builder()
+            .status(status)
+            .businessDate(today())
+            .requesterMemberId(MEMBER_ID)
+            .build();
+    ReflectionTestUtils.setField(own, "version", VERSION + 1);
+    when(orderApplicationRepository.findByIdAndRequesterMemberId("a1", MEMBER_ID))
+        .thenReturn(Optional.of(own));
+
+    assertThatThrownBy(() -> service.withdraw(USER_ID, "a1", VERSION))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThat(own.getStatus()).isEqualTo(status);
+    verify(orderApplicationRepository, never()).save(any(OrderApplication.class));
   }
 
   @Test
@@ -236,10 +289,11 @@ class MemberOrderApplicationServiceTest {
             .businessDate(today())
             .requesterMemberId(MEMBER_ID)
             .build();
+    ReflectionTestUtils.setField(own, "version", VERSION);
     when(orderApplicationRepository.findByIdAndRequesterMemberId("a1", MEMBER_ID))
         .thenReturn(Optional.of(own));
 
-    assertThatThrownBy(() -> service.withdraw(USER_ID, "a1"))
+    assertThatThrownBy(() -> service.withdraw(USER_ID, "a1", VERSION))
         .isInstanceOf(InvalidOrderApplicationOperationException.class);
     assertThat(own.getStatus()).isEqualTo(OrderApplicationStatus.CONFIRMED);
     verify(orderApplicationRepository, never()).save(any(OrderApplication.class));
@@ -259,7 +313,8 @@ class MemberOrderApplicationServiceTest {
         .when(orderApplicationRepository.findByIdAndRequesterMemberId("a1", 999L))
         .thenReturn(Optional.of(others));
 
-    assertThatThrownBy(() -> service.withdraw(USER_ID, "a1")).isInstanceOf(NotFoundException.class);
+    assertThatThrownBy(() -> service.withdraw(USER_ID, "a1", VERSION))
+        .isInstanceOf(NotFoundException.class);
     verify(orderApplicationRepository).findByIdAndRequesterMemberId("a1", MEMBER_ID);
     assertThat(others.getStatus()).isEqualTo(OrderApplicationStatus.PENDING);
     verify(orderApplicationRepository, never()).save(any(OrderApplication.class));
@@ -277,7 +332,8 @@ class MemberOrderApplicationServiceTest {
         .when(orderApplicationRepository.findByIdAndRequesterMemberId(eq("a1"), isNull()))
         .thenReturn(Optional.of(detached));
 
-    assertThatThrownBy(() -> service.withdraw(USER_ID, "a1")).isInstanceOf(NotFoundException.class);
+    assertThatThrownBy(() -> service.withdraw(USER_ID, "a1", VERSION))
+        .isInstanceOf(NotFoundException.class);
     verify(orderApplicationRepository, never()).save(any(OrderApplication.class));
   }
 

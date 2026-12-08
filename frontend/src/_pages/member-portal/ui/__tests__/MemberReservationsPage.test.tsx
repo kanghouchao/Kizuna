@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemberReservationsPage } from '../MemberReservationsPage';
 import { memberOrderApplicationApi } from '@/entities/order';
 import { notify } from '@/shared/notify';
@@ -221,6 +221,7 @@ describe('MemberReservationsPage', () => {
       business_date: '2026-08-10',
       status: 'PENDING',
       expired: false,
+      version: 3,
     };
     mockedList
       .mockResolvedValueOnce(page([pending]))
@@ -231,10 +232,49 @@ describe('MemberReservationsPage', () => {
 
     await withdrawThroughDialog();
 
-    await waitFor(() => expect(mockedWithdraw).toHaveBeenCalledWith('o1'));
+    // 版は一覧の行が運ぶ
+    await waitFor(() => expect(mockedWithdraw).toHaveBeenCalledWith('o1', 3));
     expect(await screen.findByText('取り下げ')).toBeInTheDocument();
     expect(mockedList).toHaveBeenLastCalledWith(0);
     expect(mockedList).toHaveBeenCalledTimes(2);
+  });
+
+  it('申請の版が古ければ取り下げず、一覧を取り直して取り直した版で送り直せる', async () => {
+    const pending = {
+      id: 'o1',
+      store_name: '店舗A',
+      business_date: '2026-08-10',
+      status: 'PENDING',
+      expired: false,
+      version: 3,
+    };
+    let arrive: (value: ReturnType<typeof page>) => void = () => {};
+    mockedList.mockResolvedValueOnce(page([pending])).mockReturnValueOnce(
+      new Promise(resolve => {
+        arrive = resolve;
+      })
+    );
+    mockedWithdraw
+      .mockRejectedValueOnce({
+        response: { status: 412, data: { error: '他の操作と競合しました' } },
+      })
+      .mockResolvedValue({ ...pending, status: 'WITHDRAWN' });
+
+    render(<MemberReservationsPage />);
+    await withdrawThroughDialog();
+
+    // 失われる入力の無い行の操作なので、案内を出してその場で取り直す。取り直し終えるまで押させない
+    await waitFor(() => expect(mockedList).toHaveBeenCalledTimes(2));
+    expect(notify.warning).toHaveBeenCalledWith(
+      '予約が更新されていたため、取り下げていません。最新の内容を読み込みます'
+    );
+    expect(notify.error).not.toHaveBeenCalled();
+    expect(rowWithdrawButtons()[0]).toBeDisabled();
+    await act(async () => arrive(page([{ ...pending, version: 4 }])));
+
+    await waitFor(() => expect(rowWithdrawButtons()[0]).toBeEnabled());
+    await withdrawThroughDialog();
+    await waitFor(() => expect(mockedWithdraw).toHaveBeenLastCalledWith('o1', 4));
   });
 
   it('識別子を欠いた失敗は、汎用文言に潰さずそのまま名乗ること', async () => {

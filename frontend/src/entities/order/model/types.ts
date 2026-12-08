@@ -291,6 +291,8 @@ export interface OrderWorkQueueRow {
   contact_phone_number?: string;
   /** 申請時に会員が店舗へ名乗った名前。会員行が消えた申請由来の受注では唯一の名乗りになる。 */
   requester_declared_name?: string;
+  /** 行から取消すとき If-Match で送り返す受注の版。 */
+  version: number;
 }
 
 /**
@@ -402,7 +404,6 @@ export type OrderListCriteria = Omit<OrderQueryParams, 'statuses'>;
 export interface OrderUpdateRequest {
   business_contact_permissions?: BusinessContactPermissionInput[];
   special_service_ids?: string[];
-  expected_version: number;
   course_id?: string;
   confirmation_token?: string;
   receptionist_id?: number;
@@ -444,13 +445,6 @@ export interface OrderCorrectionRequest {
   special_service_revision_ids?: string[];
   course_revision_id?: string;
   confirmation_token?: string;
-  /**
-   * 画面が読み込んだ時点の受注のバージョン（詳細の読み口が返す version）。
-   *
-   * 開いたまま別の操作者が訂正を済ませていると、送らなかった項目まで開いた時点の値で押し戻すため、
-   * サーバが現物の版と突き合わせて、ずれていれば 409 で差し戻す。
-   */
-  expected_version?: number;
   reason: string;
   actual_arrival_time?: string;
   actual_end_time?: string;
@@ -558,6 +552,8 @@ export interface OrderApplicationRow {
   declined_reason?: string;
   /** 希望日を過ぎても処理されていない申請（失効）。確定・謝絶はサーバ側でも拒否される。Java 側が primitive のため必ず現れる。 */
   expired: boolean;
+  /** 確定・謝絶で If-Match に送り返す申請の版。 */
+  version: number;
 }
 
 /**
@@ -622,13 +618,6 @@ export interface OrderApplicationDeclineRequest {
  */
 export interface OrderCompletionRequest {
   confirmation_token?: string;
-  /**
-   * 画面が読み込んだ時点の受注のバージョン（詳細の読み口が返す version）。
-   *
-   * 完了は終端化で、書いた後の救済は訂正の門しか無い。開いたまま別の操作者が内容を直していれば、
-   * サーバが現物の版と突き合わせて 409 で差し戻す。Java 側が @NotNull なので必須。
-   */
-  expected_version: number;
   /** 適用されたコース名の写し。会計の場が快照の最後の更新機会になる。 */
   fee_lines: OrderFeeLineRequest[];
   use_points?: number;
@@ -666,6 +655,8 @@ export interface OrderAttribution {
   /** 直近の記録が無効化済みならその理由。 */
   invalidated_reason?: string;
   invalidated_at?: string;
+  /** 直近の帰属記録の版。無効化で If-Match に送り返す。記録が無ければ応答から消える。 */
+  version?: number;
   /**
    * まだ差し引かれていない誤付与を持つ帰属記録の ID。無ければ応答から消える。
    *
@@ -714,12 +705,16 @@ export interface OrderPointRollbackPreview {
   offset_amount: number;
   resulting_total_fee: number;
   rollback?: OrderPointRollbackResult;
+  /** 受注の版。巻き戻しで If-Match に送り返す。 */
+  version: number;
 }
 
-/** ポイント巻き戻しの要求。冪等キーは取らない — 操作記録の一意性が収束を担う（ADR 0023）。 */
+/**
+ * ポイント巻き戻しの要求。冪等キーは取らない — 操作記録の一意性が収束を担う（ADR 0023）。
+ * 受注自身の請求は If-Match の版が守り、相殺額は下見の後の台帳の変化を 409 で知らせる。
+ */
 export interface OrderPointRollbackRequest {
   reason: string;
-  expected_total_fee: number;
   expected_offset_amount: number;
 }
 
@@ -760,6 +755,8 @@ export interface MemberOrderApplication {
   status?: OrderApplicationStatus;
   /** 希望日を過ぎても店舗が処理していない申請（失効）。Java 側が primitive のため必ず現れる。 */
   expired: boolean;
+  /** 取り下げで If-Match に送り返す申請の版。 */
+  version: number;
 }
 
 // 会員本人の来店1件（GET /me/visits）。確定した来店の記録で、申請の追跡（MemberOrderApplication）とは別。

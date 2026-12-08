@@ -25,6 +25,7 @@ import com.kizuna.point.application.PointLedgerService.PointRollbackHistory;
 import com.kizuna.point.application.PointLedgerService.PointRollbackPreview;
 import com.kizuna.point.application.PointLedgerService.PointRollbackResult;
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.user.application.BusinessAudit;
 import com.kizuna.user.domain.User;
@@ -122,7 +123,7 @@ class OrderRescueAuditTest {
               return active;
             });
 
-    attributionService.invalidate(STORE_ID, ORDER_ID, ATTRIBUTION_ID, REASON, ACTOR_ID);
+    attributionService.invalidate(STORE_ID, ORDER_ID, ATTRIBUTION_ID, 2L, REASON, ACTOR_ID);
 
     AuditEvent event = onlyEvent();
     assertThat(event.getAction()).isEqualTo("ORDER_ATTRIBUTION_INVALIDATED");
@@ -142,13 +143,13 @@ class OrderRescueAuditTest {
   }
 
   @Test
-  @DisplayName("画面を開いたまま帰属が入れ替わった無効化は 409 で、成功監査を作らないこと")
+  @DisplayName("画面を開いたまま帰属が入れ替わった無効化は 412 で、成功監査を作らないこと")
   void staleInvalidationLeavesNoAudit() {
     givenAttributions(attribution(false));
 
     assertThatThrownBy(
-            () -> attributionService.invalidate(STORE_ID, ORDER_ID, 999L, REASON, ACTOR_ID))
-        .isInstanceOf(ConflictException.class);
+            () -> attributionService.invalidate(STORE_ID, ORDER_ID, 999L, 2L, REASON, ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
 
     assertThat(events).isEmpty();
   }
@@ -262,7 +263,7 @@ class OrderRescueAuditTest {
             Optional.of(new PointRollbackHistory("77", REASON, ACTOR_ID, NOW, 120, 0, 0, 0)));
 
     rollbackService.rollback(
-        STORE_ID, ORDER_ID, new OrderPointRollbackCommand(0, 0, REASON), ACTOR_ID);
+        STORE_ID, ORDER_ID, 4L, new OrderPointRollbackCommand(0, REASON), ACTOR_ID);
 
     AuditEvent event = onlyEvent();
     assertThat(event.getAction()).isEqualTo("ORDER_POINTS_ROLLED_BACK");
@@ -288,7 +289,7 @@ class OrderRescueAuditTest {
     assertThatThrownBy(
             () ->
                 rollbackService.rollback(
-                    STORE_ID, ORDER_ID, new OrderPointRollbackCommand(0, 0, REASON), ACTOR_ID))
+                    STORE_ID, ORDER_ID, 4L, new OrderPointRollbackCommand(0, REASON), ACTOR_ID))
         .isInstanceOf(ConflictException.class);
 
     assertThat(events).isEmpty();

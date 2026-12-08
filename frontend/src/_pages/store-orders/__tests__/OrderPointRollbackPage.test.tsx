@@ -115,6 +115,7 @@ function preview(overrides: Partial<OrderPointRollbackPreview> = {}): OrderPoint
     current_total_fee: 11700,
     offset_amount: 300,
     resulting_total_fee: 12000,
+    version: 3,
     ...overrides,
   };
 }
@@ -147,31 +148,35 @@ describe('ポイント巻き戻しのページ', () => {
     expect(await screen.findByLabelText('理由')).toBeInTheDocument();
   });
 
-  it('変更競合の後は新しい金額を再確認してから送ること', async () => {
+  it('受注の版が古ければ下見を取り直し、理由を残したまま新しい金額と版で送ること', async () => {
     mockedRollback
       .mockRejectedValueOnce(
         new AxiosError('conflict', undefined, undefined, undefined, {
-          status: 409,
-          data: { error: '請求が変わりました' },
+          status: 412,
+          data: { error: '他の操作と競合しました' },
         } as never)
       )
       .mockResolvedValue(result());
     mockedPreview
       .mockResolvedValueOnce(preview())
-      .mockResolvedValue(preview({ current_total_fee: 12700, resulting_total_fee: 13000 }));
+      .mockResolvedValue(
+        preview({ current_total_fee: 12700, resulting_total_fee: 13000, version: 4 })
+      );
     render(<OrderPointRollbackPage />);
     fireEvent.change(await screen.findByLabelText('理由'), { target: { value: '確認' } });
     fireEvent.click(screen.getByRole('button', { name: '巻き戻す' }));
     expect(mockedRollback).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole('button', { name: '実行する' }));
     expect(await screen.findByText('12,700 円')).toBeInTheDocument();
+    expect(notify.warning).toHaveBeenCalledWith('他の操作と競合しました');
     expect(mockedRollback).toHaveBeenCalledTimes(1);
+    // 取り直しは理由の欄を播き直さない。書いた理由のまま、新しい金額を確かめて送り直せる
+    expect(screen.getByLabelText('理由')).toHaveValue('確認');
     fireEvent.click(await screen.findByRole('button', { name: '巻き戻す' }));
     fireEvent.click(await screen.findByRole('button', { name: '実行する' }));
     await waitFor(() =>
-      expect(mockedRollback).toHaveBeenLastCalledWith('o1', {
+      expect(mockedRollback).toHaveBeenLastCalledWith('o1', 4, {
         reason: '確認',
-        expected_total_fee: 12700,
         expected_offset_amount: 300,
       })
     );
@@ -206,9 +211,8 @@ describe('ポイント巻き戻しのページ', () => {
     fireEvent.click(await screen.findByRole('button', { name: '実行する' }));
 
     await waitFor(() =>
-      expect(mockedRollback).toHaveBeenCalledWith('o1', {
+      expect(mockedRollback).toHaveBeenCalledWith('o1', 3, {
         reason: '誤完了の全否定',
-        expected_total_fee: 11700,
         expected_offset_amount: 300,
       })
     );

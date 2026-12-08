@@ -30,8 +30,6 @@ public class OrderUpdateRequest {
   private List<String> specialServiceIds;
   private String confirmationToken;
   private String courseId;
-  @NotNull private Long expectedVersion;
-
   private Long receptionistId;
 
   /** 営業日。改期はこの項目の変更で行う — 取消して再登録すると取消の記録が雑音で汚れる。 */

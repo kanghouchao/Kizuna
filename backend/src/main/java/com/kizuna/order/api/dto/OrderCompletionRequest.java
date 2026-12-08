@@ -18,15 +18,6 @@ import lombok.Data;
 public class OrderCompletionRequest {
   private String confirmationToken;
 
-  /**
-   * 画面が読み込んだ時点の受注のバージョン（詳細の読み口が返す {@code version}）。
-   *
-   * <p>完了は終端化なので、書いた後の救済は訂正の門しか無い。要求が載せた版と現物の版を突き合わせ、ずれていれば書かずに 409 で差し戻す（終端前の通常編集は後書き勝ちのまま —
-   * 上書きは再編集で直せる）。
-   */
-  @NotNull(message = "完了の対象バージョンは必須です")
-  private Long expectedVersion;
-
   @NotNull(message = "会計の内訳は必須です")
   @Valid
   private List<@NotNull(message = "明細の要素は必須です") OrderFeeLineRequest> feeLines;

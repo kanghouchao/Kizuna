@@ -130,6 +130,7 @@ function confirmedOrder(overrides: Partial<OrderWorkQueueRow> = {}): OrderWorkQu
     cast_id: 'cast-1',
     status: 'CONFIRMED',
     reception_route: 'PHONE',
+    version: 5,
     ...overrides,
   };
 }
@@ -170,6 +171,7 @@ function pendingApplication(overrides: Partial<OrderApplicationRow> = {}): Order
     pax: 2,
     status: 'PENDING',
     expired: false,
+    version: 2,
     ...overrides,
   };
 }
@@ -350,11 +352,47 @@ describe('作業キューの描画', () => {
     fireEvent.click(screen.getByRole('button', { name: '謝絶する' }));
 
     await waitFor(() =>
-      expect(mockedApplicationApi.decline).toHaveBeenCalledWith('a1', { reason: '満席' })
+      expect(mockedApplicationApi.decline).toHaveBeenCalledWith('a1', 2, { reason: '満席' })
     );
     await waitFor(() => expect(screen.queryByText('高橋美咲')).not.toBeInTheDocument());
     expect(mockedApplicationApi.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ statuses: ['PENDING'], page: 0 })
+    );
+  });
+
+  it('謝絶の版が古ければ受付箱を取り直し、理由を残したまま取り直した版で送り直せること', async () => {
+    stubInbox(pendingApplication());
+    mockedApplicationApi.decline
+      .mockRejectedValueOnce({
+        response: { status: 412, data: { error: '他の操作と競合しました' } },
+      })
+      .mockResolvedValue(undefined);
+    render(<OrderListPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '謝絶' }));
+    fireEvent.change(screen.getByLabelText('謝絶の理由'), { target: { value: '満席' } });
+    let arrive: (page: Awaited<ReturnType<typeof orderApplicationApi.list>>) => void = () => {};
+    mockedApplicationApi.list.mockReturnValueOnce(
+      new Promise(resolve => {
+        arrive = resolve;
+      })
+    );
+    fireEvent.click(screen.getByRole('button', { name: '謝絶する' }));
+
+    await waitFor(() => expect(mockedApplicationApi.list).toHaveBeenCalledTimes(2));
+    expect(notify.warning).toHaveBeenCalledWith(
+      '予約申請が他の操作で更新されていたため、謝絶していません。最新の内容を読み込みます'
+    );
+    expect(screen.getByRole('button', { name: '謝絶する' })).toBeDisabled();
+    await act(async () =>
+      arrive({ rows: [pendingApplication({ version: 3 })], page: 0, pageCount: 1, total: 1 })
+    );
+
+    expect(screen.getByLabelText('謝絶の理由')).toHaveValue('満席');
+    await waitFor(() => expect(screen.getByRole('button', { name: '謝絶する' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: '謝絶する' }));
+    await waitFor(() =>
+      expect(mockedApplicationApi.decline).toHaveBeenLastCalledWith('a1', 3, { reason: '満席' })
     );
   });
 
@@ -739,10 +777,48 @@ describe('カード内の取消（二段）', () => {
     fireEvent.click(screen.getByRole('button', { name: '取消する' }));
 
     await waitFor(() =>
-      expect(mockedOrderApi.cancel).toHaveBeenCalledWith('o1', { reason: '客都合' })
+      expect(mockedOrderApi.cancel).toHaveBeenCalledWith('o1', 5, { reason: '客都合' })
     );
     await waitFor(() => expect(screen.queryByText('山田太郎')).not.toBeInTheDocument());
     expect(mockedOrderApi.listWorkQueue).toHaveBeenCalledTimes(2);
+  });
+
+  it('取消の版が古ければ作業キューを取り直し、理由を残したまま取り直した版で送り直せること', async () => {
+    stubQueue(confirmedOrder());
+    mockedOrderApi.cancel
+      .mockRejectedValueOnce({
+        response: { status: 412, data: { error: '他の操作と競合しました' } },
+      })
+      .mockResolvedValue(undefined);
+    render(<OrderListPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '取消' }));
+    fireEvent.change(screen.getByLabelText('取消の理由'), { target: { value: '客都合' } });
+    let arrive: (page: Awaited<ReturnType<typeof orderApi.listWorkQueue>>) => void = () => {};
+    mockedOrderApi.listWorkQueue.mockReturnValueOnce(
+      new Promise(resolve => {
+        arrive = resolve;
+      })
+    );
+    fireEvent.click(screen.getByRole('button', { name: '取消する' }));
+
+    // 取り直すのは版を運ぶ作業キュー。取り直し終えるまで、古い版のまま送り直させない
+    await waitFor(() => expect(mockedOrderApi.listWorkQueue).toHaveBeenCalledTimes(2));
+    expect(notify.warning).toHaveBeenCalledWith(
+      '受注が他の操作で更新されていたため、取消していません。最新の内容を読み込みます'
+    );
+    expect(screen.getByRole('button', { name: '取消する' })).toBeDisabled();
+    await act(async () =>
+      arrive({ rows: [confirmedOrder({ version: 6 })], page: 0, pageCount: 1, total: 1 })
+    );
+
+    // 取り直しはカードを外さないので、書いた理由は残る
+    expect(screen.getByLabelText('取消の理由')).toHaveValue('客都合');
+    await waitFor(() => expect(screen.getByRole('button', { name: '取消する' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: '取消する' }));
+    await waitFor(() =>
+      expect(mockedOrderApi.cancel).toHaveBeenLastCalledWith('o1', 6, { reason: '客都合' })
+    );
   });
 
   it('やめるを押すと理由を捨てて元の操作に戻ること', async () => {

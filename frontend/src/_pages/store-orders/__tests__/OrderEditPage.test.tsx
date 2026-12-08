@@ -221,6 +221,7 @@ describe('受注の編集ページ', () => {
     await waitFor(() =>
       expect(mockedOrderApi.update).toHaveBeenCalledWith(
         'o1',
+        3,
         expect.objectContaining({
           business_contact_permissions: [
             { type: 'EMAIL', status: 'ALLOWED', source: '電話受付', reason: '今回の連絡を希望' },
@@ -262,6 +263,7 @@ describe('受注の編集ページ', () => {
     await waitFor(() =>
       expect(mockedOrderApi.update).toHaveBeenCalledWith(
         'o1',
+        3,
         expect.objectContaining({ customer_selection: { mode: 'EXISTING', customer_id: 'c2' } })
       )
     );
@@ -314,11 +316,12 @@ describe('受注の編集ページ', () => {
     await waitFor(() => expect(mockedOrderApi.update).toHaveBeenCalled());
     // 触った欄と、省略が「外す」と区別できない 2 項目だけ。全項目を毎回運ぶと、この画面を開いている
     // 間に別の操作者が直した受注へ、触ってもいない項目を開いた時点の値で押し戻してしまう
-    const [, body] = mockedOrderApi.update.mock.calls[0];
+    const [, version, body] = mockedOrderApi.update.mock.calls[0];
+    // 版は If-Match で送り、本文には載せない（本文に残すと未知の項目として 400 になる）
+    expect(version).toBe(3);
     expect(Object.keys(body).sort()).toEqual([
       'cast_id',
       'confirmation_token',
-      'expected_version',
       'pax',
       'receptionist_id',
     ]);
@@ -326,7 +329,6 @@ describe('受注の編集ページ', () => {
       pax: 5,
       receptionist_id: 3,
       cast_id: 'cast-1',
-      expected_version: 3,
       confirmation_token: 'confirmed',
     });
     // 保存し終えたこの頁に留まる理由は無い。出口は一覧
@@ -359,6 +361,7 @@ describe('受注の編集ページ', () => {
     await waitFor(() =>
       expect(mockedOrderApi.update).toHaveBeenCalledWith(
         'o1',
+        3,
         expect.objectContaining({ acquisition_source: 'MEDIA', medium_id: 'm2' })
       )
     );
@@ -377,7 +380,7 @@ describe('受注の編集ページ', () => {
     await confirmPreview();
 
     await waitFor(() => expect(mockedOrderApi.update).toHaveBeenCalled());
-    const [, body] = mockedOrderApi.update.mock.calls[0];
+    const [, , body] = mockedOrderApi.update.mock.calls[0];
     expect(body).not.toHaveProperty('acquisition_source');
     expect(body).not.toHaveProperty('medium_id');
   });
@@ -458,6 +461,7 @@ describe('受注の編集ページ', () => {
     await waitFor(() =>
       expect(mockedOrderApi.update).toHaveBeenCalledWith(
         'o1',
+        3,
         expect.objectContaining({ remarks: '' })
       )
     );
@@ -501,6 +505,7 @@ describe('受注の編集ページ', () => {
     await waitFor(() =>
       expect(mockedOrderApi.update).toHaveBeenCalledWith(
         'o1',
+        3,
         expect.objectContaining({
           contact_snapshot: expect.objectContaining({
             name: '今回の名乗り',
@@ -530,6 +535,7 @@ describe('受注の編集ページ', () => {
     await waitFor(() =>
       expect(mockedOrderApi.update).toHaveBeenCalledWith(
         'o1',
+        3,
         expect.objectContaining({
           contact_snapshot: expect.objectContaining({ name: '正しい名前' }),
         })
@@ -599,9 +605,8 @@ test('候補資格のない元担当を表示し、別候補から変更しな�
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await confirmPreview();
   await waitFor(() =>
-    expect(mockedOrderApi.update).toHaveBeenCalledWith('o1', {
+    expect(mockedOrderApi.update).toHaveBeenCalledWith('o1', 3, {
       confirmation_token: 'confirmed',
-      expected_version: 3,
       cast_id: 'cast-1',
       receptionist_id: 3,
     })
@@ -626,9 +631,8 @@ test('元担当が未設定なら別候補から未設定に戻して保存で�
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await confirmPreview();
   await waitFor(() =>
-    expect(mockedOrderApi.update).toHaveBeenCalledWith('o1', {
+    expect(mockedOrderApi.update).toHaveBeenCalledWith('o1', 3, {
       confirmation_token: 'confirmed',
-      expected_version: 3,
       cast_id: 'cast-1',
       receptionist_id: undefined,
     })
@@ -645,9 +649,8 @@ test('候補取得に失敗しても名前のない元担当を識別でき、�
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await confirmPreview();
   await waitFor(() =>
-    expect(mockedOrderApi.update).toHaveBeenCalledWith('o1', {
+    expect(mockedOrderApi.update).toHaveBeenCalledWith('o1', 3, {
       confirmation_token: 'confirmed',
-      expected_version: 3,
       cast_id: 'cast-1',
       receptionist_id: 3,
     })
@@ -683,10 +686,11 @@ test('開始の応答で未保存の入力を失わず、新しい版で編集�
   await waitFor(() =>
     expect(mockedOrderApi.update).toHaveBeenCalledWith(
       'o1',
+      4,
       expect.objectContaining({
         pax: 5,
         remarks: '送信中の追記',
-        expected_version: 4,
+
         fee_lines: [{ kind: 'CREDIT_SURCHARGE', name: 'クレジット', amount: 300 }],
       })
     )
@@ -699,7 +703,7 @@ test('開始の版競合では通知して入力を残し、読み込むまで�
   mockedOrderApi.start
     .mockRejectedValueOnce({
       isAxiosError: true,
-      response: { status: 409, data: { details: { expected_version: '競合' } } },
+      response: { status: 412, data: { error: '他の操作と競合しました' } },
     })
     .mockResolvedValue({ ...initial, version: 5, status: 'IN_SERVICE' });
   render(<OrderEditPage />);
@@ -751,64 +755,57 @@ test('保存の 404 では取り直してフォームを畳み、見つからな
 
 test.each([
   {
-    name: '採用条件の変更',
-    data: { details: { confirmation_token: '変更' } },
-    toast: () =>
-      expect(notify.warning).toHaveBeenCalledWith(
-        '採用条件が変更されたため保存できませんでした。入力を残したまま最新の状態を取得します'
-      ),
+    name: '試算の後に変わった採用条件',
+    data: { error: '受注または採用条件が変更されています。再試算して変更内容を確認してください' },
   },
-  {
-    name: '理由を名指さない競合',
-    data: { error: '完了した受注は編集できません' },
-    toast: () => expect(notify.error).toHaveBeenCalledWith('完了した受注は編集できません'),
-  },
-])(
-  '$name の 409 では入力を残して取り直し、取り直し終えるまで再送できない',
-  async ({ data, toast }) => {
-    let settle!: (order: Order) => void;
-    mockedOrderApi.get.mockResolvedValueOnce(confirmedOrder()).mockReturnValueOnce(
-      new Promise<Order>(resolve => {
-        settle = resolve;
-      })
-    );
-    mockedOrderApi.update
-      .mockRejectedValueOnce({ response: { status: 409, data } })
-      .mockResolvedValue(confirmedOrder());
-    render(<OrderEditPage />);
-    await waitFor(() => expect(screen.getByLabelText('人数')).toHaveValue(2));
-    fireEvent.change(screen.getByLabelText('人数'), { target: { value: '5' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    await confirmPreview();
+  { name: '理由を名指さない競合', data: { error: '完了した受注は編集できません' } },
+])('$name の 409 では入力を残して取り直し、取り直し終えるまで再送できない', async ({ data }) => {
+  let settle!: (order: Order) => void;
+  mockedOrderApi.get.mockResolvedValueOnce(confirmedOrder()).mockReturnValueOnce(
+    new Promise<Order>(resolve => {
+      settle = resolve;
+    })
+  );
+  mockedOrderApi.update
+    .mockRejectedValueOnce({ response: { status: 409, data } })
+    .mockResolvedValue(confirmedOrder());
+  render(<OrderEditPage />);
+  await waitFor(() => expect(screen.getByLabelText('人数')).toHaveValue(2));
+  fireEvent.change(screen.getByLabelText('人数'), { target: { value: '5' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await confirmPreview();
 
-    // 取り直しの間もフォームは外さず（欄が持つ選択中の表示を失わない）、押す口だけを塞ぐ
-    expect(await screen.findByText('読み込み中...')).toBeInTheDocument();
-    expect(screen.getByLabelText('人数')).toHaveValue(5);
-    // 試算ダイアログが閉じ切るまで、背後のボタンは役割で引けない
-    expect(await screen.findByRole('button', { name: '保存' })).toBeDisabled();
-    expect(mockedOrderApi.get).toHaveBeenCalledTimes(2);
-    expect(mockedOrderApi.update).toHaveBeenCalledTimes(1);
-    // 開始は同じ受注の版を送るので、同じ競合で塞がる
-    expect(screen.getByRole('button', { name: 'サービスを開始' })).toBeDisabled();
-    toast();
+  // 取り直しの間もフォームは外さず（欄が持つ選択中の表示を失わない）、押す口だけを塞ぐ
+  expect(await screen.findByText('読み込み中...')).toBeInTheDocument();
+  expect(screen.getByLabelText('人数')).toHaveValue(5);
+  // 試算ダイアログが閉じ切るまで、背後のボタンは役割で引けない
+  expect(await screen.findByRole('button', { name: '保存' })).toBeDisabled();
+  expect(mockedOrderApi.get).toHaveBeenCalledTimes(2);
+  expect(mockedOrderApi.update).toHaveBeenCalledTimes(1);
+  // 開始は同じ受注の版を送るので、同じ競合で塞がる
+  expect(screen.getByRole('button', { name: 'サービスを開始' })).toBeDisabled();
+  // 業務の競合は受注の版の食い違いではない。読み込みの案内は出さず、サーバの文言で知らせる
+  expect(notify.error).toHaveBeenCalledWith(data.error);
+  expect(notify.warning).not.toHaveBeenCalledWith(STALE_MESSAGE);
+  expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
 
-    await act(async () => settle(confirmedOrder({ version: 4, remarks: '他の操作者の備考' })));
-    // 触った欄は残り、触っていない欄は取り直した内容になる
-    expect(await screen.findByLabelText('人数')).toHaveValue(5);
-    expect(screen.getByLabelText('備考')).toHaveValue('他の操作者の備考');
-    // 取り直し終えたことと、入力が残っていることを伝える
-    expect(notify.success).toHaveBeenCalledWith(INPUT_KEPT_MESSAGE);
-    expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('button', { name: '保存' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    await confirmPreview();
-    await waitFor(() => expect(mockedOrderApi.update).toHaveBeenCalledTimes(2));
-    expect(mockedOrderApi.update).toHaveBeenLastCalledWith(
-      'o1',
-      expect.objectContaining({ pax: 5, expected_version: 4 })
-    );
-  }
-);
+  await act(async () => settle(confirmedOrder({ version: 4, remarks: '他の操作者の備考' })));
+  // 触った欄は残り、触っていない欄は取り直した内容になる
+  expect(await screen.findByLabelText('人数')).toHaveValue(5);
+  expect(screen.getByLabelText('備考')).toHaveValue('他の操作者の備考');
+  // 取り直し終えたことと、入力が残っていることを伝える
+  expect(notify.success).toHaveBeenCalledWith(INPUT_KEPT_MESSAGE);
+  expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole('button', { name: '保存' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await confirmPreview();
+  await waitFor(() => expect(mockedOrderApi.update).toHaveBeenCalledTimes(2));
+  expect(mockedOrderApi.update).toHaveBeenLastCalledWith(
+    'o1',
+    4,
+    expect.objectContaining({ pax: 5 })
+  );
+});
 
 test('開始の 409 の取り直しに失敗しても、再試行で未保存の編集を残したまま復旧できる', async () => {
   const initial = confirmedOrder();
@@ -836,10 +833,7 @@ test('開始の 409 の取り直しに失敗しても、再試行で未保存の
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await confirmPreview();
   await waitFor(() =>
-    expect(mockedOrderApi.update).toHaveBeenCalledWith(
-      'o1',
-      expect.objectContaining({ pax: 5, expected_version: 4 })
-    )
+    expect(mockedOrderApi.update).toHaveBeenCalledWith('o1', 4, expect.objectContaining({ pax: 5 }))
   );
 });
 
@@ -872,9 +866,9 @@ test('入力を残す取り直しの後も、選び直した顧客の表示名�
   await waitFor(() => expect(mockedOrderApi.update).toHaveBeenCalledTimes(2));
   expect(mockedOrderApi.update).toHaveBeenLastCalledWith(
     'o1',
+    4,
     expect.objectContaining({
       customer_selection: { mode: 'EXISTING', customer_id: 'c2' },
-      expected_version: 4,
     })
   );
 });
@@ -910,10 +904,7 @@ test('開始の 409 では、取り直し終えるまで編集の保存も押せ
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await confirmPreview();
   await waitFor(() =>
-    expect(mockedOrderApi.update).toHaveBeenCalledWith(
-      'o1',
-      expect.objectContaining({ pax: 5, expected_version: 4 })
-    )
+    expect(mockedOrderApi.update).toHaveBeenCalledWith('o1', 4, expect.objectContaining({ pax: 5 }))
   );
 });
 
@@ -921,10 +912,7 @@ const VERSION_CONFLICT_MESSAGE =
   'この受注は別の操作者が更新しました。最新の内容を読み直してからやり直してください';
 const versionConflict = {
   isAxiosError: true,
-  response: {
-    status: 409,
-    data: { error: VERSION_CONFLICT_MESSAGE, details: { expected_version: '競合' } },
-  },
+  response: { status: 412, data: { error: VERSION_CONFLICT_MESSAGE } },
 };
 
 test('保存の版競合では通知して入力を残し、読み込みに失敗したら再試行で替わる', async () => {

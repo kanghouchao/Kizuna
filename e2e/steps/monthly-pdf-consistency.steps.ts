@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { createBdd } from 'playwright-bdd';
 import { Client } from 'pg';
 import { acceptCastInvitation, issueCastInvitation, createCast, createCourse,
-  createAgreedOrder, completeAgreedOrder, getOrder, invalidateOrder,
+  createAgreedOrder, completeAgreedOrder, getOrder, ifMatch, invalidateOrder,
   loginAsStoreAdmin, loginUser, STORE_HEADERS, STORE1_ID } from './store-api';
 
 const { Given, When, Then } = createBdd();
@@ -13,6 +13,7 @@ let prefix = '';
 let month = '';
 let beforePdf: Buffer;
 let correction: Record<string, unknown>;
+let correctionHeaders: Record<string, string>;
 const base = '/api/me/monthly-remunerations/pdf';
 
 async function database() {
@@ -56,10 +57,11 @@ Given('月次PDFの本人に二千件を超える完了受注がある', async (
   await completeAgreedOrder(request, manager, orderId);
   const order = await getOrder(request, manager, STORE1_ID, orderId);
   month = String(order.business_date).slice(0, 7);
-  correction = { expected_version: order.version, reason: '印刷禁止の内部訂正理由',
+  correction = { reason: '印刷禁止の内部訂正理由',
     fee_lines: [{ kind: 'EXTENSION', name: '追加延長', duration_minutes: 30, amount: 4000, remuneration: 2000 }] };
+  correctionHeaders = { ...STORE_HEADERS, Authorization: `Bearer ${manager}`, ...ifMatch(order.version) };
   const preview = await request.post(`/api/orders/${orderId}/correction-preview`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${manager}` }, data: correction });
+    headers: correctionHeaders, data: correction });
   expect(preview.status()).toBe(200);
   correction.confirmation_token = (await preview.json()).confirmation_token;
   const db = await database();
@@ -100,7 +102,7 @@ When('本人の月次PDF取得中に店舗が受注を訂正する', async ({ re
       return result.rows[0].n;
     }, { timeout: 5000 }).toBeGreaterThan(0);
     const changed = await request.post(`/api/orders/${orderId}/corrections`, {
-      headers: { ...STORE_HEADERS, Authorization: `Bearer ${manager}` }, data: correction });
+      headers: correctionHeaders, data: correction });
     expect(changed.status(), await changed.text()).toBe(201);
     await lock.query('COMMIT');
     const response = await pending;

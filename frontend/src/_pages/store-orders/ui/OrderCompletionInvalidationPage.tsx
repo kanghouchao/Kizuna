@@ -110,19 +110,22 @@ function Invalidation({
   const invalidated = !!changeId || order?.completion_invalidated;
   const submit = async () => {
     if (!canCorrect || confirmation === null || !order || order.version === undefined) return;
-    const request = { expected_version: order.version, reason: confirmation };
+    const version = order.version;
     setConfirmationOpen(false);
     setError(null);
-    const outcome = await writer.write(() => orderApi.invalidateCompletion(id, request), {
-      success: '誤完了を無効化しました',
-      // 失敗は toast ではなく、画面の中に出す
-      failure: () => {},
-      onSuccess: setResult,
-      onFailure: (e, kind) => {
-        if (kind === 'forbidden') return setAllowed(false);
-        setError(getApiErrorMessage(e, '無効化できませんでした。内容を確認してください。'));
-      },
-    });
+    const outcome = await writer.write(
+      () => orderApi.invalidateCompletion(id, version, confirmation),
+      {
+        success: '誤完了を無効化しました',
+        // 失敗は toast ではなく、画面の中に出す
+        failure: () => {},
+        onSuccess: setResult,
+        onFailure: (e, kind) => {
+          if (kind === 'forbidden') return setAllowed(false);
+          setError(getApiErrorMessage(e, '無効化できませんでした。内容を確認してください。'));
+        },
+      }
+    );
     if (outcome === 'conflict') await writer.reload();
   };
   if (!allowed)

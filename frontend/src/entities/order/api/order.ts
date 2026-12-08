@@ -10,7 +10,7 @@ import type {
   SpecialServiceRevision,
   OrderSpecialServiceEvent,
 } from '../model/types';
-import { PageResult, PaginationParams, apiClient, fromSpringPage } from '@/shared/api';
+import { PageResult, PaginationParams, apiClient, fromSpringPage, ifMatch } from '@/shared/api';
 import { requireId } from '@/shared/lib';
 import {
   BusinessContactHistory,
@@ -82,11 +82,13 @@ export const orderApi = {
   },
   invalidateCompletion: async (
     id: string,
-    request: { expected_version: number; reason: string }
+    version: number,
+    reason: string
   ): Promise<OrderCorrectionHistoryEntry> => {
     const response = await apiClient.post(
       `/orders/${requireId(id, '受注')}/completion-invalidation`,
-      request
+      { reason },
+      ifMatch(version)
     );
     return response.data;
   },
@@ -137,11 +139,12 @@ export const orderApi = {
     );
     return fromSpringPage<OrderSpecialServiceEvent>(response.data);
   },
-  start: async (id: string, expectedVersion: number, reason: string): Promise<Order> => {
-    const response = await apiClient.post(`/orders/${requireId(id, '受注')}/start`, {
-      expected_version: expectedVersion,
-      reason,
-    });
+  start: async (id: string, version: number, reason: string): Promise<Order> => {
+    const response = await apiClient.post(
+      `/orders/${requireId(id, '受注')}/start`,
+      { reason },
+      ifMatch(version)
+    );
     return response.data;
   },
   courseCandidates: async (search: string, page: number) => {
@@ -158,13 +161,24 @@ export const orderApi = {
   },
   previewCreate: async (data: OrderCreateRequest): Promise<OrderPreview> =>
     (await apiClient.post('/orders/preview', data)).data,
-  previewUpdate: async (id: string | undefined, data: OrderUpdateRequest): Promise<OrderPreview> =>
-    (await apiClient.post(`/orders/${requireId(id, '受注')}/preview`, data)).data,
+  previewUpdate: async (
+    id: string | undefined,
+    version: number,
+    data: OrderUpdateRequest
+  ): Promise<OrderPreview> =>
+    (await apiClient.post(`/orders/${requireId(id, '受注')}/preview`, data, ifMatch(version))).data,
   previewCorrection: async (
     id: string | undefined,
+    version: number,
     data: OrderCorrectionRequest
   ): Promise<OrderPreview> =>
-    (await apiClient.post(`/orders/${requireId(id, '受注')}/correction-preview`, data)).data,
+    (
+      await apiClient.post(
+        `/orders/${requireId(id, '受注')}/correction-preview`,
+        data,
+        ifMatch(version)
+      )
+    ).data,
 
   list: async (
     params?: PaginationParams & { customer_id?: string }
@@ -190,8 +204,16 @@ export const orderApi = {
    * 既に設定済みの指名・受付担当だけは例外で、直していなくても毎回運ぶこと — 省略すると「外す」と
    * 区別できないため 400 になる。
    */
-  update: async (id: string | undefined, data: OrderUpdateRequest): Promise<Order> => {
-    const response = await apiClient.put(`/orders/${requireId(id, '受注')}`, data);
+  update: async (
+    id: string | undefined,
+    version: number,
+    data: OrderUpdateRequest
+  ): Promise<Order> => {
+    const response = await apiClient.put(
+      `/orders/${requireId(id, '受注')}`,
+      data,
+      ifMatch(version)
+    );
     return response.data;
   },
   /**
@@ -200,8 +222,12 @@ export const orderApi = {
    * 二度目は逐次・並行とも状態違反（400）で撥ねられる。応答は 204（本体なし）で、
    * 呼出側は行を消すか一覧を取り直す。
    */
-  cancel: async (id: string | undefined, data: OrderCancellationRequest): Promise<void> => {
-    await apiClient.post(`/orders/${requireId(id, '受注')}/cancellation`, data);
+  cancel: async (
+    id: string | undefined,
+    version: number,
+    data: OrderCancellationRequest
+  ): Promise<void> => {
+    await apiClient.post(`/orders/${requireId(id, '受注')}/cancellation`, data, ifMatch(version));
   },
   /**
    * 完了受注の明細・実績時刻・コース・特殊サービスを理由付きで訂正する。
@@ -210,9 +236,14 @@ export const orderApi = {
    */
   correct: async (
     id: string | undefined,
+    version: number,
     data: OrderCorrectionRequest
   ): Promise<OrderCorrectionResult> => {
-    const response = await apiClient.post(`/orders/${requireId(id, '受注')}/corrections`, data);
+    const response = await apiClient.post(
+      `/orders/${requireId(id, '受注')}/corrections`,
+      data,
+      ifMatch(version)
+    );
     return response.data;
   },
   /** 作業キュー（対応が要る受注）。状態の群を指定して、検索と並び替えを当てたうえでページで辿る。 */
@@ -254,9 +285,14 @@ export const orderApi = {
    */
   complete: async (
     id: string | undefined,
+    version: number,
     data: OrderCompletionRequest
   ): Promise<OrderCompletionResult> => {
-    const response = await apiClient.post(`/orders/${requireId(id, '受注')}/completion`, data);
+    const response = await apiClient.post(
+      `/orders/${requireId(id, '受注')}/completion`,
+      data,
+      ifMatch(version)
+    );
     return response.data;
   },
   /**
@@ -265,11 +301,13 @@ export const orderApi = {
    */
   completionPreview: async (
     id: string | undefined,
+    version: number,
     data: OrderCompletionRequest
   ): Promise<OrderPreview> => {
     const response = await apiClient.post(
       `/orders/${requireId(id, '受注')}/completion-preview`,
-      data
+      data,
+      ifMatch(version)
     );
     return response.data;
   },
@@ -280,16 +318,19 @@ export const orderApi = {
   },
   /**
    * 帰属記録を理由付きで無効化する（誤帰属の訂正の一段目）。行は削除されず、理由・実行者・時刻が記録に残る。
+   * 版は名指した帰属記録のもの。受注の版ではない。
    *
    * ポイント台帳へは波及しない。誤って付与されたポイントは二段目の訂正で差し引く（ADR 0012）。
    */
   invalidateAttribution: async (
     id: string | undefined,
+    version: number,
     data: OrderAttributionInvalidationRequest
   ): Promise<OrderAttribution> => {
     const response = await apiClient.post(
       `/orders/${requireId(id, '受注')}/attribution/invalidation`,
-      data
+      data,
+      ifMatch(version)
     );
     return response.data;
   },
@@ -328,9 +369,14 @@ export const orderApi = {
    */
   pointRollback: async (
     id: string | undefined,
+    version: number,
     data: OrderPointRollbackRequest
   ): Promise<OrderPointRollbackResult> => {
-    const response = await apiClient.post(`/orders/${requireId(id, '受注')}/point-rollback`, data);
+    const response = await apiClient.post(
+      `/orders/${requireId(id, '受注')}/point-rollback`,
+      data,
+      ifMatch(version)
+    );
     return response.data;
   },
   /**
@@ -357,12 +403,14 @@ export const orderApplicationApi = {
     (await apiClient.get(`/order-applications/${requireId(id, '予約申請')}`)).data,
   previewConfirmation: async (
     id: string | undefined,
+    version: number,
     data: OrderApplicationConfirmationRequest
   ): Promise<OrderPreview> =>
     (
       await apiClient.post(
         `/order-applications/${requireId(id, '予約申請')}/confirmation-preview`,
-        data
+        data,
+        ifMatch(version)
       )
     ).data,
 
@@ -382,17 +430,27 @@ export const orderApplicationApi = {
    */
   confirm: async (
     id: string | undefined,
+    version: number,
     data: OrderApplicationConfirmationRequest
   ): Promise<Order> => {
     const response = await apiClient.post(
       `/order-applications/${requireId(id, '予約申請')}/confirmation`,
-      data
+      data,
+      ifMatch(version)
     );
     return response.data;
   },
   /** 予約申請を理由付きで謝絶する。応答は 204（本体なし）で、呼出側は一覧を取り直す。 */
-  decline: async (id: string | undefined, data: OrderApplicationDeclineRequest): Promise<void> => {
-    await apiClient.post(`/order-applications/${requireId(id, '予約申請')}/refusal`, data);
+  decline: async (
+    id: string | undefined,
+    version: number,
+    data: OrderApplicationDeclineRequest
+  ): Promise<void> => {
+    await apiClient.post(
+      `/order-applications/${requireId(id, '予約申請')}/refusal`,
+      data,
+      ifMatch(version)
+    );
   },
 };
 
@@ -426,10 +484,12 @@ export const memberOrderApplicationApi = {
     const response = await apiClient.post('/me/order-applications', data);
     return response.data;
   },
-  /** 未処理の申請を取り下げる（WITHDRAWN）。確定・謝絶の後は 400 で撥ねられる。 */
-  withdraw: async (id: string | undefined): Promise<MemberOrderApplication> => {
+  /** 未処理の申請を取り下げる（WITHDRAWN）。取り下げ済みはそのまま成功し、確定・謝絶の後は 400 で撥ねられる。 */
+  withdraw: async (id: string | undefined, version: number): Promise<MemberOrderApplication> => {
     const response = await apiClient.post(
-      `/me/order-applications/${requireId(id, '予約申請')}/withdrawal`
+      `/me/order-applications/${requireId(id, '予約申請')}/withdrawal`,
+      undefined,
+      ifMatch(version)
     );
     return response.data;
   },

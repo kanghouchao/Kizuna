@@ -19,6 +19,8 @@ import {
 import {
   getApiErrorMessage,
   integerRule,
+  isConflict,
+  isPreconditionFailed,
   useKeyedResource,
   useResourceInitialization,
   useVersionedWrite,
@@ -43,7 +45,7 @@ import { reseedForm } from '../lib/reseedForm';
 import { OrderEditorSection } from './OrderEditorSection';
 import { OrderFeeLinesField } from './OrderFeeLinesField';
 import { ReceiptTokenDialog } from './ReceiptTokenDialog';
-import { orderConflictField, StaleOrderError, useOrderConfirmation } from './useOrderConfirmation';
+import { StaleOrderError, useOrderConfirmation } from './useOrderConfirmation';
 import { INPUT_KEPT_MESSAGE, LATEST_LOADED_MESSAGE, STALE_MESSAGE } from './orderStaleMessages';
 
 interface OrderCompletionFormValues {
@@ -128,8 +130,7 @@ function Completion({ id }: { id: string }) {
     !seeded
       ? null
       : () =>
-          orderApi.completionPreview(id, {
-            expected_version: detail!.version!,
+          orderApi.completionPreview(id, detail!.version!, {
             fee_lines: toFeeLineInputs(form.getValues('fee_lines')),
           }),
     // 受注を取り直したら見込みも取り直す。入力を残す取り直しではフォームが外れず、残高が古いまま残る
@@ -163,17 +164,17 @@ function Completion({ id }: { id: string }) {
     // 版は完了の必須項目。詳細が無い／版を運んでいない姿では送る先が決まらないので、送らない
     if (!seeded || detail === null || detail.version === undefined) return;
     const operation = resource.capture();
+    // 版は内訳を播いた詳細そのものから採る。別の取得元から採ると、送る内訳と名指す版が
+    // 別の瞬間の姿になり、照合が通ったのに古い内訳で凍らせる完了が成立する
+    const version = detail.version;
     const request = {
-      // 版は内訳を播いた詳細そのものから採る。別の取得元から採ると、送る内訳と名指す版が
-      // 別の瞬間の姿になり、照合が通ったのに古い内訳で凍らせる完了が成立する
-      expected_version: detail.version,
       fee_lines: toFeeLineInputs(values.fee_lines),
       // 0 はサーバ側の @Min(1) に撥ねられる。利用しない完了では項目ごと送らない
       use_points: values.use_points > 0 ? values.use_points : undefined,
     };
     let token: string | null;
     try {
-      token = await confirmation.confirm(() => orderApi.completionPreview(id, request));
+      token = await confirmation.confirm(() => orderApi.completionPreview(id, version, request));
     } catch (error) {
       // 試算が版の食い違いで止まったときだけここへ来る
       if (error instanceof StaleOrderError && error.reloadNow) await loadLatest();
@@ -181,25 +182,19 @@ function Completion({ id }: { id: string }) {
       return;
     }
     if (!token) return;
-    let conflictField: string | undefined;
-    const outcome = await writer.write(
-      () => orderApi.complete(id, { ...request, confirmation_token: token }),
+    let failed: unknown;
+    await writer.write(
+      () => orderApi.complete(id, version, { ...request, confirmation_token: token }),
       {
-        failure: (error, kind) => {
-          if (kind === 'conflict') conflictField = orderConflictField(error);
-          if (!operation.isCurrent()) return;
-          if (conflictField === 'use_points') {
-            notify.error(
-              `${getApiErrorMessage(error, 'ポイントの利用条件が変更されています')}。利用点数を見直してください`
-            );
-          } else if (conflictField === 'confirmation_token') {
-            notify.warning(
-              '採用条件が変更されたため完了できませんでした。入力を残したまま最新の状態を取得します'
-            );
-          } else if (conflictField !== 'expected_version') {
-            // 残高不足・単位違反・非会員の利用は、サーバが対処できる文言を返す。汎用文言に潰さない。
-            notify.error(getApiErrorMessage(error, 'オーダーの完了に失敗しました'));
-          }
+        // 利用ポイントの 409 は欄に出る。そのときは failure が呼ばれず、onFailure だけが届く
+        form,
+        failure: error => {
+          if (!operation.isCurrent() || isPreconditionFailed(error)) return;
+          // 試算の後の条件の変化・残高不足・単位違反は、サーバが対処できる文言を返す。汎用文言に潰さない
+          notify.error(getApiErrorMessage(error, 'オーダーの完了に失敗しました'));
+        },
+        onFailure: error => {
+          failed = error;
         },
         onSuccess: completed => {
           if (!operation.isCurrent()) return;
@@ -210,10 +205,9 @@ function Completion({ id }: { id: string }) {
         },
       }
     );
-    if (outcome !== 'conflict') return;
-    // 版の食い違いは操作者の読み込みを待つ。それ以外の 409 は入力を残したまま版を取り直す
-    if (conflictField === 'expected_version') markStale();
-    else await reloadKeepingInput();
+    // 版の食い違い（412）は操作者の読み込みを待つ。業務の競合（409）は入力を残したまま版と見込みを取り直す
+    if (isPreconditionFailed(failed)) markStale();
+    else if (isConflict(failed)) await reloadKeepingInput();
   };
 
   const fallback = { href: backHref, label: 'オーダー一覧へ' };

@@ -4,30 +4,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useStoreContext } from '@/entities/user';
 import { OrderPreview } from '@/entities/order';
-import {
-  getApiErrorMessage,
-  isConflict,
-  isPreconditionFailed,
-  useKeyedResource,
-} from '@/shared/lib';
+import { getApiErrorMessage, isPreconditionFailed, useKeyedResource } from '@/shared/lib';
 import { Button, Dialog, DialogFrame, RegionError, LOAD_LATEST_LABEL } from '@/shared/ui';
 import { OrderPreviewDetails } from './OrderPreviewDetails';
-
-/**
- * 競合の理由。受注が変わっていれば expected_version。版の照合で弾かれた 409 はサーバがその項目を返し、
- * 照合を通った後に保存で先を越された 412 は項目を持たないが、受注は同じく変わっている。
- * それ以外の 409 では受注は変わっておらず、画面は入力を残して版を取り直す。
- */
-export function orderConflictField(error: unknown): string | undefined {
-  if (isPreconditionFailed(error)) return 'expected_version';
-  if (!isConflict(error)) return undefined;
-  const details = (error as { response?: { data?: { details?: Record<string, unknown> } } })
-    .response?.data?.details;
-  if (details?.use_points) return 'use_points';
-  if (details?.confirmation_token) return 'confirmation_token';
-  if (details?.expected_version) return 'expected_version';
-  return undefined;
-}
 
 /**
  * 試算が版の食い違いで止まったことを、確認を待つ側へ伝える。reloadNow は操作者がその場で
@@ -101,7 +80,8 @@ export function useOrderConfirmation(target?: string) {
     });
   const preview = resource.data?.preview;
   const failed = !resource.isLoading && (resource.failure || resource.data?.error);
-  const stale = failed && orderConflictField(resource.data?.cause) === 'expected_version';
+  // 412 は送った版が古い。同じ版で試算し直しても同じ 412 になる
+  const stale = failed && isPreconditionFailed(resource.data?.cause);
   const confirmable = !resource.isLoading && !failed && preview;
   const dialog = (
     <Dialog
@@ -147,7 +127,7 @@ export function useOrderConfirmation(target?: string) {
         {resource.isLoading ? (
           <p>試算中...</p>
         ) : stale ? (
-          // 同じ版で試算し直しても同じ 409 が返る。進める口はフッターの 2 つだけにする
+          // 同じ版で試算し直しても同じ 412 が返る。進める口はフッターの 2 つだけにする
           <p role="alert" className="text-sm text-destructive-strong">
             {resource.data?.error}
           </p>

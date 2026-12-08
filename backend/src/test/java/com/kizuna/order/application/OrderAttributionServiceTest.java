@@ -13,8 +13,8 @@ import com.kizuna.order.domain.OrderReceiptTokenStatus;
 import com.kizuna.order.domain.OrderRepository;
 import com.kizuna.order.domain.OrderStatus;
 import com.kizuna.order.infrastructure.ReceiptTokenGenerator;
-import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.user.application.BusinessAudit;
 import java.time.LocalDate;
@@ -32,6 +32,7 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Limit;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class OrderAttributionServiceTest {
@@ -45,6 +46,7 @@ class OrderAttributionServiceTest {
   private static final int COMPLETION_GRANT = 98;
   private static final int TOKEN_PLANNED_POINTS = 120;
   private static final long ATTRIBUTION_ID = 501L;
+  private static final long ATTRIBUTION_VERSION = 2L;
 
   @Mock private OrderRepository orderRepository;
   @Mock private OrderAttributionRepository orderAttributionRepository;
@@ -125,7 +127,8 @@ class OrderAttributionServiceTest {
     Mockito.when(orderAttributionRepository.saveAndFlush(attribution)).thenReturn(attribution);
 
     OrderAttributionState response =
-        service.invalidate(STORE_ID, ORDER_ID, ATTRIBUTION_ID, REASON, ACTOR_ID);
+        service.invalidate(
+            STORE_ID, ORDER_ID, ATTRIBUTION_ID, ATTRIBUTION_VERSION, REASON, ACTOR_ID);
 
     assertThat(attribution.getStatus()).isEqualTo(OrderAttributionStatus.INVALIDATED);
     assertThat(attribution.getInvalidatedReason()).isEqualTo(REASON);
@@ -138,15 +141,42 @@ class OrderAttributionServiceTest {
   }
 
   @Test
-  @DisplayName("帰属していない受注の無効化は拒まれること")
+  @DisplayName("帰属記録の無い受注への無効化は、名指した記録が現況でないので 412 で撥ねること")
   void invalidateRejectsAnUnattributedOrder() {
     givenOrder(OrderStatus.COMPLETED);
     givenAttributions();
 
     assertThatThrownBy(
-            () -> service.invalidate(STORE_ID, ORDER_ID, ATTRIBUTION_ID, REASON, ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
-        .hasMessageContaining("会員へ帰属していません");
+            () ->
+                service.invalidate(
+                    STORE_ID, ORDER_ID, ATTRIBUTION_ID, ATTRIBUTION_VERSION, REASON, ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
+  }
+
+  @Test
+  @DisplayName("名指した記録の版が If-Match とずれていれば、状態を見る前に 412 で撥ね、何も書かないこと")
+  void invalidateRejectsAStaleVersionBeforeLookingAtTheStatus() {
+    givenOrder(OrderStatus.COMPLETED);
+    OrderAttribution active = activeAttribution();
+    givenAttributions(active);
+
+    assertThatThrownBy(
+            () ->
+                service.invalidate(
+                    STORE_ID, ORDER_ID, ATTRIBUTION_ID, ATTRIBUTION_VERSION - 1, REASON, ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThat(active.getStatus()).isEqualTo(OrderAttributionStatus.ACTIVE);
+
+    // 別の操作者が先に無効化した記録（版が進んでいる）へ古い版で届いた要求も、状態違反ではなく 412
+    OrderAttribution invalidated = invalidatedAttribution();
+    ReflectionTestUtils.setField(invalidated, "version", ATTRIBUTION_VERSION + 1);
+    givenAttributions(invalidated);
+    assertThatThrownBy(
+            () ->
+                service.invalidate(
+                    STORE_ID, ORDER_ID, ATTRIBUTION_ID, ATTRIBUTION_VERSION, REASON, ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
+    Mockito.verify(orderAttributionRepository, Mockito.never()).saveAndFlush(Mockito.any());
   }
 
   @Test
@@ -158,13 +188,15 @@ class OrderAttributionServiceTest {
     givenAttributions(invalidated);
 
     assertThatThrownBy(
-            () -> service.invalidate(STORE_ID, ORDER_ID, ATTRIBUTION_ID, REASON, ACTOR_ID))
+            () ->
+                service.invalidate(
+                    STORE_ID, ORDER_ID, ATTRIBUTION_ID, ATTRIBUTION_VERSION, REASON, ACTOR_ID))
         .isInstanceOf(ServiceException.class);
     assertThat(invalidated.getInvalidatedReason()).isEqualTo("初回の理由");
   }
 
   @Test
-  @DisplayName("画面が見ていた記録と現に有効な記録がずれていれば、書かずに 409 で差し戻すこと")
+  @DisplayName("画面が見ていた記録と現に有効な記録がずれていれば、書かずに 412 で差し戻すこと")
   void invalidateRejectsAStaleTarget() {
     // 画面を開いたまま別の操作者が訂正を一巡させると、有効な記録は「正しい本人の新しい帰属」に入れ替わる。
     // 受注から対象を導く実装だと、古い理由がその新しい帰属へ当たって取り戻したばかりの来店を消す
@@ -174,8 +206,10 @@ class OrderAttributionServiceTest {
     givenAttributions(current);
 
     assertThatThrownBy(
-            () -> service.invalidate(STORE_ID, ORDER_ID, ATTRIBUTION_ID, REASON, ACTOR_ID))
-        .isInstanceOf(ConflictException.class);
+            () ->
+                service.invalidate(
+                    STORE_ID, ORDER_ID, ATTRIBUTION_ID, ATTRIBUTION_VERSION, REASON, ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
 
     assertThat(current.getStatus()).isEqualTo(OrderAttributionStatus.ACTIVE);
     Mockito.verify(orderAttributionRepository, Mockito.never()).saveAndFlush(Mockito.any());
@@ -188,7 +222,9 @@ class OrderAttributionServiceTest {
         .thenReturn(Optional.empty());
 
     assertThatThrownBy(
-            () -> service.invalidate(STORE_ID, ORDER_ID, ATTRIBUTION_ID, REASON, ACTOR_ID))
+            () ->
+                service.invalidate(
+                    STORE_ID, ORDER_ID, ATTRIBUTION_ID, ATTRIBUTION_VERSION, REASON, ACTOR_ID))
         .isInstanceOf(NotFoundException.class);
     Mockito.verifyNoInteractions(orderAttributionRepository);
   }
@@ -437,6 +473,7 @@ class OrderAttributionServiceTest {
         OrderAttribution.onCompletion(
             ORDER_ID, MEMBER_ID, MEMBER_CODE, OffsetDateTime.parse("2026-08-10T19:00:00Z"));
     attribution.setId(ATTRIBUTION_ID);
+    ReflectionTestUtils.setField(attribution, "version", ATTRIBUTION_VERSION);
     return attribution;
   }
 

@@ -3,7 +3,15 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { MemberOrderApplication, memberOrderApplicationApi } from '@/entities/order';
-import { formatDate, formatDateTime, tokyoDate, useListPage, useWrite } from '@/shared/lib';
+import {
+  formatDate,
+  formatDateTime,
+  getApiErrorMessage,
+  tokyoDate,
+  useListPage,
+  useVersionedWrite,
+} from '@/shared/lib';
+import { notify } from '@/shared/notify';
 import {
   Button,
   ConfirmDialog,
@@ -54,19 +62,31 @@ function NewReservationButton() {
 
 /** 会員ポータルの予約申請一覧。全店舗を集約し、未処理のものは本人が確認のうえ取り下げられる。 */
 export function MemberReservationsPage() {
-  const { busy, write } = useWrite();
   const [withdrawTarget, setWithdrawTarget] = useState<MemberOrderApplication | null>(null);
   const list = useListPage<MemberOrderApplication>(page => memberOrderApplicationApi.list(page));
+  const writer = useVersionedWrite(list.reload);
+  const { busy } = writer;
   const { rows: reservations, isLoading: loading, failed } = list;
   const today = tokyoDate(new Date());
   const empty = !failed && !loading && reservations.length === 0;
 
-  const withdraw = (reservation: MemberOrderApplication) =>
-    write(() => memberOrderApplicationApi.withdraw(reservation.id), {
-      success: '予約を取り下げました',
-      failure: '取り下げに失敗しました',
-      onSuccess: () => list.reload(),
-    });
+  // 行の操作で失われる入力は無いので、版の競合ではその場で一覧を取り直す（版は一覧の行が運ぶ）
+  const withdraw = async (reservation: MemberOrderApplication) => {
+    const outcome = await writer.write(
+      () => memberOrderApplicationApi.withdraw(reservation.id, reservation.version),
+      {
+        success: '予約を取り下げました',
+        failure: (error, kind) =>
+          kind === 'conflict'
+            ? notify.warning(
+                '予約が更新されていたため、取り下げていません。最新の内容を読み込みます'
+              )
+            : notify.error(getApiErrorMessage(error, '取り下げに失敗しました')),
+        onSuccess: () => writer.reload(),
+      }
+    );
+    if (outcome === 'conflict') await writer.reload();
+  };
 
   return (
     <div className="space-y-4">
@@ -103,7 +123,7 @@ export function MemberReservationsPage() {
                         className="mt-2 min-h-12 w-full text-lg text-foreground"
                         onClick={() => setWithdrawTarget(reservation)}
                         // 取り下げは一度に一件。送信中はどの行も押せない
-                        disabled={loading || busy}
+                        disabled={loading || busy || writer.conflict}
                       >
                         取り下げる
                       </Button>

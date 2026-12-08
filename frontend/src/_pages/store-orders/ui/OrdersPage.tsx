@@ -312,6 +312,7 @@ export default function OrderListPage() {
                 key={application.id}
                 application={application}
                 onDeclined={() => inbox.reload()}
+                onReload={inbox.reload}
                 confirmHref={
                   application.id
                     ? applicationConfirmHref(storeId, application.id, query)
@@ -350,6 +351,7 @@ export default function OrderListPage() {
                 key={order.id}
                 order={order}
                 onProcessed={settleCancelled}
+                onReload={queue.reload}
                 completionHref={
                   order.id ? orderCompletionHref(storeId, order.id, query) : undefined
                 }

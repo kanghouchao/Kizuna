@@ -94,7 +94,7 @@ test('開始中の履歴ページ変更でも更新応答を反映し、送信�
 test('開始の版競合では取り直さずに画面へ伝え、最新を読み込むまで開始を塞ぐ', async () => {
   const conflict = {
     isAxiosError: true,
-    response: { status: 409, data: { details: { expected_version: '競合' } } },
+    response: { status: 412, data: { error: '他の操作と競合しました' } },
   };
   (orderApi.start as jest.Mock)
     .mockRejectedValueOnce(conflict)

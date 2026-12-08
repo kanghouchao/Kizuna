@@ -13,7 +13,9 @@ import com.kizuna.point.application.PointLedgerService;
 import com.kizuna.point.application.PointLedgerService.PointRollbackHistory;
 import com.kizuna.point.application.PointLedgerService.PointRollbackPreview;
 import com.kizuna.point.application.PointLedgerService.PointRollbackResult;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.user.application.BusinessAudit;
 import java.time.LocalDate;
@@ -30,6 +32,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * 受注を宛先とするポイント巻き戻し（ADR 0023）。
@@ -46,6 +49,8 @@ class OrderPointRollbackServiceTest {
   private static final String MEMBER_CODE = "123456789012";
   private static final String REASON = "来店そのものが誤登録だったため";
   private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-08-29T10:00:00+09:00");
+
+  private static final long VERSION = 6L;
 
   @Mock private OrderRepository orderRepository;
   @Mock private OrderAttributionRepository orderAttributionRepository;
@@ -67,7 +72,8 @@ class OrderPointRollbackServiceTest {
     Mockito.when(pointLedgerService.rollbackForOrder(ORDER_ID, REASON, ACTOR_ID, 0))
         .thenReturn(new PointRollbackResult(120, 0));
 
-    PointRollbackHistory response = service.rollback(STORE_ID, ORDER_ID, command(), ACTOR_ID);
+    PointRollbackHistory response =
+        service.rollback(STORE_ID, ORDER_ID, VERSION, command(), ACTOR_ID);
 
     assertThat(response).isEqualTo(history(120, 0));
   }
@@ -85,7 +91,7 @@ class OrderPointRollbackServiceTest {
     Mockito.when(pointLedgerService.rollbackForOrder(ORDER_ID, REASON, ACTOR_ID, 0))
         .thenReturn(new PointRollbackResult(0, 0));
 
-    service.rollback(STORE_ID, ORDER_ID, command(), ACTOR_ID);
+    service.rollback(STORE_ID, ORDER_ID, VERSION, command(), ACTOR_ID);
 
     InOrder inOrder =
         Mockito.inOrder(orderRepository, orderReceiptTokenRepository, pointLedgerService);
@@ -107,10 +113,48 @@ class OrderPointRollbackServiceTest {
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("完了した受注の利用だけを");
 
-    assertThatThrownBy(() -> service.rollback(STORE_ID, ORDER_ID, command(), ACTOR_ID))
+    assertThatThrownBy(() -> service.rollback(STORE_ID, ORDER_ID, VERSION, command(), ACTOR_ID))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("完了した受注の利用だけを");
     Mockito.verifyNoInteractions(pointLedgerService);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = OrderStatus.class,
+      names = {"COMPLETED", "CONFIRMED"})
+  @DisplayName("If-Match の版がずれた巻き戻しは状態を見る前に 412 で撥ね、台帳へ届かないこと")
+  void rollbackWithAStaleVersionIsAPreconditionFailure(OrderStatus status) {
+    givenOrder(status);
+
+    assertThatThrownBy(() -> service.rollback(STORE_ID, ORDER_ID, VERSION - 1, command(), ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
+    Mockito.verifyNoInteractions(pointLedgerService, orderReceiptTokenRepository);
+  }
+
+  @Test
+  @DisplayName("下見の後に台帳の相殺額が変わっていれば 409 で撥ね、台帳を書かないこと")
+  void rollbackRejectsAnOffsetThatChangedAfterThePreview() {
+    givenOrder(OrderStatus.COMPLETED);
+    Mockito.when(pointLedgerService.previewRollbackForOrder(ORDER_ID))
+        .thenReturn(new PointRollbackPreview(false, 0, 300));
+
+    assertThatThrownBy(() -> service.rollback(STORE_ID, ORDER_ID, VERSION, command(), ACTOR_ID))
+        .isInstanceOf(ConflictException.class)
+        .isNotInstanceOf(PreconditionFailedException.class);
+    Mockito.verify(pointLedgerService, Mockito.never())
+        .rollbackForOrder(Mockito.any(), Mockito.any(), Mockito.anyLong(), Mockito.anyInt());
+  }
+
+  @Test
+  @DisplayName("巻き戻し済みの受注への巻き戻しは 409 で撥ねること")
+  void rollbackOfARolledBackOrderIsAConflict() {
+    givenOrder(OrderStatus.COMPLETED);
+    Mockito.when(pointLedgerService.isRolledBack(ORDER_ID)).thenReturn(true);
+
+    assertThatThrownBy(() -> service.rollback(STORE_ID, ORDER_ID, VERSION, command(), ACTOR_ID))
+        .isInstanceOf(ConflictException.class)
+        .hasMessage("この受注のポイントは既に巻き戻されています");
   }
 
   @Test
@@ -119,7 +163,7 @@ class OrderPointRollbackServiceTest {
     Mockito.when(orderRepository.findByIdAndStoreIdForUpdate(ORDER_ID, STORE_ID))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.rollback(STORE_ID, ORDER_ID, command(), ACTOR_ID))
+    assertThatThrownBy(() -> service.rollback(STORE_ID, ORDER_ID, VERSION, command(), ACTOR_ID))
         .isInstanceOf(NotFoundException.class);
     Mockito.verifyNoInteractions(pointLedgerService);
   }
@@ -168,7 +212,9 @@ class OrderPointRollbackServiceTest {
         .thenReturn(List.of(active));
 
     assertThat(service.preview(STORE_ID, ORDER_ID))
-        .isEqualTo(new OrderPointRollbackPreview(false, MEMBER_CODE, 120, 300, 0, 300, 300, null));
+        .isEqualTo(
+            new OrderPointRollbackPreview(
+                false, MEMBER_CODE, 120, 300, 0, 300, 300, null, VERSION));
   }
 
   @Test
@@ -187,7 +233,7 @@ class OrderPointRollbackServiceTest {
         .thenReturn(List.of(invalidated));
 
     assertThat(service.preview(STORE_ID, ORDER_ID))
-        .isEqualTo(new OrderPointRollbackPreview(true, null, 0, 0, 0, 0, 0, null));
+        .isEqualTo(new OrderPointRollbackPreview(true, null, 0, 0, 0, 0, 0, null, VERSION));
   }
 
   private void givenOrder(OrderStatus status) {
@@ -195,6 +241,7 @@ class OrderPointRollbackServiceTest {
         Order.builder().businessDate(LocalDate.parse("2026-08-28")).status(status).build();
     order.setId(ORDER_ID);
     order.setStoreId(STORE_ID);
+    ReflectionTestUtils.setField(order, "version", VERSION);
     Mockito.when(orderRepository.findByIdAndStoreIdForUpdate(ORDER_ID, STORE_ID))
         .thenReturn(Optional.of(order));
   }
@@ -207,6 +254,7 @@ class OrderPointRollbackServiceTest {
             .build();
     order.setId(ORDER_ID);
     order.setStoreId(STORE_ID);
+    ReflectionTestUtils.setField(order, "version", VERSION);
     return order;
   }
 
@@ -216,6 +264,6 @@ class OrderPointRollbackServiceTest {
   }
 
   private static OrderPointRollbackCommand command() {
-    return new OrderPointRollbackCommand(0, 0, REASON);
+    return new OrderPointRollbackCommand(0, REASON);
   }
 }

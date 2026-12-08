@@ -82,7 +82,7 @@ class OrderAuditIntegrationTest {
   @Test
   void cancellationAndItsAuditCommitTogetherWithDatabaseVersions() {
     var id = createOrder();
-    service.cancel(STORE_ID, id, CANCELLATION_REASON, ACTOR_ID);
+    service.cancel(STORE_ID, id, 0L, CANCELLATION_REASON, ACTOR_ID);
 
     assertThat(status(id)).isEqualTo("CANCELLED");
     assertThat(auditCount(id)).isEqualTo(1);
@@ -104,7 +104,7 @@ class OrderAuditIntegrationTest {
                 String.class,
                 id))
         .isEqualTo("1");
-    assertThatThrownBy(() -> service.cancel(STORE_ID, id, CANCELLATION_REASON, ACTOR_ID))
+    assertThatThrownBy(() -> service.cancel(STORE_ID, id, 1L, CANCELLATION_REASON, ACTOR_ID))
         .isInstanceOf(RuntimeException.class);
     assertThat(auditCount(id)).isEqualTo(1);
   }
@@ -115,7 +115,7 @@ class OrderAuditIntegrationTest {
     jdbc.execute(
         "alter table t_audit_events add constraint ck_audit_test_reject check (action <> 'ORDER_CANCELLED') not valid");
     try {
-      assertThatThrownBy(() -> service.cancel(STORE_ID, id, CANCELLATION_REASON, ACTOR_ID))
+      assertThatThrownBy(() -> service.cancel(STORE_ID, id, 0L, CANCELLATION_REASON, ACTOR_ID))
           .isInstanceOf(RuntimeException.class);
       assertThat(status(id)).isEqualTo("CONFIRMED");
       assertThat(auditCount(id)).isZero();
@@ -133,7 +133,7 @@ class OrderAuditIntegrationTest {
             () ->
                 transactions.executeWithoutResult(
                     transaction -> {
-                      service.cancel(STORE_ID, id, CANCELLATION_REASON, ACTOR_ID);
+                      service.cancel(STORE_ID, id, 0L, CANCELLATION_REASON, ACTOR_ID);
                       assertThat(auditCount(id)).isEqualTo(1);
                       throw new IllegalStateException("同じ業務取引の後続失敗");
                     }))

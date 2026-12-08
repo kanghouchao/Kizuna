@@ -62,8 +62,7 @@ public class OrderSpecialServices implements SpecialServiceRejectionHandler {
                             return snapshot(
                                 catalog.current(storeId, cast, id), cast, "ACCEPTED_TERMS");
                           } catch (NotFoundException | ServiceException ex) {
-                            if (confirmedInput)
-                              throw new OrderConfirmationConflict("confirmation_token");
+                            if (confirmedInput) throw new OrderConfirmationConflict();
                             throw ex;
                           }
                         }))

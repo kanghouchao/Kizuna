@@ -22,7 +22,6 @@ import com.kizuna.member.application.MemberLookupService;
 import com.kizuna.order.domain.OrderApplicationRepository;
 import com.kizuna.order.domain.OrderFeeLineKind;
 import com.kizuna.order.domain.OrderRepository;
-import com.kizuna.order.domain.OrderVersionConflictException;
 import com.kizuna.order.infrastructure.ReceiptTokenGenerator;
 import com.kizuna.point.application.PointLedgerService;
 import com.kizuna.service.application.OrderServiceCatalog;
@@ -30,6 +29,7 @@ import com.kizuna.service.application.OrderServiceTerms;
 import com.kizuna.settings.application.BusinessDateService;
 import com.kizuna.shared.config.AppProperties;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
 import com.kizuna.shared.persistence.Timestamps;
@@ -204,7 +204,7 @@ class OrderCustomerLockOrderIntegrationTest {
     var selection = new CustomerSelection(CustomerSelection.Mode.EXISTING, reselected, null);
 
     Future<?> update =
-        executor.submit(() -> orders.update(storeId, order, update(selection), actorId, true));
+        executor.submit(() -> orders.update(storeId, order, 0L, update(selection), actorId, true));
 
     assertThat(awaitBlockedStatements(1)).singleElement().asString().contains("t_customers");
     jdbc.queryForObject(
@@ -235,7 +235,7 @@ class OrderCustomerLockOrderIntegrationTest {
 
     assertThatThrownBy(() -> completion.get(10, TimeUnit.SECONDS))
         .isInstanceOf(ExecutionException.class)
-        .hasCauseInstanceOf(OrderVersionConflictException.class);
+        .hasCauseInstanceOf(PreconditionFailedException.class);
     assertThat(status(order)).isEqualTo("CONFIRMED");
   }
 
@@ -292,7 +292,7 @@ class OrderCustomerLockOrderIntegrationTest {
     merge.get(10, TimeUnit.SECONDS);
     assertThatThrownBy(() -> completion.get(10, TimeUnit.SECONDS))
         .isInstanceOf(ExecutionException.class)
-        .hasCauseInstanceOf(OrderVersionConflictException.class);
+        .hasCauseInstanceOf(PreconditionFailedException.class);
     assertThat(status(order)).isEqualTo("CONFIRMED");
     assertThat(
             jdbc.queryForObject(
@@ -517,9 +517,9 @@ class OrderCustomerLockOrderIntegrationTest {
       case CREATE -> () -> orders.create(storeId, create, actorId, true);
       case CREATE_PREVIEW -> () -> orders.previewCreate(storeId, create, actorId, true);
       case CONFIRMATION ->
-          () -> orders.confirmApplication(storeId, application, confirmation, actorId, true);
+          () -> orders.confirmApplication(storeId, application, 0L, confirmation, actorId, true);
       case CONFIRMATION_PREVIEW ->
-          () -> orders.previewConfirmation(storeId, application, confirmation, actorId, true);
+          () -> orders.previewConfirmation(storeId, application, 0L, confirmation, actorId, true);
     };
   }
 
@@ -544,9 +544,9 @@ class OrderCustomerLockOrderIntegrationTest {
   }
 
   private Object run(ExistingOrderPath path, String order) {
+    long version = 0L;
     var completion =
         new OrderCompletionCommand(
-            0L,
             List.of(
                 new OrderFeeLineInput(
                     null, OrderFeeLineKind.CREDIT_SURCHARGE, "会計", 100, null, null, null, null)),
@@ -554,17 +554,18 @@ class OrderCustomerLockOrderIntegrationTest {
             null);
     var update = update(null);
     return switch (path) {
-      case UPDATE -> orders.update(storeId, order, update, actorId, true);
-      case UPDATE_PREVIEW -> orders.previewUpdate(storeId, order, update, actorId, true);
-      case COMPLETION -> orders.complete(storeId, order, completion, actorId);
-      case COMPLETION_PREVIEW -> orders.completionPreview(storeId, order, completion, actorId);
+      case UPDATE -> orders.update(storeId, order, version, update, actorId, true);
+      case UPDATE_PREVIEW -> orders.previewUpdate(storeId, order, version, update, actorId, true);
+      case COMPLETION -> orders.complete(storeId, order, version, completion, actorId);
+      case COMPLETION_PREVIEW ->
+          orders.completionPreview(storeId, order, version, completion, actorId);
     };
   }
 
   private static OrderUpdateCommand update(CustomerSelection selection) {
     return new OrderUpdateCommand(
-        null, null, null, 0L, null, null, null, null, null, null, null, null, null, null, null,
-        null, null, null, selection, null, null);
+        null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+        null, null, selection, null, null);
   }
 
   private MergeExecution mergeExecution(String surviving, String merged) {

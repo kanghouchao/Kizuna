@@ -20,6 +20,125 @@ jest.mock('@/shared/api/client', () => ({
 
 const mockedGet = apiClient.get as jest.Mock;
 const mockedPost = apiClient.post as jest.Mock;
+const mockedPut = apiClient.put as jest.Mock;
+
+/**
+ * 版を照合する書き込みは、URL が指す資源の版を If-Match で送り、本文には載せない。本文に残すと
+ * サーバは未知の項目として 400 を返す。
+ */
+describe('版を照合する書き込み', () => {
+  const versioned: [string, () => Promise<unknown>, jest.Mock, string, unknown][] = [
+    ['update', () => orderApi.update('o1', 7, { pax: 3 }), mockedPut, '/orders/o1', { pax: 3 }],
+    [
+      'previewUpdate',
+      () => orderApi.previewUpdate('o1', 7, { pax: 3 }),
+      mockedPost,
+      '/orders/o1/preview',
+      { pax: 3 },
+    ],
+    [
+      'complete',
+      () => orderApi.complete('o1', 7, { fee_lines: [] }),
+      mockedPost,
+      '/orders/o1/completion',
+      { fee_lines: [] },
+    ],
+    [
+      'completionPreview',
+      () => orderApi.completionPreview('o1', 7, { fee_lines: [] }),
+      mockedPost,
+      '/orders/o1/completion-preview',
+      { fee_lines: [] },
+    ],
+    [
+      'correct',
+      () => orderApi.correct('o1', 7, { reason: 'r', fee_lines: [] }),
+      mockedPost,
+      '/orders/o1/corrections',
+      { reason: 'r', fee_lines: [] },
+    ],
+    [
+      'previewCorrection',
+      () => orderApi.previewCorrection('o1', 7, { reason: 'r', fee_lines: [] }),
+      mockedPost,
+      '/orders/o1/correction-preview',
+      { reason: 'r', fee_lines: [] },
+    ],
+    [
+      'invalidateCompletion',
+      () => orderApi.invalidateCompletion('o1', 7, '未提供'),
+      mockedPost,
+      '/orders/o1/completion-invalidation',
+      { reason: '未提供' },
+    ],
+    [
+      'start',
+      () => orderApi.start('o1', 7, '到着'),
+      mockedPost,
+      '/orders/o1/start',
+      { reason: '到着' },
+    ],
+    [
+      'cancel',
+      () => orderApi.cancel('o1', 7, { reason: '客都合' }),
+      mockedPost,
+      '/orders/o1/cancellation',
+      { reason: '客都合' },
+    ],
+    [
+      'pointRollback',
+      () => orderApi.pointRollback('o1', 7, { reason: '誤付与', expected_offset_amount: 0 }),
+      mockedPost,
+      '/orders/o1/point-rollback',
+      { reason: '誤付与', expected_offset_amount: 0 },
+    ],
+    [
+      'invalidateAttribution',
+      () => orderApi.invalidateAttribution('o1', 7, { attribution_id: 501, reason: '取り違え' }),
+      mockedPost,
+      '/orders/o1/attribution/invalidation',
+      { attribution_id: 501, reason: '取り違え' },
+    ],
+    [
+      'orderApplicationApi.previewConfirmation',
+      () =>
+        orderApplicationApi.previewConfirmation('a1', 7, {
+          course_id: 'c1',
+          business_date: '2026-08-20',
+        }),
+      mockedPost,
+      '/order-applications/a1/confirmation-preview',
+      { course_id: 'c1', business_date: '2026-08-20' },
+    ],
+    [
+      'orderApplicationApi.confirm',
+      () => orderApplicationApi.confirm('a1', 7, { course_id: 'c1', business_date: '2026-08-20' }),
+      mockedPost,
+      '/order-applications/a1/confirmation',
+      { course_id: 'c1', business_date: '2026-08-20' },
+    ],
+    [
+      'orderApplicationApi.decline',
+      () => orderApplicationApi.decline('a1', 7, { reason: '満席' }),
+      mockedPost,
+      '/order-applications/a1/refusal',
+      { reason: '満席' },
+    ],
+    [
+      'memberOrderApplicationApi.withdraw',
+      () => memberOrderApplicationApi.withdraw('a1', 7),
+      mockedPost,
+      '/me/order-applications/a1/withdrawal',
+      undefined,
+    ],
+  ];
+
+  it.each(versioned)('%s は版を If-Match で送る', async (_name, call, method, url, body) => {
+    jest.clearAllMocks();
+    await call();
+    expect(method).toHaveBeenCalledWith(url, body, { headers: { 'If-Match': '"7"' } });
+  });
+});
 
 describe('orderApi', () => {
   it('list は /orders を GET し、Spring Page を PageResult へ正規化する', async () => {
@@ -84,18 +203,15 @@ describe('orderApi', () => {
       headers: { 'X-Store-ID': '2' },
     });
   });
-  it('update は受注を PUT する', async () => {
-    expect(await orderApi.update('o1', { expected_version: 0, pax: 3 })).toEqual({
+  it('update は受注を PUT し、応答の受注を返す', async () => {
+    expect(await orderApi.update('o1', 0, { pax: 3 })).toEqual({
       ok: true,
       url: '/orders/o1',
     });
   });
   it('cancel は取消の子リソースを POST し、本体を返さない', async () => {
     // 応答は 204。呼出側は一覧を取り直すだけで結果を読まない
-    await expect(orderApi.cancel('o1', { reason: '客都合' })).resolves.toBeUndefined();
-    expect(mockedPost).toHaveBeenLastCalledWith('/orders/o1/cancellation', {
-      reason: '客都合',
-    });
+    await expect(orderApi.cancel('o1', 3, { reason: '客都合' })).resolves.toBeUndefined();
   });
   it('listWorkQueue は群読み口を GET し、ページを正規化する', async () => {
     mockedGet.mockResolvedValueOnce({
@@ -163,17 +279,12 @@ describe('orderApi', () => {
       url: '/orders/o1/attribution',
     });
   });
-  it('invalidateAttribution は理由を添えて無効化の子リソースを POST する', async () => {
-    // 理由はこの訂正の唯一の根拠。省略できる形にすると、後から誰の来店が消えたのか辿れなくなる
+  it('invalidateAttribution は無効化の子リソースを POST し、訂正後の現況を返す', async () => {
     expect(
-      await orderApi.invalidateAttribution('o1', { attribution_id: 501, reason: '取り違え' })
+      await orderApi.invalidateAttribution('o1', 2, { attribution_id: 501, reason: '取り違え' })
     ).toEqual({
       ok: true,
       url: '/orders/o1/attribution/invalidation',
-    });
-    expect(apiClient.post).toHaveBeenCalledWith('/orders/o1/attribution/invalidation', {
-      attribution_id: 501,
-      reason: '取り違え',
     });
   });
   it('reissueReceiptToken は伝票トークンの子リソースを POST する', async () => {
@@ -202,7 +313,7 @@ describe('orderApplicationApi', () => {
   });
   it('confirm は確定の子リソースへ確定内容を POST し、生成された受注を返す', async () => {
     expect(
-      await orderApplicationApi.confirm('a1', {
+      await orderApplicationApi.confirm('a1', 4, {
         course_id: 'course-1',
         business_date: '2026-08-20',
         pax: 2,
@@ -211,18 +322,9 @@ describe('orderApplicationApi', () => {
       ok: true,
       url: '/order-applications/a1/confirmation',
     });
-    expect(mockedPost).toHaveBeenLastCalledWith('/order-applications/a1/confirmation', {
-      course_id: 'course-1',
-      business_date: '2026-08-20',
-      pax: 2,
-    });
   });
   it('decline は謝絶の子リソースへ理由を POST し、本体を返さない', async () => {
-    // 理由は謝絶の唯一の根拠。省略できる形にすると、後から経緯を辿れなくなる
-    await expect(orderApplicationApi.decline('a1', { reason: '満席' })).resolves.toBeUndefined();
-    expect(mockedPost).toHaveBeenLastCalledWith('/order-applications/a1/refusal', {
-      reason: '満席',
-    });
+    await expect(orderApplicationApi.decline('a1', 4, { reason: '満席' })).resolves.toBeUndefined();
   });
 });
 
@@ -252,7 +354,7 @@ describe('memberOrderApplicationApi', () => {
     });
   });
   it('withdraw は取り下げの子リソースを POST する', async () => {
-    expect(await memberOrderApplicationApi.withdraw('a1')).toEqual({
+    expect(await memberOrderApplicationApi.withdraw('a1', 1)).toEqual({
       ok: true,
       url: '/me/order-applications/a1/withdrawal',
     });
@@ -305,12 +407,12 @@ describe('memberReceiptApi', () => {
 describe('識別子を欠いた orderApi / orderApplicationApi / memberOrderApplicationApi', () => {
   const calls: [string, () => Promise<unknown>, string][] = [
     ['get', () => orderApi.get(undefined), '受注'],
-    ['update', () => orderApi.update(undefined, { expected_version: 0 }), '受注'],
-    ['cancel', () => orderApi.cancel(undefined, { reason: 'r' }), '受注'],
+    ['update', () => orderApi.update(undefined, 0, {}), '受注'],
+    ['cancel', () => orderApi.cancel(undefined, 0, { reason: 'r' }), '受注'],
     [
       'orderApplicationApi.confirm',
       () =>
-        orderApplicationApi.confirm(undefined, {
+        orderApplicationApi.confirm(undefined, 0, {
           course_id: 'course-1',
           business_date: '2026-08-20',
         }),
@@ -318,23 +420,19 @@ describe('識別子を欠いた orderApi / orderApplicationApi / memberOrderAppl
     ],
     [
       'orderApplicationApi.decline',
-      () => orderApplicationApi.decline(undefined, { reason: 'r' }),
+      () => orderApplicationApi.decline(undefined, 0, { reason: 'r' }),
       '予約申請',
     ],
-    [
-      'complete',
-      () => orderApi.complete(undefined, { expected_version: 1, fee_lines: [] }),
-      '受注',
-    ],
+    ['complete', () => orderApi.complete(undefined, 1, { fee_lines: [] }), '受注'],
     [
       'completionPreview',
-      () => orderApi.completionPreview(undefined, { expected_version: 0, fee_lines: [] }),
+      () => orderApi.completionPreview(undefined, 0, { fee_lines: [] }),
       '受注',
     ],
     ['attribution', () => orderApi.attribution(undefined), '受注'],
     [
       'invalidateAttribution',
-      () => orderApi.invalidateAttribution(undefined, { attribution_id: 1, reason: 'r' }),
+      () => orderApi.invalidateAttribution(undefined, 0, { attribution_id: 1, reason: 'r' }),
       '受注',
     ],
     ['reissueReceiptToken', () => orderApi.reissueReceiptToken(undefined), '受注'],
@@ -352,7 +450,7 @@ describe('識別子を欠いた orderApi / orderApplicationApi / memberOrderAppl
     ],
     [
       'memberOrderApplicationApi.withdraw',
-      () => memberOrderApplicationApi.withdraw(undefined),
+      () => memberOrderApplicationApi.withdraw(undefined, 0),
       '予約申請',
     ],
   ];

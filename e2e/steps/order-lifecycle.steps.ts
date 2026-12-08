@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { createBdd } from 'playwright-bdd';
 import { APP_URL } from '../base-url';
 import { expectChange } from './change-table';
-import { adjustCustomerPoints, STORE_HEADERS, createCustomer, registerMember, linkMemberToCustomer, cancelOrder, createCast, createCourse, getOrder, loginAsStoreAdmin, loginViaUiAndEnterStore, storeUrl, STORE1_ID } from './store-api';
+import { adjustCustomerPoints, STORE_HEADERS, createCustomer, registerMember, linkMemberToCustomer, cancelOrder, createCast, createCourse, getOrder, ifMatch, loginAsStoreAdmin, loginViaUiAndEnterStore, storeUrl, STORE1_ID } from './store-api';
 
 const { Given, When, Then, After } = createBdd();
 
@@ -378,10 +378,11 @@ Given('3000ポイントを利用した請求7000円の完了受注がある', as
   expect(created.status()).toBe(201);
   createdOrderId = (await created.json()).id;
   const order = await getOrder(request, token, storeId, createdOrderId);
-  const completion = { expected_version: order.version, fee_lines: [{ kind: 'DISCOUNT', name: '割引', amount: 2000 }], use_points: 3000 };
-  const completionPreview = await request.post(`/api/orders/${createdOrderId}/completion-preview`, { headers, data: completion });
+  const completion = { fee_lines: [{ kind: 'DISCOUNT', name: '割引', amount: 2000 }], use_points: 3000 };
+  const versioned = { ...headers, ...ifMatch(order.version) };
+  const completionPreview = await request.post(`/api/orders/${createdOrderId}/completion-preview`, { headers: versioned, data: completion });
   expect(completionPreview.status()).toBe(200);
-  const completed = await request.post(`/api/orders/${createdOrderId}/completion`, { headers, data: { ...completion, confirmation_token: (await completionPreview.json()).confirmation_token } });
+  const completed = await request.post(`/api/orders/${createdOrderId}/completion`, { headers: versioned, data: { ...completion, confirmation_token: (await completionPreview.json()).confirmation_token } });
   expect(completed.status()).toBe(200);
 });
 

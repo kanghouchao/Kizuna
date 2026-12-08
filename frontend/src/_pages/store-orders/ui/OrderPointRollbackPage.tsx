@@ -14,11 +14,10 @@ import { useForm } from 'react-hook-form';
 import { OrderPointRollbackResult, orderApi } from '@/entities/order';
 import {
   getApiErrorMessage,
-  isConflict,
   isForbidden,
   storePath,
   useResource,
-  useWrite,
+  useVersionedWrite,
 } from '@/shared/lib';
 import { notify } from '@/shared/notify';
 import {
@@ -93,36 +92,41 @@ function RollbackPage({ orderId }: { orderId: string }) {
   const form = useForm<RollbackFormValues>({ defaultValues: { reason: '' } });
   const [confirmationOpen, setConfirmationOpen] = useState(false);
   const [confirmation, setConfirmation] = useState<RollbackFormValues | null>(null);
-  const { busy, write } = useWrite();
+  const writer = useVersionedWrite(reload);
+  const { busy } = writer;
   const [result, setResult] = useState<OrderPointRollbackResult | null>(null);
   const order = data && !data.denied ? data.order : null;
   const preview = data && !data.denied ? data.preview : null;
   const history = result ?? preview?.rollback;
-  const submit = () => {
+  // 版の競合（412）も相殺額の変化・巻き戻し済み（409）も、下見を取り直して新しい金額を確かめさせる。
+  // 取り直しは理由の欄を播き直さないので、書いた理由は残る
+  const submit = async () => {
     if (!confirmation || !preview) return;
     const request = {
       reason: confirmation.reason.trim(),
-      expected_total_fee: preview.current_total_fee,
       expected_offset_amount: preview.offset_amount,
     };
     setConfirmationOpen(false);
-    return write(() => orderApi.pointRollback(orderId, request), {
-      success: 'ポイントを巻き戻しました',
-      failure: error => {
-        if (isForbidden(error)) return;
-        if (isConflict(error))
-          notify.warning(getApiErrorMessage(error, '内容が変わりました。再確認してください'));
-        else notify.error(getApiErrorMessage(error, 'ポイントの巻き戻しに失敗しました'));
-      },
-      onSuccess: response => {
-        setResult(response);
-        return reload();
-      },
-      onFailure: error => {
-        if (isForbidden(error)) return setAllowed(false);
-        if (isConflict(error)) return reload();
-      },
-    });
+    const outcome = await writer.write(
+      () => orderApi.pointRollback(orderId, preview.version, request),
+      {
+        success: 'ポイントを巻き戻しました',
+        failure: (error, kind) => {
+          if (kind === 'forbidden') return;
+          if (kind === 'conflict')
+            notify.warning(getApiErrorMessage(error, '内容が変わりました。再確認してください'));
+          else notify.error(getApiErrorMessage(error, 'ポイントの巻き戻しに失敗しました'));
+        },
+        onSuccess: response => {
+          setResult(response);
+          return writer.reload();
+        },
+        onFailure: (_error, kind) => {
+          if (kind === 'forbidden') setAllowed(false);
+        },
+      }
+    );
+    if (outcome === 'conflict') await writer.reload();
   };
 
   if (!allowed || data?.denied)
@@ -261,7 +265,7 @@ function RollbackPage({ orderId }: { orderId: string }) {
                     消費済みの付与は取り戻せません。誤った会員への帰属は会員帰属の訂正で扱います。
                   </p>
                   <div className="flex justify-end">
-                    <Button type="submit" disabled={busy}>
+                    <Button type="submit" disabled={busy || writer.conflict}>
                       {busy ? '巻き戻し中...' : '巻き戻す'}
                     </Button>
                   </div>

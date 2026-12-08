@@ -5,7 +5,8 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { CircleCheckIcon } from 'lucide-react';
 import { OrderApplicationRow, orderApplicationApi } from '@/entities/order';
-import { requireId, useWrite } from '@/shared/lib';
+import { getApiErrorMessage, requireId, useVersionedWrite } from '@/shared/lib';
+import { notify } from '@/shared/notify';
 import {
   Badge,
   Button,
@@ -25,6 +26,8 @@ interface OrderApplicationCardProps {
   application: OrderApplicationRow;
   /** 謝絶が終わったとき。この申請はもう受付箱の対象ではないので手元から取り除く。promise を返すと、その完了まで操作を塞ぐ。 */
   onDeclined: (id: string) => unknown;
+  /** 受付箱を取り直す。謝絶が送る版は受付箱の行が運ぶので、版の競合の後はここを通して取り直す。 */
+  onReload: () => Promise<unknown>;
   /** 確定画面の URL。一覧の検索条件を運び、確定画面からの戻り先にする。識別子の無い行では出さない。 */
   confirmHref?: string;
 }
@@ -49,26 +52,36 @@ function CardMeta({ application }: { application: OrderApplicationRow }) {
 export function OrderApplicationCard({
   application,
   onDeclined,
+  onReload,
   confirmHref,
 }: OrderApplicationCardProps) {
-  const { busy, write } = useWrite();
+  const writer = useVersionedWrite(onReload);
+  const { busy } = writer;
   const [declining, setDeclining] = useState(false);
   const declineForm = useForm<{ reason: string }>({ defaultValues: { reason: '' } });
 
-  const decline = (reason: string) =>
-    write(
+  // 版の競合ではすぐに取り直す。取り直しはカードを外さず理由の欄も播き直さないので、書いた理由は残る
+  const decline = async (reason: string) => {
+    const outcome = await writer.write(
       async () => {
         const id = requireId(application.id, '予約申請');
-        await orderApplicationApi.decline(id, { reason });
+        await orderApplicationApi.decline(id, application.version, { reason });
         // 受付箱はカードより長く生きる。反映（onSuccess）に置くと、応答の前にカードが外れたとき呼ばれない
         await onDeclined(id);
       },
       {
         success: '予約申請を謝絶しました',
-        // 失効や処理済みなど、サーバは対処方法を含む文言を返す。汎用文言に潰さない
-        failure: '謝絶に失敗しました',
+        failure: (error, kind) =>
+          kind === 'conflict'
+            ? notify.warning(
+                '予約申請が他の操作で更新されていたため、謝絶していません。最新の内容を読み込みます'
+              )
+            : // 失効や処理済みなど、サーバは対処方法を含む文言を返す。汎用文言に潰さない
+              notify.error(getApiErrorMessage(error, '謝絶に失敗しました')),
       }
     );
+    if (outcome === 'conflict') await writer.reload();
+  };
 
   return (
     <li className="bg-card space-y-3 rounded-lg border p-4 shadow-sm">
@@ -192,7 +205,12 @@ export function OrderApplicationCard({
                 やめる
               </Button>
               {/* 検証では塞がない — 灰色のボタンは何が足りないかを言わない。押せば欄の傍が言う */}
-              <Button type="submit" variant="destructive" size="sm" disabled={busy}>
+              <Button
+                type="submit"
+                variant="destructive"
+                size="sm"
+                disabled={busy || writer.conflict}
+              >
                 謝絶する
               </Button>
             </div>

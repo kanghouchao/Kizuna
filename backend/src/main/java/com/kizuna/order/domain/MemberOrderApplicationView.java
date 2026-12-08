@@ -21,4 +21,6 @@ public interface MemberOrderApplicationView {
   String getCastName();
 
   OrderApplicationStatus getStatus();
+
+  Long getVersion();
 }

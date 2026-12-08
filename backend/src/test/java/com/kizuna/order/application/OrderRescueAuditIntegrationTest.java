@@ -97,7 +97,7 @@ class OrderRescueAuditIntegrationTest {
     var orderId = createOrder();
     var attributionId = createAttribution(orderId);
 
-    attributionService.invalidate(STORE_ID, orderId, attributionId, "理由", ACTOR);
+    attributionService.invalidate(STORE_ID, orderId, attributionId, 0L, "理由", ACTOR);
 
     assertThat(auditValue(attributionId.toString(), "before_values", "version")).isEqualTo("0");
     assertThat(auditValue(attributionId.toString(), "after_values", "version")).isEqualTo("1");
@@ -116,7 +116,7 @@ class OrderRescueAuditIntegrationTest {
           assertThatThrownBy(
                   () ->
                       attributionService.invalidate(
-                          STORE_ID, orderId2, attributionId2, "理由", ACTOR))
+                          STORE_ID, orderId2, attributionId2, 0L, "理由", ACTOR))
               .isInstanceOf(RuntimeException.class);
           assertThat(
                   jdbc.queryForObject(
@@ -132,7 +132,7 @@ class OrderRescueAuditIntegrationTest {
   void reissueRevokesThePreviousTokenAndAuditsTheNewRowAtomically() {
     var orderId = createOrder();
     var attributionId = createAttribution(orderId);
-    attributionService.invalidate(STORE_ID, orderId, attributionId, "理由", ACTOR);
+    attributionService.invalidate(STORE_ID, orderId, attributionId, 0L, "理由", ACTOR);
 
     attributionService.reissueReceiptToken(STORE_ID, orderId, ACTOR);
 
@@ -167,13 +167,12 @@ class OrderRescueAuditIntegrationTest {
           assertThatThrownBy(
                   () ->
                       rollbackService.rollback(
-                          STORE_ID, orderId, new OrderPointRollbackCommand(1000, 0, "理由"), ACTOR))
+                          STORE_ID, orderId, 0L, new OrderPointRollbackCommand(0, "理由"), ACTOR))
               .isInstanceOf(RuntimeException.class);
           assertThat(auditCount(orderId)).isZero();
         });
 
-    rollbackService.rollback(
-        STORE_ID, orderId, new OrderPointRollbackCommand(1000, 0, "理由"), ACTOR);
+    rollbackService.rollback(STORE_ID, orderId, 0L, new OrderPointRollbackCommand(0, "理由"), ACTOR);
 
     assertThat(auditCount(orderId)).isEqualTo(1);
     assertThat(auditValue(orderId, "source_id")).isEqualTo("77");

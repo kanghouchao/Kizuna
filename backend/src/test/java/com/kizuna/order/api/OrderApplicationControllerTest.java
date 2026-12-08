@@ -22,6 +22,7 @@ import com.kizuna.order.api.dto.OrderMapperImpl;
 import com.kizuna.order.application.GuestOrderApplicationCommand;
 import com.kizuna.order.application.GuestOrderApplicationReceipt;
 import com.kizuna.order.application.GuestOrderApplicationService;
+import com.kizuna.order.application.OrderApplicationDetail;
 import com.kizuna.order.application.OrderApplicationItem;
 import com.kizuna.order.application.OrderDetail;
 import com.kizuna.order.application.OrderPreview;
@@ -127,7 +128,7 @@ class OrderApplicationControllerTest {
   @DisplayName("受注管理権限があれば申請を確定・謝絶でき、確定は生成した受注を 201 で返すこと")
   void confirmAndDeclineAreAllowedForOrderManage() throws Exception {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
-    when(orderService.confirmApplication(any(), any(), any(), anyLong(), anyBoolean()))
+    when(orderService.confirmApplication(any(), any(), anyLong(), any(), anyLong(), anyBoolean()))
         .thenReturn(confirmedOrder());
 
     mockMvc
@@ -141,6 +142,38 @@ class OrderApplicationControllerTest {
             storePost("/order-applications/a1/refusal", "{\"reason\": \"満席\"}")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isNoContent());
+    verify(orderService).declineApplication(STORE_ID, "a1", 4L, "満席", USER_ID);
+  }
+
+  @Test
+  @DisplayName("申請の確定・試算・謝絶は If-Match が無ければ 428 で撥ね、サービスへ届かないこと")
+  void applicationWritesWithoutIfMatchArePreconditionRequired() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    for (var request :
+        List.of(
+            bareStorePost("/order-applications/a1/confirmation", CONFIRMATION_BODY),
+            bareStorePost("/order-applications/a1/confirmation-preview", CONFIRMATION_BODY),
+            bareStorePost("/order-applications/a1/refusal", "{\"reason\": \"満席\"}"))) {
+      mockMvc
+          .perform(request.with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
+          .andExpect(status().isPreconditionRequired());
+    }
+    verifyNoInteractions(orderService);
+  }
+
+  @Test
+  @DisplayName("申請の詳細は確定・謝絶で送り返す版を返すこと")
+  void applicationDetailCarriesTheVersion() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    when(orderQueryService.applicationDetail(STORE_ID, "a1"))
+        .thenReturn(
+            new OrderApplicationDetail(
+                pendingApplication(), null, List.of(), List.of(), null, null));
+
+    mockMvc
+        .perform(storeGet("/order-applications/a1").with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.version").value(4));
   }
 
   @Test
@@ -223,10 +256,10 @@ class OrderApplicationControllerTest {
   @DisplayName("顧客管理権限が無い実行者の確定・試算は、顧客管理権限なしとして service へ渡ること")
   void confirmationAndPreviewPassNoCustomerManagementWithoutThePermission() throws Exception {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
-    when(orderService.confirmApplication(any(), any(), any(), anyLong(), anyBoolean()))
+    when(orderService.confirmApplication(any(), any(), anyLong(), any(), anyLong(), anyBoolean()))
         .thenReturn(confirmedOrder());
 
-    when(orderService.previewConfirmation(any(), any(), any(), anyLong(), anyBoolean()))
+    when(orderService.previewConfirmation(any(), any(), anyLong(), any(), anyLong(), anyBoolean()))
         .thenReturn(emptyPreview());
 
     mockMvc
@@ -240,18 +273,18 @@ class OrderApplicationControllerTest {
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isOk());
 
-    verify(orderService).confirmApplication(any(), eq("a1"), any(), anyLong(), eq(false));
-    verify(orderService).previewConfirmation(any(), eq("a1"), any(), anyLong(), eq(false));
+    verify(orderService).confirmApplication(any(), eq("a1"), eq(4L), any(), anyLong(), eq(false));
+    verify(orderService).previewConfirmation(any(), eq("a1"), eq(4L), any(), anyLong(), eq(false));
   }
 
   @Test
   @DisplayName("顧客管理権限がある実行者の確定・試算は、顧客管理権限ありとして service へ渡ること")
   void confirmationAndPreviewPassCustomerManagementWithThePermission() throws Exception {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
-    when(orderService.confirmApplication(any(), any(), any(), anyLong(), anyBoolean()))
+    when(orderService.confirmApplication(any(), any(), anyLong(), any(), anyLong(), anyBoolean()))
         .thenReturn(confirmedOrder());
 
-    when(orderService.previewConfirmation(any(), any(), any(), anyLong(), anyBoolean()))
+    when(orderService.previewConfirmation(any(), any(), anyLong(), any(), anyLong(), anyBoolean()))
         .thenReturn(emptyPreview());
 
     mockMvc
@@ -265,8 +298,8 @@ class OrderApplicationControllerTest {
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE", "PERM_CUSTOMER_MANAGE")))
         .andExpect(status().isOk());
 
-    verify(orderService).confirmApplication(any(), eq("a1"), any(), anyLong(), eq(true));
-    verify(orderService).previewConfirmation(any(), eq("a1"), any(), anyLong(), eq(true));
+    verify(orderService).confirmApplication(any(), eq("a1"), eq(4L), any(), anyLong(), eq(true));
+    verify(orderService).previewConfirmation(any(), eq("a1"), eq(4L), any(), anyLong(), eq(true));
   }
 
   @Test
@@ -276,7 +309,7 @@ class OrderApplicationControllerTest {
     // 保証できない（勝者が先に commit すれば敗者は素直に再利用の枝へ落ちる）ため、取り直しの
     // 配線そのものは決定的なこの単体テストが受け持つ。
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
-    when(orderService.confirmApplication(any(), any(), any(), anyLong(), anyBoolean()))
+    when(orderService.confirmApplication(any(), any(), anyLong(), any(), anyLong(), anyBoolean()))
         .thenThrow(new MemberCustomerConflictException())
         .thenReturn(confirmedOrder());
 
@@ -286,27 +319,29 @@ class OrderApplicationControllerTest {
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isCreated());
 
-    verify(orderService, times(2)).confirmApplication(any(), any(), any(), anyLong(), anyBoolean());
+    verify(orderService, times(2))
+        .confirmApplication(any(), any(), anyLong(), any(), anyLong(), anyBoolean());
   }
 
   @Test
   void confirmationReturnsConflictAfterOneRetry() throws Exception {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
-    when(orderService.confirmApplication(any(), any(), any(), anyLong(), anyBoolean()))
+    when(orderService.confirmApplication(any(), any(), anyLong(), any(), anyLong(), anyBoolean()))
         .thenThrow(new MemberCustomerConflictException());
     mockMvc
         .perform(
             storePost("/order-applications/a1/confirmation", CONFIRMATION_BODY)
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isConflict());
-    verify(orderService, times(2)).confirmApplication(any(), any(), any(), anyLong(), anyBoolean());
+    verify(orderService, times(2))
+        .confirmApplication(any(), any(), anyLong(), any(), anyLong(), anyBoolean());
   }
 
   @Test
   @DisplayName("関連以外の整合性違反では確定を取り直さないこと")
   void confirmationDoesNotRetryOnOtherIntegrityViolations() throws Exception {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
-    when(orderService.confirmApplication(any(), any(), any(), anyLong(), anyBoolean()))
+    when(orderService.confirmApplication(any(), any(), anyLong(), any(), anyLong(), anyBoolean()))
         .thenThrow(integrityViolation("uq_t_users_email"));
 
     // 写像を持たない違反は実装欠陥として全域ハンドラの分類（一意違反 = 409）へ落とす
@@ -316,7 +351,8 @@ class OrderApplicationControllerTest {
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isConflict());
 
-    verify(orderService, times(1)).confirmApplication(any(), any(), any(), anyLong(), anyBoolean());
+    verify(orderService, times(1))
+        .confirmApplication(any(), any(), anyLong(), any(), anyLong(), anyBoolean());
   }
 
   @Test
@@ -360,6 +396,7 @@ class OrderApplicationControllerTest {
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.content[0].id").value("a1"))
+        .andExpect(jsonPath("$.content[0].version").value(4))
         .andExpect(jsonPath("$.content[0].total_fee").doesNotExist());
   }
 
@@ -495,12 +532,21 @@ class OrderApplicationControllerTest {
                 switch (invocation.getMethod().getName()) {
                   case "getId" -> "a1";
                   case "getStatus" -> OrderApplicationStatus.PENDING;
+                  case "getVersion" -> 4L;
                   default -> RETURNS_DEFAULTS.answer(invocation);
                 });
     return new OrderApplicationItem(view, false);
   }
 
+  /** 申請への書き込みには、画面と同じく読んだ版（4）を {@code If-Match} で添える。 */
   private MockHttpServletRequestBuilder storePost(String path, String body) {
+    var request = bareStorePost(path, body);
+    return path.matches("/order-applications/a1/(confirmation|confirmation-preview|refusal)")
+        ? request.header("If-Match", "\"4\"")
+        : request;
+  }
+
+  private MockHttpServletRequestBuilder bareStorePost(String path, String body) {
     return post(path)
         .header("X-Store-ID", STORE_ID.toString())
         .contentType(MediaType.APPLICATION_JSON)

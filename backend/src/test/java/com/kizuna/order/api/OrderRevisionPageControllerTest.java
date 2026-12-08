@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -38,6 +40,7 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -170,5 +173,25 @@ class OrderRevisionPageControllerTest {
                 .header("X-Store-ID", "1")
                 .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE", "PERM_ORDER_CORRECT")))
         .andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void startTakesTheVersionFromIfMatchAlone() throws Exception {
+    mvc.perform(
+            post("/orders/o1/start")
+                .header("X-Store-ID", "1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"開始\"}")
+                .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
+        .andExpect(status().isPreconditionRequired());
+    mvc.perform(
+            post("/orders/o1/start")
+                .header("X-Store-ID", "1")
+                .header("If-Match", "\"4\"")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"expected_version\":4,\"reason\":\"開始\"}")
+                .with(jwtUser(USER_ID, "PERM_ORDER_MANAGE")))
+        .andExpect(status().isBadRequest());
+    verifyNoInteractions(orders);
   }
 }

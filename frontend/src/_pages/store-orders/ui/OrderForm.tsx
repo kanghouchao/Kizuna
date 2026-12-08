@@ -41,6 +41,7 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
+  VersionConflictNotice,
 } from '@/shared/ui';
 
 // Web 申請の群は予約申請の確定だけが名乗る値なので選択肢に出さない（後端も拒否する）。
@@ -82,9 +83,13 @@ interface OrderFormProps {
    * 確定前に申請だけを書き換える口は無い — 原文を直せると「不変のまま対照できる」が成り立たない（ADR 0017）。
    */
   confirming?: { application: OrderApplicationDetail; backHref: string };
+  /** 送信を止める（版の競合の後、取り直し終えるまで）。 */
+  blocked?: boolean;
+  /** 渡すと、送った版が古いことを送信のそばに述べ、最新を読み込む口を出す。 */
+  onLoadLatest?: () => void;
 }
 
-export function OrderForm({ onSubmit, busy, confirming }: OrderFormProps) {
+export function OrderForm({ onSubmit, busy, confirming, blocked, onLoadLatest }: OrderFormProps) {
   const router = useRouter();
   const application = confirming?.application;
   const form = useForm<OrderFormData & FeePreviewValues>({
@@ -322,6 +327,11 @@ export function OrderForm({ onSubmit, busy, confirming }: OrderFormProps) {
           </div>
         </OrderEditorSection>
 
+        {onLoadLatest && (
+          <div className="border-t px-6 pt-6">
+            <VersionConflictNotice busy={!!busy} onLoad={onLoadLatest} />
+          </div>
+        )}
         <div className="flex items-center justify-between gap-6 rounded-b-xl border-t bg-card p-6">
           <p className="text-sm text-muted-foreground">
             {confirming ? '確定' : '登録'}前に料金・報酬を確認できます。
@@ -337,7 +347,7 @@ export function OrderForm({ onSubmit, busy, confirming }: OrderFormProps) {
               </Button>
             )}
             {/* 検証では塞がない — 灰色のボタンは何が足りないかを言わない。押せば欄の傍が言う */}
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy || blocked}>
               {confirming ? (busy ? '確定中...' : '確定する') : busy ? '登録中...' : '登録する'}
             </Button>
           </div>
