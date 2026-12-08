@@ -40,6 +40,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.boot.WebApplicationType;
@@ -63,6 +64,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import tools.jackson.databind.DeserializationFeature;
@@ -194,8 +196,7 @@ class SurveyIntegrationTest {
             + draft.get("survey_id").asString()
             + "/revisions/"
             + draft.get("id").asString();
-    var opened =
-        send(base + "/openings", "{\"version\":0,\"reason\":\"確認\",\"dedupe_key\":\"open\"}", 200);
+    var opened = send(base + "/openings", 0, "{\"reason\":\"確認\",\"dedupe_key\":\"open\"}", 200);
     assertThat(opened.get("revision").get("status").asString()).isEqualTo("OPEN");
     var receipt =
         send(
@@ -234,12 +235,12 @@ class SurveyIntegrationTest {
             + draft.get("survey_id").asString()
             + "/revisions/"
             + draft.get("id").asString();
-    send(base + "/openings", action(0, "open"), 200);
+    send(base + "/openings", 0, action("open"), 200);
     return base;
   }
 
-  private String action(int version, String key) {
-    return "{\"version\":" + version + ",\"reason\":\"機密の操作理由\",\"dedupe_key\":\"" + key + "\"}";
+  private String action(String key) {
+    return "{\"reason\":\"機密の操作理由\",\"dedupe_key\":\"" + key + "\"}";
   }
 
   private String receipt(String key) {
@@ -248,9 +249,8 @@ class SurveyIntegrationTest {
         + "\"}";
   }
 
-  private String correction(int version, String key) {
-    return receipt(key)
-        .replace("\"revision_version\":1", "\"version\":" + version + ",\"reason\":\"機密の訂正理由\"");
+  private String correction(String key) {
+    return receipt(key).replace("\"revision_version\":1", "\"reason\":\"機密の訂正理由\"");
   }
 
   @Test
@@ -258,12 +258,12 @@ class SurveyIntegrationTest {
     String base = openedRevision();
     var original = send(base + "/responses", receipt("receipt"), 201);
     String first = "/survey-responses/" + original.get("answer").get("id").asString();
-    send(base + "/closures", action(1, "close"), 200);
+    send(base + "/closures", 1, action("close"), 200);
     send(
         base + "/responses",
         receipt("new-after-close").replace("\"revision_version\":1", "\"revision_version\":2"),
         409);
-    var corrected = send(first + "/corrections", correction(0, "correct"), 201);
+    var corrected = send(first + "/corrections", 0, correction("correct"), 201);
     String next = "/survey-responses/" + corrected.get("answer").get("id").asString();
     assertThat(read(first, 200).get("status").asString()).isEqualTo("WITHDRAWN");
     assertThat(read(first, 200).get("answers").get(0).get("text").asString()).isEqualTo("機密の原回答");
@@ -271,9 +271,9 @@ class SurveyIntegrationTest {
     assertThat(counts.get("total_records").asLong()).isEqualTo(2);
     assertThat(counts.get("active_records").asLong()).isEqualTo(1);
     assertThat(counts.get("withdrawn_records").asLong()).isEqualTo(1);
-    send(first + "/corrections", correction(1, "other-correction"), 409);
-    send(next + "/withdrawals", action(0, "withdraw"), 200);
-    var replay = send(first + "/corrections", correction(0, "correct"), 200);
+    send(first + "/corrections", 1, correction("other-correction"), 409);
+    send(next + "/withdrawals", 0, action("withdraw"), 200);
+    var replay = send(first + "/corrections", 0, correction("correct"), 200);
     assertThat(replay.get("operation").get("id")).isEqualTo(corrected.get("operation").get("id"));
     assertThat(replay.get("answer").get("status").asString()).isEqualTo("WITHDRAWN");
     assertThat(
@@ -283,7 +283,7 @@ class SurveyIntegrationTest {
                 .asString())
         .isEqualTo("WITHDRAWN");
     assertThat(read(base + "/response-counts", 200).get("active_records").asLong()).isZero();
-    send(next + "/corrections", correction(1, "after-withdrawal"), 201);
+    send(next + "/corrections", 1, correction("after-withdrawal"), 201);
     assertThat(read(base + "/response-counts", 200).get("active_records").asLong()).isEqualTo(1);
     assertThat(read(first + "/history", 200).get("content").get(0).get("reason").asString())
         .isEqualTo("機密の訂正理由");
@@ -297,28 +297,27 @@ class SurveyIntegrationTest {
     String sid = draft.get("survey_id").asString(), rid = draft.get("id").asString();
     String series = "/surveys/" + sid, base = series + "/revisions/" + rid;
     String replacement =
-        DEFINITION
-            .replace("{\"title\"", "{\"version\":0,\"title\"")
-            .replace("\"create\"", "\"replace\"")
-            .replace("担当者が入力した設問", "確定前に修正した設問");
+        DEFINITION.replace("\"create\"", "\"replace\"").replace("担当者が入力した設問", "確定前に修正した設問");
     var replaced =
         json.readTree(
             mvc.perform(
-                    put(base).principal(auth).contentType("application/json").content(replacement))
+                    put(base)
+                        .principal(auth)
+                        .header("If-Match", "\"0\"")
+                        .contentType("application/json")
+                        .content(replacement))
                 .andExpect(status().isOk())
                 .andReturn()
                 .getResponse()
                 .getContentAsString());
     assertThat(replaced.get("revision").get("version").asLong()).isEqualTo(1);
-    send(base + "/openings", action(1, "open"), 200);
+    send(base + "/openings", 1, action("open"), 200);
     mvc.perform(
             put(base)
                 .principal(auth)
+                .header("If-Match", "\"2\"")
                 .contentType("application/json")
-                .content(
-                    replacement
-                        .replace("\"version\":0", "\"version\":2")
-                        .replace("\"replace\"", "\"late\"")))
+                .content(replacement.replace("\"replace\"", "\"late\"")))
         .andExpect(status().isConflict());
     String nextInput =
         DEFINITION
@@ -326,16 +325,65 @@ class SurveyIntegrationTest {
             .replace("\"create\"", "\"revise\"");
     var next = send(series + "/revisions", nextInput, 201).get("revision");
     String nextBase = series + "/revisions/" + next.get("id").asString();
-    send(nextBase + "/openings", action(0, "next-open"), 409);
+    send(nextBase + "/openings", 0, action("next-open"), 409);
     send(series + "/revisions", nextInput.replace("\"revise\"", "\"duplicate-draft\""), 409);
-    send(base + "/closures", action(2, "close"), 200);
-    send(nextBase + "/openings", action(0, "next-open"), 200);
+    send(base + "/closures", 2, action("close"), 200);
+    send(nextBase + "/openings", 0, action("next-open"), 200);
     assertThat(read(base, 200).get("questions").get(0).get("prompt").asString())
         .isEqualTo("確定前に修正した設問");
     assertThat(read(series, 200).get("open_revision_id")).isEqualTo(next.get("id"));
     assertThat(send(series + "/revisions", nextInput, 200).get("revision").get("status").asString())
         .isEqualTo("OPEN");
-    send(base + "/openings", action(3, "reopen"), 409);
+    send(base + "/openings", 3, action("reopen"), 409);
+  }
+
+  @Test
+  @DisplayName("既存の設問版・回答への書き込みは古い If-Match で 412、欠落で 428。同じ操作キーの再送は古い If-Match でも記録した結果を返すこと")
+  void staleIfMatchIsPreconditionFailedButAReplayOfTheSameKeyAnswersFromItsReceipt()
+      throws Exception {
+    var draft = send("/surveys", DEFINITION, 201).get("revision");
+    String base =
+        "/surveys/"
+            + draft.get("survey_id").asString()
+            + "/revisions/"
+            + draft.get("id").asString();
+    String replacement = DEFINITION.replace("\"create\"", "\"stale-replace\"");
+    mvc.perform(put(base).principal(auth).contentType("application/json").content(replacement))
+        .andExpect(status().is(428));
+    mvc.perform(
+            put(base)
+                .principal(auth)
+                .header("If-Match", "\"1\"")
+                .contentType("application/json")
+                .content(replacement))
+        .andExpect(status().is(412));
+    send(base + "/openings", action("open-missing"), 428);
+    send(base + "/openings", 1, action("open-stale"), 412);
+    var opened = send(base + "/openings", 0, action("open"), 200);
+    var replayed = send(base + "/openings", 0, action("open"), 200);
+    assertThat(replayed.get("operation").get("id")).isEqualTo(opened.get("operation").get("id"));
+    assertThat(replayed.get("operation").get("replayed").asBoolean()).isTrue();
+    send(base + "/openings", action("open"), 428);
+    send(base + "/closures", 0, action("close-stale"), 412);
+    send(
+        base + "/responses",
+        receipt("stale-revision").replace("\"revision_version\":1", "\"revision_version\":0"),
+        409);
+    String answer =
+        "/survey-responses/"
+            + send(base + "/responses", receipt("answer"), 201).get("answer").get("id").asString();
+    send(answer + "/withdrawals", 1, action("withdraw-stale"), 412);
+    send(answer + "/corrections", 1, correction("correct-stale"), 412);
+    send(answer + "/withdrawals", action("withdraw-missing"), 428);
+    var withdrawn = send(answer + "/withdrawals", 0, action("withdraw"), 200);
+    assertThat(send(answer + "/withdrawals", 0, action("withdraw"), 200).get("operation").get("id"))
+        .isEqualTo(withdrawn.get("operation").get("id"));
+    assertThat(read(answer, 200).get("version").asLong()).isEqualTo(1);
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from t_operation_receipts where store_id=? and operation_key like '%stale%'",
+                Integer.class, storeId))
+        .isZero();
   }
 
   @Test
@@ -375,11 +423,11 @@ class SurveyIntegrationTest {
             + draft.get("survey_id").asString()
             + "/revisions/"
             + draft.get("id").asString();
-    send(base + "/openings", action(0, "open"), 200);
+    send(base + "/openings", 0, action("open"), 200);
     var results =
         race(
             () -> send(base + "/responses", receipt("raced-answer"), -1),
-            () -> send(base + "/closures", action(1, "close"), 200));
+            () -> send(base + "/closures", 1, action("close"), 200));
     assertThat(read(base, 200).get("status").asString()).isEqualTo("CLOSED");
     long expected = results.get(0).has("operation") ? 1 : 0;
     assertThat(read(base + "/response-counts", 200).get("total_records").asLong())
@@ -395,7 +443,7 @@ class SurveyIntegrationTest {
     currentStore = otherStore;
     for (String path : List.of(base, answer, base + "/response-counts", answer + "/history"))
       read(path, 404);
-    send(answer + "/withdrawals", action(0, "foreign"), 404);
+    send(answer + "/withdrawals", 0, action("foreign"), 404);
     assertThat(read("/surveys", 200).get("content").isEmpty()).isTrue();
     currentStore = storeId;
     without("PERM_SURVEY_RECORD");
@@ -417,14 +465,14 @@ class SurveyIntegrationTest {
     jdbc.execute(
         "create trigger fail_survey_audit before insert on t_audit_events for each row execute function fail_survey_audit()");
     try {
-      send(answer + "/corrections", correction(0, "atomic"), 500);
+      send(answer + "/corrections", 0, correction("atomic"), 500);
     } finally {
       jdbc.execute("drop trigger fail_survey_audit on t_audit_events");
       jdbc.execute("drop function fail_survey_audit()");
     }
     assertThat(read(answer, 200).get("status").asString()).isEqualTo("ACTIVE");
     assertThat(read(base + "/response-counts", 200).get("total_records").asLong()).isEqualTo(1);
-    send(answer + "/corrections", correction(0, "atomic"), 201);
+    send(answer + "/corrections", 0, correction("atomic"), 201);
     assertThat(
             jdbc.queryForObject(
                 "select string_agg(before_values::text || after_values::text,' ') from t_audit_events where originating_store_id=?",
@@ -455,7 +503,7 @@ class SurveyIntegrationTest {
             + revision.get("survey_id").asString()
             + "/revisions/"
             + revision.get("id").asString();
-    send(base + "/openings", action(0, "open"), 200);
+    send(base + "/openings", 0, action("open"), 200);
     String input =
         """
         {"revision_version":1,"received_via":"EXISTING_RECORD","received_at":"2026-01-01T09:00:00+09:00","answers":[{"question_key":"q2","option_key":"a"},{"question_key":"q1","text":"  一行目\\r\\n二行目  "}],"dedupe_key":"typed-answer"}
@@ -521,9 +569,9 @@ class SurveyIntegrationTest {
     String aid = answer.get("id").asString();
     var corrected =
         race(
-            () -> send("/survey-responses/" + aid + "/corrections", correction(0, "correct-a"), -1),
+            () -> send("/survey-responses/" + aid + "/corrections", 0, correction("correct-a"), -2),
             () ->
-                send("/survey-responses/" + aid + "/corrections", correction(0, "correct-b"), -1));
+                send("/survey-responses/" + aid + "/corrections", 0, correction("correct-b"), -2));
     assertThat(corrected.stream().filter(n -> n.has("operation")).count()).isEqualTo(1);
     var counts = read(base + "/response-counts", 200);
     assertThat(counts.get("total_records").asLong()).isEqualTo(2);
@@ -605,14 +653,26 @@ class SurveyIntegrationTest {
   }
 
   private JsonNode send(String path, String body, int expected) throws Exception {
+    return send(post(path), body, expected);
+  }
+
+  /** 既存の設問版・回答を指す書き込み。読んだ版を If-Match で送る。 */
+  private JsonNode send(String path, long version, String body, int expected) throws Exception {
+    return send(post(path).header("If-Match", "\"" + version + "\""), body, expected);
+  }
+
+  /** expected が 0 なら成功のどちらか、-1 なら成立か 409、-2 なら成立か 412 を受け入れる（競合の敗者）。 */
+  private JsonNode send(MockHttpServletRequestBuilder request, String body, int expected)
+      throws Exception {
     var response =
-        mvc.perform(post(path).principal(auth).contentType("application/json").content(body))
+        mvc.perform(request.principal(auth).contentType("application/json").content(body))
             .andExpect(
                 result -> {
                   int code = result.getResponse().getStatus();
                   if (expected > 0) assertThat(code).isEqualTo(expected);
                   else if (expected == 0) assertThat(code).isIn(200, 201);
-                  else assertThat(code).isIn(201, 409);
+                  else if (expected == -1) assertThat(code).isIn(201, 409);
+                  else assertThat(code).isIn(201, 412);
                 })
             .andReturn()
             .getResponse();

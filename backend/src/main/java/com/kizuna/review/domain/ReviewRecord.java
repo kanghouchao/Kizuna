@@ -4,6 +4,7 @@ import com.kizuna.review.domain.ReviewValues.PermissionStatus;
 import com.kizuna.review.domain.ReviewValues.ReceivedVia;
 import com.kizuna.review.domain.ReviewValues.Status;
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import com.kizuna.shared.publication.Publication;
 import jakarta.persistence.Column;
@@ -121,7 +122,8 @@ public class ReviewRecord extends StoreScopedEntity {
   }
 
   public void requireVersion(Long expected) {
-    if (!getVersion().equals(expected)) throw new ConflictException("口コミが更新されています。最新の内容を確認してください");
+    if (!getVersion().equals(expected))
+      throw new PreconditionFailedException("口コミが他の操作で更新されています。最新の状態を取得してやり直してください");
   }
 
   public void approve() {

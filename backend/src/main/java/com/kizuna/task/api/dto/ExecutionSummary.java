@@ -18,7 +18,8 @@ public record ExecutionSummary(
     OffsetDateTime startedAt,
     OffsetDateTime finishedAt,
     Long processedCount,
-    String failureCode) {
+    String failureCode,
+    Long version) {
   public static ExecutionSummary of(ExecutionResult row) {
     return new ExecutionSummary(
         row.id(),
@@ -34,6 +35,7 @@ public record ExecutionSummary(
         row.startedAt(),
         row.finishedAt(),
         row.processedCount(),
-        row.failureCode());
+        row.failureCode(),
+        row.version());
   }
 }

@@ -2,7 +2,7 @@ import { ReactNode } from 'react';
 import { Button } from '@/shared/ui';
 import type { SurveyWrite } from '../lib/useSurveyWrite';
 
-/** 結果不明の再確認と、409・404 の後に入力を保ったまま最新状態を読み直す入口。 */
+/** 結果不明の再確認と、412・409・404 の後に入力を保ったまま最新状態を読み直す入口。 */
 export function SurveyWriteFeedback({
   write,
   busy,

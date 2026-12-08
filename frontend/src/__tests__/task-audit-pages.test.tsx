@@ -35,6 +35,7 @@ const row: ExecutionSummary = {
   finished_at: '2026-10-07T01:00:01Z',
   processed_count: null,
   failure_code: 'EXECUTION_FAILED',
+  version: 3,
 };
 beforeEach(() => {
   jest.resetAllMocks();
@@ -152,11 +153,61 @@ test('再試行の競合では理由を保持し成功するまで履歴を変�
   fireEvent.click(await within(modal).findByRole('button', { name: '再試行する' }));
   expect(await within(modal).findByText('成功', { exact: true })).toBeVisible();
   expect(within(modal).queryByRole('button', { name: '再試行する' })).not.toBeInTheDocument();
-  expect(tasks.retry).toHaveBeenLastCalledWith(1, '修正したため');
+  expect(tasks.retry).toHaveBeenLastCalledWith(1, 3, '修正したため');
   const beforeRefresh = tasks.get.mock.calls.length;
   fireEvent.click(within(modal).getByRole('button', { name: '最新の状態を取得' }));
   await waitFor(() => expect(tasks.get).toHaveBeenCalledTimes(beforeRefresh + 1));
   expect(tasks.get).toHaveBeenLastCalledWith(2);
+});
+test('再試行の 412 は詳細を取り直し、入力した理由のまま取り直した版で送り直せること', async () => {
+  tasks.list.mockResolvedValue({ rows: [row], page: 0, pageCount: 1, total: 1 });
+  const detail = (version: number) => ({
+    execution: { ...row, version },
+    logical_key: 'daily',
+    retry_of: null,
+    initiated_by: null,
+    reason: '初回実行',
+  });
+  // 412 の後の取り直しは保留し、取り直しの間も理由の入力が外れないことを確かめる
+  let release!: (value: ReturnType<typeof detail>) => void;
+  tasks.get
+    .mockResolvedValueOnce(detail(3))
+    .mockImplementationOnce(() => new Promise(resolve => (release = resolve)))
+    .mockResolvedValue(detail(4));
+  const retried = {
+    execution: { ...row, id: 2, attempt_number: 2, status: 'SUCCEEDED' as const, version: 1 },
+    logical_key: 'daily',
+    retry_of: 1,
+    initiated_by: 20,
+    reason: '修正したため',
+  };
+  tasks.retry
+    .mockRejectedValueOnce({
+      response: { status: 412, data: { error: '実行履歴が他の操作で更新されています' } },
+    })
+    .mockResolvedValueOnce(retried);
+  render(<TaskExecutionsPage />);
+  fireEvent.click(await screen.findByRole('button', { name: '詳細' }));
+  const modal = screen.getByRole('dialog');
+  const reason = await within(modal).findByLabelText('操作の理由');
+  fireEvent.change(reason, { target: { value: '修正したため' } });
+  fireEvent.click(within(modal).getByRole('button', { name: '再試行する' }));
+  await waitFor(() => expect(tasks.get).toHaveBeenCalledTimes(2));
+  expect(tasks.retry).toHaveBeenLastCalledWith(1, 3, '修正したため');
+  expect(reason).toBeInTheDocument();
+  expect(reason).toHaveValue('修正したため');
+  expect(within(modal).queryByText('読み込み中...')).not.toBeInTheDocument();
+  await act(async () => release(detail(4)));
+  expect(notify.error).toHaveBeenCalled();
+  const submit = await within(modal).findByRole('button', { name: '再試行する' });
+  await waitFor(() => expect(submit).toBeEnabled());
+  expect(within(modal).getByLabelText('操作の理由')).toHaveValue('修正したため');
+
+  tasks.get.mockResolvedValue(retried);
+  fireEvent.click(submit);
+  await waitFor(() => expect(tasks.retry).toHaveBeenCalledTimes(2));
+  expect(tasks.retry).toHaveBeenLastCalledWith(1, 4, '修正したため');
+  expect(await within(modal).findByText('成功', { exact: true })).toBeVisible();
 });
 test('監査詳細の取得失敗は一覧の値で埋めず領域内で再取得する', async () => {
   const event = {

@@ -15,6 +15,7 @@ import com.kizuna.advertising.application.AdvertisingFailures;
 import com.kizuna.advertising.application.AdvertisingService;
 import com.kizuna.shared.exception.DbConstraint;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.shared.web.Replays;
 import jakarta.validation.Valid;
@@ -92,9 +93,10 @@ public class AdvertisingCostController {
   public CostResponse replace(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody ReplaceRequest request,
       Principal actor) {
-    var command = request.command(id);
+    var command = request.command(id, version);
     return CostResponse.of(
         AdvertisingFailures.run(
             () ->
@@ -111,9 +113,10 @@ public class AdvertisingCostController {
   public void delete(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody DeleteRequest request,
       Principal actor) {
-    var command = request.command(id);
+    var command = request.command(id, version);
     AdvertisingFailures.run(
         () ->
             Replays.write(
@@ -144,9 +147,10 @@ public class AdvertisingCostController {
   public CopyResponse copy(
       @CurrentStore Long storeId,
       @PathVariable String month,
+      @IfMatchVersion long targetVersion,
       @Valid @RequestBody CopyRequest request,
       Principal actor) {
-    var command = request.command(month);
+    var command = request.command(month, targetVersion);
     return CopyResponse.of(
         AdvertisingFailures.run(
             () ->

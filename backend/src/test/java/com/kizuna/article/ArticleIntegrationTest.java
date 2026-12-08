@@ -65,6 +65,7 @@ import org.springframework.test.web.servlet.RequestBuilder;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
@@ -78,9 +79,11 @@ class ArticleIntegrationTest {
   private ConfigurableApplicationContext context;
   private JdbcTemplate jdbc;
   private MockMvc mvc;
+  // 本番（application.yml）と同じく未知の項目を拒否し、本文に残った版を 400 で確かめられるようにする
   private final JsonMapper json =
       JsonMapper.builder()
           .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+          .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
           .addModule(new PageModule(new SpringDataWebSettings(PageSerializationMode.VIA_DTO)))
           .build();
   private Long storeId, otherStore, currentStore;
@@ -172,9 +175,10 @@ class ArticleIntegrationTest {
     var edited =
         call(
             put("/articles/" + id)
+                .header("If-Match", tag(0))
                 .content(
                     """
-                    {"title":"改題","body":"差し替えた本文","version":0}
+                    {"title":"改題","body":"差し替えた本文"}
                     """),
             200);
     assertThat(edited.get("title").asString()).isEqualTo("改題");
@@ -186,7 +190,7 @@ class ArticleIntegrationTest {
     assertThat(list.get("content").get(0).has("body")).isFalse();
     assertThat(list.get("content").get(0).get("title").asString()).isEqualTo("改題");
 
-    call(delete("/articles/" + id).param("version", "1"), 204);
+    call(delete("/articles/" + id).header("If-Match", tag(1)), 204);
     call(get("/articles/" + id), 404);
     assertThat(jdbc.queryForObject("select count(*) from t_articles where id=?", Integer.class, id))
         .isZero();
@@ -197,7 +201,7 @@ class ArticleIntegrationTest {
     String cover = "/static/uploads/public/1/article-cover/a.png";
     String replaced = "/static/uploads/public/1/article-cover/b.png";
     String id =
-        call(post("/articles").content(body("表紙付き", BODY, null, cover)), 201).get("id").asString();
+        call(post("/articles").content(body("表紙付き", BODY, cover)), 201).get("id").asString();
     publish(id, true, null, null);
 
     assertThat(call(get("/articles/" + id), 200).get("cover_image_url").asString())
@@ -217,15 +221,24 @@ class ArticleIntegrationTest {
                 .asString())
         .isEqualTo(cover);
 
-    var swapped = call(put("/articles/" + id).content(body("表紙付き", BODY, 1L, replaced)), 200);
+    var swapped =
+        call(
+            put("/articles/" + id).header("If-Match", tag(1)).content(body("表紙付き", BODY, replaced)),
+            200);
     assertThat(swapped.get("cover_image_url").asString()).isEqualTo(replaced);
 
-    var removed = call(put("/articles/" + id).content(body("表紙付き", BODY, 2L, "")), 200);
+    var removed =
+        call(
+            put("/articles/" + id).header("If-Match", tag(2)).content(body("表紙付き", BODY, "")), 200);
     assertThat(removed.get("cover_image_url").isNull()).isTrue();
     assertThat(
             publicArticles(storeId, "/articles/public/" + id, 200).get("cover_image_url").isNull())
         .isTrue();
-    call(put("/articles/" + id).content(body("表紙付き", BODY, 3L, "u".repeat(501))), 400);
+    call(
+        put("/articles/" + id)
+            .header("If-Match", tag(3))
+            .content(body("表紙付き", BODY, "u".repeat(501))),
+        400);
   }
 
   @Test
@@ -237,10 +250,17 @@ class ArticleIntegrationTest {
     call(post("/articles").content("{\"title\":\"t\",\"body\":\"b\"}"), 403);
     call(get("/articles"), 403);
     call(get("/articles/" + id), 403);
-    call(put("/articles/" + id).content("{\"title\":\"t\",\"body\":\"b\",\"version\":0}"), 403);
     call(
-        put("/articles/" + id + "/publication").content("{\"published\":true,\"version\":0}"), 403);
-    call(delete("/articles/" + id).param("version", "0"), 403);
+        put("/articles/" + id)
+            .header("If-Match", tag(0))
+            .content("{\"title\":\"t\",\"body\":\"b\"}"),
+        403);
+    call(
+        put("/articles/" + id + "/publication")
+            .header("If-Match", tag(0))
+            .content("{\"published\":true}"),
+        403);
+    call(delete("/articles/" + id).header("If-Match", tag(0)), 403);
 
     SecurityContextHolder.getContext().setAuthentication(auth);
     var unchanged = call(get("/articles/" + id), 200);
@@ -249,14 +269,25 @@ class ArticleIntegrationTest {
   }
 
   @Test
-  void staleVersionIsConflictOnEditPublicationAndDelete() throws Exception {
+  void aStaleIfMatchIsPreconditionFailedOnEditPublicationAndDelete() throws Exception {
     String id = create("版検証", BODY);
-    call(put("/articles/" + id).content("{\"title\":\"一回目\",\"body\":\"b\",\"version\":0}"), 200);
-
-    call(put("/articles/" + id).content("{\"title\":\"古い\",\"body\":\"b\",\"version\":0}"), 409);
     call(
-        put("/articles/" + id + "/publication").content("{\"published\":true,\"version\":0}"), 409);
-    call(delete("/articles/" + id).param("version", "0"), 409);
+        put("/articles/" + id)
+            .header("If-Match", tag(0))
+            .content("{\"title\":\"一回目\",\"body\":\"b\"}"),
+        200);
+
+    call(
+        put("/articles/" + id)
+            .header("If-Match", tag(0))
+            .content("{\"title\":\"古い\",\"body\":\"b\"}"),
+        412);
+    call(
+        put("/articles/" + id + "/publication")
+            .header("If-Match", tag(0))
+            .content("{\"published\":true}"),
+        412);
+    call(delete("/articles/" + id).header("If-Match", tag(0)), 412);
 
     var current = call(get("/articles/" + id), 200);
     assertThat(current.get("title").asString()).isEqualTo("一回目");
@@ -265,12 +296,40 @@ class ArticleIntegrationTest {
   }
 
   @Test
-  void missingVersionIsBadRequest() throws Exception {
+  void aMissingIfMatchIsPreconditionRequiredAndAMalformedOneIsBadRequest() throws Exception {
     String id = create("版なし", BODY);
-    call(put("/articles/" + id).content("{\"title\":\"t\",\"body\":\"b\"}"), 400);
-    call(put("/articles/" + id + "/publication").content("{\"published\":true}"), 400);
-    call(delete("/articles/" + id), 400);
-    call(put("/articles/" + id + "/publication").content("{\"version\":0}"), 400);
+    call(put("/articles/" + id).content("{\"title\":\"t\",\"body\":\"b\"}"), 428);
+    call(put("/articles/" + id + "/publication").content("{\"published\":true}"), 428);
+    call(delete("/articles/" + id), 428);
+    call(
+        put("/articles/" + id).header("If-Match", "0").content("{\"title\":\"t\",\"body\":\"b\"}"),
+        400);
+    call(
+        put("/articles/" + id + "/publication")
+            .header("If-Match", "W/\"0\"")
+            .content("{\"published\":true}"),
+        400);
+    call(delete("/articles/" + id).header("If-Match", "\"abc\""), 400);
+    call(put("/articles/" + id + "/publication").header("If-Match", tag(0)).content("{}"), 400);
+    assertThat(call(get("/articles/" + id), 200).get("version").asLong()).isZero();
+  }
+
+  @Test
+  void aVersionLeftInTheBodyIsRejectedAndOneInTheQueryNeverReplacesIfMatch() throws Exception {
+    String id = create("版の置き場所", BODY);
+    call(
+        put("/articles/" + id)
+            .header("If-Match", tag(0))
+            .content("{\"title\":\"t\",\"body\":\"b\",\"version\":0}"),
+        400);
+    call(
+        put("/articles/" + id + "/publication")
+            .header("If-Match", tag(0))
+            .content("{\"published\":true,\"version\":0}"),
+        400);
+    call(delete("/articles/" + id).param("version", "0"), 428);
+    call(delete("/articles/" + id).param("version", "0").header("If-Match", tag(9)), 412);
+    call(delete("/articles/" + id).param("version", "9").header("If-Match", tag(0)), 204);
   }
 
   @Test
@@ -279,10 +338,17 @@ class ArticleIntegrationTest {
     currentStore = otherStore;
 
     call(get("/articles/" + id), 404);
-    call(put("/articles/" + id).content("{\"title\":\"他店\",\"body\":\"b\",\"version\":0}"), 404);
     call(
-        put("/articles/" + id + "/publication").content("{\"published\":true,\"version\":0}"), 404);
-    call(delete("/articles/" + id).param("version", "0"), 404);
+        put("/articles/" + id)
+            .header("If-Match", tag(0))
+            .content("{\"title\":\"他店\",\"body\":\"b\"}"),
+        404);
+    call(
+        put("/articles/" + id + "/publication")
+            .header("If-Match", tag(0))
+            .content("{\"published\":true}"),
+        404);
+    call(delete("/articles/" + id).header("If-Match", tag(0)), 404);
     assertThat(call(get("/articles"), 200).get("content")).isEmpty();
 
     currentStore = storeId;
@@ -317,18 +383,20 @@ class ArticleIntegrationTest {
 
     call(
         put("/articles/" + inside + "/publication")
+            .header("If-Match", tag(1))
             .content(
                 """
                 {"published":true,"publish_from":"2026-06-01T10:00:00+09:00",
-                 "publish_until":"2026-06-01T10:00:00+09:00","version":1}
+                 "publish_until":"2026-06-01T10:00:00+09:00"}
                 """),
         400);
     call(
         put("/articles/" + inside + "/publication")
+            .header("If-Match", tag(1))
             .content(
                 """
                 {"published":true,"publish_from":"2026-06-02T00:00:00Z",
-                 "publish_until":"2026-06-01T00:00:00Z","version":1}
+                 "publish_until":"2026-06-01T00:00:00Z"}
                 """),
         400);
   }
@@ -337,7 +405,11 @@ class ArticleIntegrationTest {
   void listDefaultsToNewestUpdateFirst() throws Exception {
     String first = create("一番目", BODY);
     String second = create("二番目", BODY);
-    call(put("/articles/" + first).content("{\"title\":\"更新\",\"body\":\"b\",\"version\":0}"), 200);
+    call(
+        put("/articles/" + first)
+            .header("If-Match", tag(0))
+            .content("{\"title\":\"更新\",\"body\":\"b\"}"),
+        200);
 
     var rows = call(get("/articles"), 200).get("content");
     assertThat(List.of(rows.get(0).get("id").asString(), rows.get(1).get("id").asString()))
@@ -360,9 +432,11 @@ class ArticleIntegrationTest {
   @Test
   void everyOperationIsAuditedWithoutTheBody() throws Exception {
     String id = create("監査の表題", BODY);
-    call(put("/articles/" + id).content(body("監査の表題", "差し替えた秘密の本文", 0L)), 200);
+    call(
+        put("/articles/" + id).header("If-Match", tag(0)).content(body("監査の表題", "差し替えた秘密の本文")),
+        200);
     publish(id, true, "2026-05-31T00:00:00Z", null, 1);
-    call(delete("/articles/" + id).param("version", "2"), 204);
+    call(delete("/articles/" + id).header("If-Match", tag(2)), 204);
 
     var actions =
         jdbc.queryForList(
@@ -517,25 +591,27 @@ class ArticleIntegrationTest {
     request.put("publish_from", from);
     request.put("publish_until", until);
     request.put("display_order", order);
-    request.put("version", version);
-    call(put("/articles/" + id + "/publication").content(json.writeValueAsString(request)), 200);
+    call(
+        put("/articles/" + id + "/publication")
+            .header("If-Match", tag(version))
+            .content(json.writeValueAsString(request)),
+        200);
   }
 
   private String body(String title, String text) {
     return body(title, text, null);
   }
 
-  private String body(String title, String text, Long version) {
-    return body(title, text, version, null);
-  }
-
-  private String body(String title, String text, Long version, String cover) {
+  private String body(String title, String text, String cover) {
     var request = new LinkedHashMap<String, Object>();
     request.put("title", title);
     request.put("body", text);
-    if (version != null) request.put("version", version);
     if (cover != null) request.put("cover_image_url", cover);
     return json.writeValueAsString(request);
+  }
+
+  private static String tag(long version) {
+    return "\"" + version + "\"";
   }
 
   /**

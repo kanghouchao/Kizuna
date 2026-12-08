@@ -77,7 +77,7 @@ public class TaskExecutor {
         started.created() ? run(started.id()) : lifecycle.get(started.id()), started.created());
   }
 
-  public ExecutionResult retry(Long id, String reason, AuditActor operator) {
+  public ExecutionResult retry(Long id, long version, String reason, AuditActor operator) {
     requireCleanBoundary();
     var original = lifecycle.get(id);
     var command =
@@ -90,7 +90,7 @@ public class TaskExecutor {
     var handler = registry.requireName(command.taskName());
     requireManualPermission(handler, operator);
     var service = requireService(command, handler);
-    return run(lifecycle.retry(id, reason, operator, service).id());
+    return run(lifecycle.retry(id, version, reason, operator, service).id());
   }
 
   private ExecutionResult run(Long id) {

@@ -91,6 +91,32 @@ test('取り下げは理由を入力する短いダイアログで確定し、�
   expect(mockPush).not.toHaveBeenCalled();
 });
 
+test('取り下げの412はダイアログの理由を保ち、読み直した回答の版で送り直す', async () => {
+  fixtures();
+  permission('SURVEY_VIEW', 'SURVEY_RECORD');
+  api.write
+    .mockRejectedValueOnce({ response: { status: 412 } })
+    .mockResolvedValueOnce(written('WITHDRAWN', { answer: { ...answer, status: 'WITHDRAWN' } }));
+  render(<SurveyAnswerPage />);
+  await shown();
+  fireEvent.click(screen.getByRole('button', { name: '回答を取り下げ' }));
+  const dialog = await screen.findByRole('dialog', { name: '回答を取り下げ' });
+  fireEvent.change(within(dialog).getByLabelText('操作理由'), { target: { value: '撤回の理由' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '確定する' }));
+  await within(dialog).findByText(/状態が更新されています/);
+  api.answer.mockResolvedValue({ ...answer, version: 1 });
+  fireEvent.click(within(dialog).getByRole('button', { name: '最新状態を確認' }));
+  await waitFor(() =>
+    expect(within(dialog).getByRole('button', { name: '確定する' })).toBeEnabled()
+  );
+  expect(within(dialog).getByLabelText('操作理由')).toHaveValue('撤回の理由');
+  fireEvent.click(within(dialog).getByRole('button', { name: '確定する' }));
+  await waitFor(() => expect(api.write).toHaveBeenCalledTimes(2));
+  expect(api.write.mock.calls.map(call => (call[0].input as { version: number }).version)).toEqual([
+    0, 1,
+  ]);
+});
+
 test('権限拒否で機密の詳細と編集中の内容を破棄する', async () => {
   fixtures();
   permission('SURVEY_VIEW', 'SURVEY_RECORD');

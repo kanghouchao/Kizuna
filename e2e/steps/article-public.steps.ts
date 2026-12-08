@@ -5,6 +5,7 @@ import {
   STORE_HEADERS,
   createPermissionRole,
   createStaffFixture,
+  ifMatch,
   authorizedStoreIds,
   loginUser,
   uploadStoreImage,
@@ -28,7 +29,7 @@ async function publicTitles(request: APIRequestContext): Promise<string[]> {
 }
 
 async function setPublication(request: APIRequestContext, data: Record<string, unknown>) {
-  const response = await request.put(`/api/articles/${articleId}/publication`, { headers: headers(), data: { version, ...data } });
+  const response = await request.put(`/api/articles/${articleId}/publication`, { headers: { ...headers(), ...ifMatch(version) }, data });
   expect(response.status(), await response.text()).toBe(200);
   const article = await response.json();
   version = article.version;
@@ -101,8 +102,8 @@ Then('お知らせ一覧から記事が消え記事ページは見つからな�
 
 async function setCover(request: APIRequestContext, cover: string | null) {
   const response = await request.put(`/api/articles/${articleId}`, {
-    headers: headers(),
-    data: { title, body: body(), cover_image_url: cover, version },
+    headers: { ...headers(), ...ifMatch(version) },
+    data: { title, body: body(), cover_image_url: cover },
   });
   expect(response.status(), await response.text()).toBe(200);
   const article = await response.json();
@@ -148,7 +149,7 @@ Then('お知らせ一覧と記事ページから表紙画像が消える', async
 After(async ({ request }) => {
   if (articleId && token) {
     await request
-      .delete(`/api/articles/${articleId}`, { headers: headers(), params: { version } })
+      .delete(`/api/articles/${articleId}`, { headers: { ...headers(), ...ifMatch(version) } })
       .catch(() => {});
   }
   token = '';

@@ -201,10 +201,12 @@ class ApplicantAnonymizationIntegrationTest {
     jdbc.execute(
         "create trigger anonymization_reject_audit before insert on t_audit_events for each row execute function anonymization_reject_audit()");
     Long failedId;
+    long failedVersion;
     try {
       var failed = executor.executeScheduled(command()).execution();
       assertThat(failed.status()).isEqualTo("FAILED");
       failedId = failed.id();
+      failedVersion = failed.version();
     } finally {
       jdbc.execute("drop trigger anonymization_reject_audit on t_audit_events");
       jdbc.execute("drop function anonymization_reject_audit()");
@@ -222,11 +224,11 @@ class ApplicantAnonymizationIntegrationTest {
                 second))
         .isZero();
 
-    assertThatThrownBy(() -> executor.retry(failedId, "監査の復旧", operator))
+    assertThatThrownBy(() -> executor.retry(failedId, failedVersion, "監査の復旧", operator))
         .isInstanceOf(AccessDeniedException.class);
     jdbc.update(
         "insert into t_user_roles(user_id,role_id) values (?,?)", operator.id(), anonymizeRole);
-    var retried = executor.retry(failedId, "監査の復旧", operator);
+    var retried = executor.retry(failedId, failedVersion, "監査の復旧", operator);
 
     assertThat(retried.status()).isEqualTo("SUCCEEDED");
     assertThat(retried.processedCount()).isEqualTo(2);

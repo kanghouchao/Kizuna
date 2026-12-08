@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import { createBdd } from 'playwright-bdd';
-import { ADMIN_PASSWORD, STORE_HEADERS, createPermissionRole, authorizedStoreIds, createStaffFixture, loginUser, loginViaUiAndEnterStore, openLoginForm, storeUrl, STORE1_ID, waitStaffLanding } from './store-api';
+import { ADMIN_PASSWORD, STORE_HEADERS, createPermissionRole, authorizedStoreIds, createStaffFixture, ifMatch, loginUser, loginViaUiAndEnterStore, openLoginForm, storeUrl, STORE1_ID, waitStaffLanding } from './store-api';
 const { Given, When, Then } = createBdd();
 let email = '';
 let password = '';
@@ -87,7 +87,7 @@ When('担当者が口コミを受付し公開許可なしで内部承認する',
   const current = await request.get(`/api/reviews/${reviewId}`, { headers: headers() });
   expect(current.status()).toBe(200);
   expect((await current.json()).publication_eligible).toBe(false);
-  expect((await request.post(`/api/reviews/${reviewId}/withdrawals`, { headers: headers(), data: { version: 1.5, reason: '不正な版', dedupe_key: 'fractional-version' } })).status()).toBe(400);
+  expect((await request.post(`/api/reviews/${reviewId}/withdrawals`, { headers: { ...headers(), ...ifMatch(1.5) }, data: { reason: '不正な版', dedupe_key: 'fractional-version' } })).status()).toBe(400);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await detail.evaluate(element => element.scrollWidth <= element.clientWidth)).toBeTruthy();
   await expect(page.getByText('口コミの操作を記録しました', { exact: true })).toHaveCount(0, { timeout: 10000 });

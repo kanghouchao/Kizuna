@@ -1,7 +1,13 @@
 import { startTransition, useState } from 'react';
 import { useStoreContext } from '@/entities/user';
 import { Review, ReviewCommand, ReviewWriteResponse, reviewApi } from '@/entities/content/review';
-import { isConflict, isNotFound, memoryOperationStore, useOperation } from '@/shared/lib';
+import {
+  isConflict,
+  isNotFound,
+  isPreconditionFailed,
+  memoryOperationStore,
+  useOperation,
+} from '@/shared/lib';
 import { accessError } from '../ui/reviewErrors';
 
 /**
@@ -30,7 +36,7 @@ export function useReviewWrite(onDone: (review: Review) => void) {
     },
     // 照会を返すので、照会が終わるまで busy が残る。照会の後の更新は transition の外なので包み直す
     onFailure: async (error: unknown) => {
-      if (isConflict(error)) setConflict(true);
+      if (isPreconditionFailed(error) || isConflict(error)) setConflict(true);
       let deniedReason = accessError(error);
       let reviewMissing = false;
       if (isNotFound(error)) {

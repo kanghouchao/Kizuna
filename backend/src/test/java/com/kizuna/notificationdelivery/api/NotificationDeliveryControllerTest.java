@@ -111,8 +111,9 @@ class NotificationDeliveryControllerTest {
         .perform(
             post("/notification-deliveries/101/queue")
                 .header("X-Store-ID", STORE_ID.toString())
+                .header("If-Match", "\"0\"")
                 .contentType("application/json")
-                .content("{\"version\":0,\"reason\":\"確認済み\"}")
+                .content("{\"reason\":\"確認済み\"}")
                 .with(jwtUser(42L, "PERM_NOTIFICATION_VIEW", "PERM_NOTIFICATION_SEND")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.id").value("101"))
@@ -254,8 +255,9 @@ class NotificationDeliveryControllerTest {
         .perform(
             post("/notification-deliveries/101/resolutions")
                 .header("X-Store-ID", STORE_ID.toString())
+                .header("If-Match", "\"3\"")
                 .contentType("application/json")
-                .content("{\"version\":3,\"outcome\":\"FAILED\",\"reason\":\"未配信を確認\"}")
+                .content("{\"outcome\":\"FAILED\",\"reason\":\"未配信を確認\"}")
                 .with(jwtUser(42L, "PERM_NOTIFICATION_VIEW", "PERM_NOTIFICATION_SEND")))
         .andExpect(status().isCreated())
         .andExpect(jsonPath("$.id").value("101"))
@@ -273,36 +275,38 @@ class NotificationDeliveryControllerTest {
         .perform(
             post("/notification-deliveries/101/resolutions")
                 .header("X-Store-ID", STORE_ID.toString())
+                .header("If-Match", "\"3\"")
                 .contentType("application/json")
-                .content("{\"version\":3,\"outcome\":\"SENT\",\"reason\":\"確認\"}")
+                .content("{\"outcome\":\"SENT\",\"reason\":\"確認\"}")
                 .with(jwtUser(42L, "PERM_NOTIFICATION_VIEW", "PERM_NOTIFICATION_MANAGE")))
         .andExpect(status().isForbidden());
 
-    verify(notifications, never()).resolve(any(), anyLong(), any(), any(), any(), any());
+    verify(notifications, never()).resolve(any(), anyLong(), any(), anyLong(), any(), any());
   }
 
   @Test
-  @DisplayName("判定は送達済み・未送達の二つだけで、結果不明や空の理由は 400 で拒むこと")
+  @DisplayName("判定は送達済み・未送達の二つだけで、結果不明や空の理由、本文に残った版は 400 で拒むこと")
   void resolutionRejectsOtherOutcomesAndBlankReason() throws Exception {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
 
     for (var body :
         List.of(
-            "{\"version\":3,\"outcome\":\"UNKNOWN\",\"reason\":\"確認\"}",
-            "{\"version\":3,\"outcome\":\"BLOCKED\",\"reason\":\"確認\"}",
-            "{\"version\":3,\"reason\":\"確認\"}",
-            "{\"version\":3,\"outcome\":\"SENT\",\"reason\":\"  \"}",
-            "{\"outcome\":\"SENT\",\"reason\":\"確認\"}"))
+            "{\"outcome\":\"UNKNOWN\",\"reason\":\"確認\"}",
+            "{\"outcome\":\"BLOCKED\",\"reason\":\"確認\"}",
+            "{\"reason\":\"確認\"}",
+            "{\"outcome\":\"SENT\",\"reason\":\"  \"}",
+            "{\"version\":3,\"outcome\":\"SENT\",\"reason\":\"確認\"}"))
       mockMvc
           .perform(
               post("/notification-deliveries/101/resolutions")
                   .header("X-Store-ID", STORE_ID.toString())
+                  .header("If-Match", "\"3\"")
                   .contentType("application/json")
                   .content(body)
                   .with(jwtUser(42L, "PERM_NOTIFICATION_VIEW", "PERM_NOTIFICATION_SEND")))
           .andExpect(status().isBadRequest());
 
-    verify(notifications, never()).resolve(any(), anyLong(), any(), any(), any(), any());
+    verify(notifications, never()).resolve(any(), anyLong(), any(), anyLong(), any(), any());
   }
 
   @Test
@@ -311,7 +315,7 @@ class NotificationDeliveryControllerTest {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
     var row = view().row();
     ReflectionTestUtils.setField(row, "status", DeliveryStatus.UNKNOWN);
-    row.resolve(null, DeliveryResolution.FAILED, "未配信を確認");
+    row.resolve(DeliveryResolution.FAILED, "未配信を確認");
     var attempt =
         DeliveryAttempt.resolution(
             row, 9L, "通知担当", OffsetDateTime.parse("2026-10-07T09:00:00+09:00"));
@@ -362,8 +366,9 @@ class NotificationDeliveryControllerTest {
             post("/member-notification-deliveries/101/queue")
                 .with(
                     jwtUser(42L, "PERM_MEMBER_NOTIFICATION_VIEW", "PERM_MEMBER_NOTIFICATION_SEND"))
+                .header("If-Match", "\"0\"")
                 .contentType("application/json")
-                .content("{\"version\":0,\"reason\":\"確認済み\"}"))
+                .content("{\"reason\":\"確認済み\"}"))
         .andExpect(status().isOk());
 
     verify(notifications).list(isNull(), any());
@@ -440,17 +445,14 @@ class NotificationDeliveryControllerTest {
 
   private static List<MockHttpServletRequestBuilder> requests(
       String base, RequestPostProcessor principal) {
-    var action = "{\"version\":0,\"reason\":\"確認済み\"}";
+    var actions = actions(base);
     return List.of(
         get(base).with(principal),
         get(base + "/101").with(principal),
         get(base + "/101/attempts").with(principal),
-        post(base + "/101/queue").with(principal).contentType("application/json").content(action),
-        post(base + "/101/retries").with(principal).contentType("application/json").content(action),
-        post(base + "/101/resolutions")
-            .with(principal)
-            .contentType("application/json")
-            .content("{\"version\":0,\"outcome\":\"SENT\",\"reason\":\"確認\"}"),
+        actions.get(0).header("If-Match", "\"0\"").with(principal),
+        actions.get(1).header("If-Match", "\"0\"").with(principal),
+        actions.get(2).header("If-Match", "\"0\"").with(principal),
         post(base)
             .with(principal)
             .contentType("application/json")
@@ -458,6 +460,44 @@ class NotificationDeliveryControllerTest {
                 "{\"source_type\":\"MEMBER\",\"source_id\":\"1\",\"channel\":\"EMAIL\","
                     + "\"purpose\":\"BUSINESS\",\"subject\":\"件名\",\"body\":\"本文\","
                     + "\"scheduled_at\":\"2026-10-07T09:00:00+09:00\",\"dedupe_key\":\"k\"}"));
+  }
+
+  /** 送信待ち・再試行・判定。版を If-Match で受ける端点の、If-Match を除いた要求。 */
+  private static List<MockHttpServletRequestBuilder> actions(String base) {
+    var action = "{\"reason\":\"確認済み\"}";
+    return List.of(
+        post(base + "/101/queue").contentType("application/json").content(action),
+        post(base + "/101/retries").contentType("application/json").content(action),
+        post(base + "/101/resolutions")
+            .contentType("application/json")
+            .content("{\"outcome\":\"SENT\",\"reason\":\"確認\"}"));
+  }
+
+  @Test
+  @DisplayName("店舗の行・会員宛の行の送信待ち・再試行・判定は、If-Match が無ければ 428、形が誤っていれば 400 で、service を呼ばないこと")
+  void everyActionRequiresAWellFormedIfMatch() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    var store = jwtUser(42L, "PERM_NOTIFICATION_VIEW", "PERM_NOTIFICATION_SEND");
+    var member = jwtUser(42L, "PERM_MEMBER_NOTIFICATION_VIEW", "PERM_MEMBER_NOTIFICATION_SEND");
+    for (var base : List.of("/notification-deliveries", "/member-notification-deliveries")) {
+      var principal = base.startsWith("/member") ? member : store;
+      for (var request : actions(base))
+        mockMvc
+            .perform(request.header("X-Store-ID", STORE_ID.toString()).with(principal))
+            .andExpect(status().isPreconditionRequired())
+            .andExpect(jsonPath("$.error").isNotEmpty());
+      for (var malformed : List.of("0", "W/\"0\"", "\"-1\"", "*"))
+        for (var request : actions(base))
+          mockMvc
+              .perform(
+                  request
+                      .header("X-Store-ID", STORE_ID.toString())
+                      .header("If-Match", malformed)
+                      .with(principal))
+              .andExpect(status().isBadRequest());
+    }
+
+    verifyNoInteractions(notifications);
   }
 
   private static DeliveryView view() {

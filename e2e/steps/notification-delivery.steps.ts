@@ -2,7 +2,7 @@ import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import { createBdd } from 'playwright-bdd';
 import { APP_URL } from '../base-url';
 import { latestMailTo } from './mailpit';
-import { authorizedStoreIds, createConsentingGuestApplication, createPermissionRole, createServiceIdentity, createStaffFixture, expectSidebarLinkAbsentEverywhere, loginInBrowser, loginUser, loginViaUiAndEnterStore, memberIdOf, registerMember, selectRailContext, STORE1_ID, STORE_HEADERS, openLoginForm, storeUrl, waitStaffLanding } from './store-api';
+import { authorizedStoreIds, createConsentingGuestApplication, createPermissionRole, createServiceIdentity, createStaffFixture, expectSidebarLinkAbsentEverywhere, loginInBrowser, loginUser, ifMatch, loginViaUiAndEnterStore, memberIdOf, registerMember, selectRailContext, STORE1_ID, STORE_HEADERS, openLoginForm, storeUrl, waitStaffLanding } from './store-api';
 const { Given, When, Then, After } = createBdd();
 let email = '';
 let password = '';
@@ -79,7 +79,11 @@ When('担当者が通知を作成して内容を確認し送信待ちにする',
   await expect(detail.getByRole('button', { name: '確認して送信待ちにする' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(detail.getByText('送信待ち', { exact: true })).toBeVisible();
-  expect((await request.post(`/api/notification-deliveries/${deliveryId}/queue`, { headers: headers(), data: { version: row.version, reason: '同一操作' } })).status()).toBe(409);
+  // 作成時の版は送信待ちにした時点で古い
+  expect((await request.post(`/api/notification-deliveries/${deliveryId}/queue`, { headers: { ...headers(), ...ifMatch(row.version) }, data: { reason: '同一操作' } })).status()).toBe(412);
+  const current = await (await request.get(`/api/notification-deliveries/${deliveryId}`, { headers: headers() })).json();
+  // 版が合っていても、送信待ちの通知を重ねて送信待ちにはできない
+  expect((await request.post(`/api/notification-deliveries/${deliveryId}/queue`, { headers: { ...headers(), ...ifMatch(current.version) }, data: { reason: '同一操作' } })).status()).toBe(409);
   await expect(page.getByText('通知を送信待ちに登録しました', { exact: true })).toBeHidden({ timeout: 10000 });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await detail.evaluate(element => element.scrollWidth <= element.clientWidth)).toBeTruthy();
@@ -167,8 +171,8 @@ When('担当者が送信待ちにした通知を管理画面で実行する', as
   deliveryId = row.id;
   expect(row.transport_availability).toBe('AVAILABLE');
   const queued = await request.post(`/api/notification-deliveries/${deliveryId}/queue`, {
-    headers: headers(),
-    data: { version: row.version, reason: '内容と業務連絡の許可を確認' },
+    headers: { ...headers(), ...ifMatch(row.version) },
+    data: { reason: '内容と業務連絡の許可を確認' },
   });
   expect(queued.status(), await queued.text()).toBe(200);
   await loginAsOperator(page);
@@ -209,8 +213,8 @@ Then('結果不明の通知を未送達と判定して再試行できる', async
   expect(attempts[0].task_execution_id).toBeUndefined();
   expect(attempts[1]).toMatchObject({ attempt_number: 1, status: 'UNKNOWN', failure_code: 'UNKNOWN' });
   const again = await request.post(`/api/notification-deliveries/${deliveryId}/resolutions`, {
-    headers: headers(),
-    data: { version: delivery.version, outcome: 'SENT', reason: '重ねて判定' },
+    headers: { ...headers(), ...ifMatch(delivery.version) },
+    data: { outcome: 'SENT', reason: '重ねて判定' },
   });
   expect(again.status()).toBe(409);
 });

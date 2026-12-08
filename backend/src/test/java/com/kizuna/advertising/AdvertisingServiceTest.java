@@ -208,10 +208,10 @@ class AdvertisingServiceTest {
     known(new MediumReference("m1", "現在", true), new MediumReference("m2", "停止中", false));
     lockedCost("m1");
 
-    assertThatThrownBy(() -> service.replace(STORE_ID, replace("m2").command("c"), 42L))
+    assertThatThrownBy(() -> service.replace(STORE_ID, replace("m2").command("c", 0L), 42L))
         .isInstanceOf(ServiceException.class)
         .hasMessage("停止中の媒体は選択できません");
-    assertThatThrownBy(() -> service.replace(STORE_ID, replace("foreign").command("c"), 42L))
+    assertThatThrownBy(() -> service.replace(STORE_ID, replace("foreign").command("c", 0L), 42L))
         .isInstanceOf(ServiceException.class)
         .hasMessage("媒体が見つかりません。一覧から選択してください");
     verify(records, never()).persist(any());
@@ -222,7 +222,7 @@ class AdvertisingServiceTest {
     known(new MediumReference("m1", "停止中", false), new MediumReference("m2", "新媒体", true));
     lockedCost("m1");
 
-    var kept = service.replace(STORE_ID, replace("m1").command("c"), 42L);
+    var kept = service.replace(STORE_ID, replace("m1").command("c", 0L), 42L);
 
     assertThat(kept.medium().id()).isEqualTo("m1");
     assertThat(kept.medium().name()).isEqualTo("停止中");
@@ -243,7 +243,7 @@ class AdvertisingServiceTest {
 
     var copied =
         service.copy(
-            STORE_ID, new CopyRequest(0L, 0L, "引継ぎ", UUID.randomUUID()).command("2026-10"), 42L);
+            STORE_ID, new CopyRequest(0L, "引継ぎ", UUID.randomUUID()).command("2026-10", 0L), 42L);
 
     assertThat(copied.copiedCount()).isEqualTo(1);
     var persisted = ArgumentCaptor.forClass(Object.class);
@@ -259,7 +259,7 @@ class AdvertisingServiceTest {
     lockedCost("m1");
     replayed(new Receipt("r", "ADVERTISING_COST_UPDATED", "c", Map.of(), true));
 
-    var current = service.replace(STORE_ID, replace("m1").command("c"), 42L);
+    var current = service.replace(STORE_ID, replace("m1").command("c", 0L), 42L);
 
     assertThat(current.medium().name()).isEqualTo("現在名");
     verify(records, never()).lockMonth(any(), any());
@@ -289,7 +289,7 @@ class AdvertisingServiceTest {
 
     var copied =
         service.copy(
-            STORE_ID, new CopyRequest(3L, 0L, "引継ぎ", UUID.randomUUID()).command("2026-10"), 42L);
+            STORE_ID, new CopyRequest(3L, "引継ぎ", UUID.randomUUID()).command("2026-10", 0L), 42L);
 
     assertThat(copied)
         .isEqualTo(
@@ -339,7 +339,7 @@ class AdvertisingServiceTest {
 
   private static ReplaceRequest replace(String mediumId) {
     return new ReplaceRequest(
-        AdvertisingCategory.SALES, mediumId, null, null, 1, 200, 0L, "修正", UUID.randomUUID());
+        AdvertisingCategory.SALES, mediumId, null, null, 1, 200, "修正", UUID.randomUUID());
   }
 
   private AdvertisingCost cost(String mediumId) {

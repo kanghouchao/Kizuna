@@ -1,5 +1,5 @@
 import type { AxiosRequestConfig } from 'axios';
-import { apiClient, fromSpringPage, PageResult } from '@/shared/api';
+import { apiClient, fromSpringPage, ifMatch, PageResult } from '@/shared/api';
 import {
   Delivery,
   DeliveryInput,
@@ -18,16 +18,16 @@ const deliveriesAt = (path: string) => ({
   ): Promise<Delivery> =>
     (await apiClient.post(path, { ...input, dedupe_key: dedupeKey }, config)).data,
   queue: async (id: string, version: number, reason: string): Promise<Delivery> =>
-    (await apiClient.post(`${path}/${id}/queue`, { version, reason })).data,
+    (await apiClient.post(`${path}/${id}/queue`, { reason }, ifMatch(version))).data,
   retry: async (id: string, version: number, reason: string): Promise<Delivery> =>
-    (await apiClient.post(`${path}/${id}/retries`, { version, reason })).data,
+    (await apiClient.post(`${path}/${id}/retries`, { reason }, ifMatch(version))).data,
   resolve: async (
     id: string,
     version: number,
     outcome: DeliveryResolution,
     reason: string
   ): Promise<Delivery> =>
-    (await apiClient.post(`${path}/${id}/resolutions`, { version, outcome, reason })).data,
+    (await apiClient.post(`${path}/${id}/resolutions`, { outcome, reason }, ifMatch(version))).data,
   history: async (id: string, page: number): Promise<PageResult<DeliveryAttempt>> =>
     fromSpringPage(
       (await apiClient.get(`${path}/${id}/attempts`, { params: { page, size: 50 } })).data

@@ -17,6 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.kizuna.audit.recording.AuditActor;
 import com.kizuna.shared.config.AppProperties;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.shared.storescope.StoreScopeHolder;
@@ -49,6 +50,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /** 実行履歴が開始の新しい順を既定の並びとして Page で返し、実行の記録に解決した実行者を渡すことの単体テスト。 */
 @WebMvcTest(TaskExecutionController.class)
@@ -131,9 +133,11 @@ class TaskExecutionControllerTest {
             get("/task-executions/1"),
             post("/task-executions").contentType(MediaType.APPLICATION_JSON).content(execution),
             post("/task-executions/1/retries")
+                .header("If-Match", "\"0\"")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(reason),
             post("/task-executions/1/interruption")
+                .header("If-Match", "\"0\"")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(reason)))
       mockMvc.perform(request.with(other)).andExpect(status().isForbidden());
@@ -175,26 +179,7 @@ class TaskExecutionControllerTest {
             + "\"period_start\":\"2026-10-07\",\"period_end\":\"2026-10-07\"%s}";
 
     var day = LocalDate.of(2026, 10, 7);
-    var execution =
-        new ExecutionResult(
-            1L,
-            2L,
-            1,
-            null,
-            "NOTIFICATION_DELIVER",
-            "k",
-            10L,
-            "通知主体",
-            day,
-            day,
-            "MANUAL",
-            null,
-            null,
-            "SUCCEEDED",
-            null,
-            null,
-            null,
-            null);
+    var execution = execution(1L, "SUCCEEDED", 0L);
     var actor = new AuditActor(9L, "STAFF", "運用担当");
     when(identities.requireActor(9L)).thenReturn(actor);
     when(executor.execute(any(), eq(actor)))
@@ -229,12 +214,13 @@ class TaskExecutionControllerTest {
     var actor = new AuditActor(9L, "STAFF", "運用担当");
     when(identities.requireActor(9L)).thenReturn(actor);
     when(properties.getTasks()).thenReturn(new AppProperties.Tasks());
-    when(lifecycle.interrupt(eq(1L), eq("確認"), eq(actor), anyInt()))
+    when(lifecycle.interrupt(eq(1L), eq(0L), eq("確認"), eq(actor), anyInt()))
         .thenThrow(new CannotAcquireLockException("locked"));
 
     mockMvc
         .perform(
             post("/task-executions/1/interruption")
+                .header("If-Match", "\"0\"")
                 .with(jwtUser(9L, "PERM_TASK_MANAGE"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"reason\":\"確認\"}"))
@@ -242,6 +228,135 @@ class TaskExecutionControllerTest {
         .andExpect(header().string("Retry-After", "1"))
         .andExpect(jsonPath("$.error").value("処理が実行中のため中断として記録できません"))
         .andExpect(jsonPath("$.details").doesNotExist());
+  }
+
+  private static ExecutionResult execution(Long id, String status, Long version) {
+    var day = LocalDate.of(2026, 10, 7);
+    return new ExecutionResult(
+        id,
+        2L,
+        1,
+        null,
+        "NOTIFICATION_DELIVER",
+        "k",
+        10L,
+        "通知主体",
+        day,
+        day,
+        "MANUAL",
+        null,
+        "初回実行",
+        status,
+        null,
+        null,
+        null,
+        null,
+        version);
+  }
+
+  /** 再試行・中断。版を If-Match で受ける端点の、If-Match を除いた要求。 */
+  private static List<MockHttpServletRequestBuilder> actions() {
+    var reason = "{\"reason\":\"確認\"}";
+    return List.of(
+        post("/task-executions/1/retries").contentType(MediaType.APPLICATION_JSON).content(reason),
+        post("/task-executions/1/interruption")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(reason));
+  }
+
+  @Test
+  @DisplayName("一覧と詳細は、操作の対象にする試行の版を version で返すこと")
+  void listAndDetailCarryTheAttemptVersion() throws Exception {
+    when(query.list(any()))
+        .thenReturn(new PageImpl<>(List.of(execution(1L, "FAILED", 3L)), PageRequest.of(0, 50), 1));
+    when(lifecycle.get(1L)).thenReturn(execution(1L, "FAILED", 3L));
+    var auth = jwtUser(9L, "PERM_TASK_MANAGE");
+
+    mockMvc
+        .perform(get("/task-executions").with(auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.content[0].version").value(3));
+    mockMvc
+        .perform(get("/task-executions/1").with(auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.execution.version").value(3));
+  }
+
+  @Test
+  @DisplayName("再試行と中断は、If-Match が無ければ 428、形が誤っていれば 400 で、実行も記録もしないこと")
+  void actionsRequireAWellFormedIfMatch() throws Exception {
+    var auth = jwtUser(9L, "PERM_TASK_MANAGE");
+    for (var request : actions())
+      mockMvc
+          .perform(request.with(auth))
+          .andExpect(status().isPreconditionRequired())
+          .andExpect(jsonPath("$.error").isNotEmpty());
+    for (var malformed : List.of("3", "W/\"3\"", "\"-1\"", "*"))
+      for (var request : actions())
+        mockMvc
+            .perform(request.header("If-Match", malformed).with(auth))
+            .andExpect(status().isBadRequest());
+
+    verifyNoInteractions(executor, lifecycle);
+  }
+
+  @Test
+  @DisplayName("再試行と中断は、本文に版を受け付けず 400 で拒むこと")
+  void actionsRejectAVersionInTheBody() throws Exception {
+    var auth = jwtUser(9L, "PERM_TASK_MANAGE");
+    for (var path : List.of("/task-executions/1/retries", "/task-executions/1/interruption"))
+      mockMvc
+          .perform(
+              post(path)
+                  .header("If-Match", "\"3\"")
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content("{\"version\":3,\"reason\":\"確認\"}")
+                  .with(auth))
+          .andExpect(status().isBadRequest());
+
+    verifyNoInteractions(executor, lifecycle);
+  }
+
+  @Test
+  @DisplayName("再試行は If-Match の版と理由を渡して 201 で、中断は 200 で結果を返すこと")
+  void actionsPassTheIfMatchVersion() throws Exception {
+    var actor = new AuditActor(9L, "STAFF", "運用担当");
+    when(identities.requireActor(9L)).thenReturn(actor);
+    when(properties.getTasks()).thenReturn(new AppProperties.Tasks());
+    when(executor.retry(1L, 3L, "確認", actor)).thenReturn(execution(5L, "SUCCEEDED", 1L));
+    when(lifecycle.interrupt(eq(1L), eq(3L), eq("確認"), eq(actor), anyInt()))
+        .thenReturn(execution(1L, "INTERRUPTED", 4L));
+    var auth = jwtUser(9L, "PERM_TASK_MANAGE");
+    var requests = actions();
+
+    mockMvc
+        .perform(requests.get(0).header("If-Match", "\"3\"").with(auth))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.execution.id").value(5))
+        .andExpect(jsonPath("$.execution.version").value(1));
+    mockMvc
+        .perform(requests.get(1).header("If-Match", "\"3\"").with(auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.execution.status").value("INTERRUPTED"))
+        .andExpect(jsonPath("$.execution.version").value(4));
+  }
+
+  @Test
+  @DisplayName("古い版の再試行・中断は 412 で、利用者向けの文言を返すこと")
+  void staleVersionIsPreconditionFailed() throws Exception {
+    var actor = new AuditActor(9L, "STAFF", "運用担当");
+    when(identities.requireActor(9L)).thenReturn(actor);
+    when(properties.getTasks()).thenReturn(new AppProperties.Tasks());
+    var stale = new PreconditionFailedException("実行履歴が他の操作で更新されています。最新の状態を取得してやり直してください");
+    when(executor.retry(1L, 2L, "確認", actor)).thenThrow(stale);
+    when(lifecycle.interrupt(eq(1L), eq(2L), eq("確認"), eq(actor), anyInt())).thenThrow(stale);
+    var auth = jwtUser(9L, "PERM_TASK_MANAGE");
+
+    for (var request : actions())
+      mockMvc
+          .perform(request.header("If-Match", "\"2\"").with(auth))
+          .andExpect(status().isPreconditionFailed())
+          .andExpect(jsonPath("$.error").value(stale.getMessage()));
   }
 
   @Test

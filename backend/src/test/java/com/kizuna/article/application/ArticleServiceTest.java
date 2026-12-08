@@ -14,8 +14,8 @@ import static org.mockito.Mockito.when;
 
 import com.kizuna.article.domain.Article;
 import com.kizuna.article.domain.ArticleRepository;
-import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.FluentPageCaptor;
 import com.kizuna.shared.publication.Publication;
 import com.kizuna.user.application.BusinessAudit;
@@ -124,13 +124,13 @@ class ArticleServiceTest {
   }
 
   @Test
-  void staleVersionIsConflictAndNothingIsWritten() {
+  void staleVersionIsPreconditionFailedAndNothingIsWritten() {
     assertThatThrownBy(() -> service.edit(STORE, 9L, "a1", "t", "b", null, 1))
-        .isInstanceOf(ConflictException.class);
+        .isInstanceOf(PreconditionFailedException.class);
     assertThatThrownBy(() -> service.publish(STORE, 9L, "a1", Publication.HIDDEN, 1))
-        .isInstanceOf(ConflictException.class);
+        .isInstanceOf(PreconditionFailedException.class);
     assertThatThrownBy(() -> service.delete(STORE, 9L, "a1", 1))
-        .isInstanceOf(ConflictException.class);
+        .isInstanceOf(PreconditionFailedException.class);
     verify(articles, never()).delete(any(Article.class));
     verify(audit, never())
         .record(

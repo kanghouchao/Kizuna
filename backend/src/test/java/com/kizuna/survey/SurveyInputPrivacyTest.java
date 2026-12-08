@@ -88,6 +88,7 @@ class SurveyInputPrivacyTest {
           mvc.perform(
                   post("/surveys/1/revisions/2/openings")
                       .header("X-Store-ID", "1")
+                      .header("If-Match", "\"0\"")
                       .with(auth)
                       .contentType("application/json")
                       .content("{\"reason\":\"" + secret + "\"}"))
@@ -100,12 +101,11 @@ class SurveyInputPrivacyTest {
         for (String timestamp :
             List.of("true", "{}", "[]", "null", "\"2026-01-01T00:00:00\"", "\"" + secret + "\"")) {
           String fields =
-              endpoint.endsWith("corrections")
-                  ? "\"version\":0,\"reason\":\"訂正理由\","
-                  : "\"revision_version\":1,";
+              endpoint.endsWith("corrections") ? "\"reason\":\"訂正理由\"," : "\"revision_version\":1,";
           mvc.perform(
                   post(endpoint)
                       .header("X-Store-ID", "1")
+                      .header("If-Match", "\"0\"")
                       .with(auth)
                       .contentType("application/json")
                       .content(

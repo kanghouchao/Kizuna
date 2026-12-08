@@ -26,6 +26,7 @@ import com.kizuna.advertising.application.AdvertisingMediaService;
 import com.kizuna.advertising.application.AdvertisingOrderCostService;
 import com.kizuna.advertising.application.AdvertisingRecruitmentEffectService;
 import com.kizuna.advertising.application.AdvertisingService;
+import com.kizuna.advertising.application.AdvertisingViews.CopyResult;
 import com.kizuna.advertising.application.AdvertisingViews.CostView;
 import com.kizuna.advertising.domain.AdvertisingCategory;
 import com.kizuna.advertising.domain.AdvertisingChange;
@@ -47,6 +48,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -61,6 +63,8 @@ import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 @WebMvcTest({
@@ -258,10 +262,11 @@ class AdvertisingControllerTest {
     mvc.perform(
             put("/advertising-costs/c")
                 .header("X-Store-ID", "1")
+                .header("If-Match", "\"0\"")
                 .with(permissions("VIEW", "MANAGE"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
-                    "{\"category\":\"SALES\",\"medium_id\":\"m1\",\"amount\":0,\"version\":0,\"reason\":\"修正\",\"request_id\":\"b57cfd30-22c8-4fb7-b4ab-de479d723978\"}"))
+                    "{\"category\":\"SALES\",\"medium_id\":\"m1\",\"amount\":0,\"reason\":\"修正\",\"request_id\":\"b57cfd30-22c8-4fb7-b4ab-de479d723978\"}"))
         .andExpect(status().isBadRequest());
     verifyNoInteractions(service);
   }
@@ -369,11 +374,88 @@ class AdvertisingControllerTest {
     mvc.perform(
             delete("/advertising-costs/c")
                 .header("X-Store-ID", "1")
+                .header("If-Match", "\"0\"")
                 .with(permissions("VIEW", "MANAGE"))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    "{\"version\":0,\"reason\":\"誤入力\",\"request_id\":\"b57cfd30-22c8-4fb7-b4ab-de479d723978\"}"))
+                .content(DELETE_BODY))
         .andExpect(status().isNoContent());
+  }
+
+  private static final String KEY = "\"request_id\":\"b57cfd30-22c8-4fb7-b4ab-de479d723978\"";
+  private static final String REPLACE_BODY =
+      "{\"category\":\"SALES\",\"medium_id\":\"m1\",\"agency_name\":null,\"plan_name\":null,\"inquiry_count\":null,\"amount\":0,\"reason\":\"修正\","
+          + KEY
+          + "}";
+  private static final String DELETE_BODY = "{\"reason\":\"誤入力\"," + KEY + "}";
+  private static final String COPY_BODY = "{\"source_version\":3,\"reason\":\"引継ぎ\"," + KEY + "}";
+
+  private ResultActions write(MockHttpServletRequestBuilder request, String ifMatch, String body)
+      throws Exception {
+    request
+        .header("X-Store-ID", "1")
+        .with(permissions("VIEW", "MANAGE"))
+        .contentType(MediaType.APPLICATION_JSON)
+        .content(body);
+    if (ifMatch != null) request.header("If-Match", ifMatch);
+    return mvc.perform(request);
+  }
+
+  @Test
+  @DisplayName("変更・削除・前月コピーは対象の版を If-Match で受け取り、命令へ渡すこと")
+  void writesTakeTheAddressedVersionFromIfMatch() throws Exception {
+    when(service.copy(any(), any(), anyLong()))
+        .thenReturn(
+            new CopyResult("copy", 1L, "2026-09", "2026-10", 1, 3, 1, OffsetDateTime.now()));
+    write(put("/advertising-costs/c"), "\"5\"", REPLACE_BODY).andExpect(status().isOk());
+    write(delete("/advertising-costs/c"), "\"6\"", DELETE_BODY).andExpect(status().isNoContent());
+    write(post("/advertising-cost-months/2026-10/copies"), "\"0\"", COPY_BODY)
+        .andExpect(status().isCreated());
+    var replace = ArgumentCaptor.forClass(AdvertisingCommand.Replace.class);
+    verify(service).replace(eq(1L), replace.capture(), eq(42L));
+    assertThat(replace.getValue().version()).isEqualTo(5L);
+    var deletion = ArgumentCaptor.forClass(AdvertisingCommand.Delete.class);
+    verify(service).delete(eq(1L), deletion.capture(), eq(42L));
+    assertThat(deletion.getValue().version()).isEqualTo(6L);
+    var copy = ArgumentCaptor.forClass(AdvertisingCommand.Copy.class);
+    verify(service).copy(eq(1L), copy.capture(), eq(42L));
+    assertThat(copy.getValue().targetVersion()).isEqualTo(0L);
+    assertThat(copy.getValue().sourceVersion()).isEqualTo(3L);
+  }
+
+  @Test
+  @DisplayName("If-Match の欠落は 428、形式違いは 400 で、サービスに届かないこと")
+  void missingIfMatchIs428AndMalformedIs400() throws Exception {
+    write(put("/advertising-costs/c"), null, REPLACE_BODY).andExpect(status().is(428));
+    write(delete("/advertising-costs/c"), null, DELETE_BODY).andExpect(status().is(428));
+    write(post("/advertising-cost-months/2026-10/copies"), null, COPY_BODY)
+        .andExpect(status().is(428));
+    write(put("/advertising-costs/c"), "5", REPLACE_BODY).andExpect(status().isBadRequest());
+    write(delete("/advertising-costs/c"), "W/\"6\"", DELETE_BODY)
+        .andExpect(status().isBadRequest());
+    write(post("/advertising-cost-months/2026-10/copies"), "\"-1\"", COPY_BODY)
+        .andExpect(status().isBadRequest());
+    verifyNoInteractions(service);
+  }
+
+  @Test
+  @DisplayName("本文に残した対象の版は未知の項目として 400 になること")
+  void addressedVersionLeftInTheBodyIsRejected() throws Exception {
+    write(put("/advertising-costs/c"), "\"5\"", REPLACE_BODY.replace("{", "{\"version\":5,"))
+        .andExpect(status().isBadRequest());
+    write(delete("/advertising-costs/c"), "\"6\"", DELETE_BODY.replace("{", "{\"version\":6,"))
+        .andExpect(status().isBadRequest());
+    write(
+            post("/advertising-cost-months/2026-10/copies"),
+            "\"0\"",
+            COPY_BODY.replace("{", "{\"target_version\":0,"))
+        .andExpect(status().isBadRequest());
+    verifyNoInteractions(service);
+  }
+
+  @Test
+  @DisplayName("登録は If-Match を求めないこと")
+  void creationTakesNoIfMatch() throws Exception {
+    write(post("/advertising-costs"), null, body()).andExpect(status().isCreated());
   }
 
   private RequestPostProcessor orderPermissions(String... codes) {

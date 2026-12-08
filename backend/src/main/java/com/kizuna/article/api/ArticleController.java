@@ -9,6 +9,7 @@ import com.kizuna.article.api.dto.ArticleResponse;
 import com.kizuna.article.api.dto.ArticleSummaryResponse;
 import com.kizuna.article.application.ArticleService;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.annotation.security.PermitAll;
 import jakarta.validation.Valid;
@@ -29,7 +30,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -96,6 +96,7 @@ public class ArticleController {
   public ArticleResponse edit(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody ArticleRequest request,
       Principal principal) {
     var article =
@@ -106,7 +107,7 @@ public class ArticleController {
             request.title(),
             request.body(),
             request.coverImageUrl(),
-            request.expectedVersion());
+            version);
     return ArticleResponse.of(article, now());
   }
 
@@ -115,11 +116,12 @@ public class ArticleController {
   public ArticleResponse publish(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody ArticlePublicationRequest request,
       Principal principal) {
     var article =
         articles.publish(
-            storeId, JwtClaims.userIdOf(principal), id, request.publication(), request.version());
+            storeId, JwtClaims.userIdOf(principal), id, request.publication(), version);
     return ArticleResponse.of(article, now());
   }
 
@@ -129,7 +131,7 @@ public class ArticleController {
   public void delete(
       @CurrentStore Long storeId,
       @PathVariable String id,
-      @RequestParam long version,
+      @IfMatchVersion long version,
       Principal principal) {
     articles.delete(storeId, JwtClaims.userIdOf(principal), id, version);
   }

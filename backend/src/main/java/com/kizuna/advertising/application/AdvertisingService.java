@@ -19,6 +19,7 @@ import com.kizuna.receipt.once.ReceiptKey;
 import com.kizuna.shared.config.AppProperties;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DbConstraint;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.exception.ServiceUnavailableException;
 import com.kizuna.user.application.BusinessAudit;
@@ -201,9 +202,11 @@ public class AdvertisingService {
         () -> {
           records.lockMonth(storeId, source);
           records.lockMonth(storeId, target);
-          if (revision(storeId, source) != command.sourceVersion()
-              || revision(storeId, target) != command.targetVersion())
-            throw new ConflictException("コピー元または対象月が更新されています。再確認してください");
+          // 要求の URL が指す対象月の版（If-Match）を先に照合する。前月は前提の版なので食い違いは 409。
+          if (revision(storeId, target) != command.targetVersion())
+            throw new PreconditionFailedException("対象月の広告費が他の操作で更新されています。最新の状態を取得してやり直してください");
+          if (revision(storeId, source) != command.sourceVersion())
+            throw new ConflictException("前月の広告費が更新されています。コピー内容を確認し直してください");
           if (records.count(storeId, target) > 0)
             throw new ConflictException("対象月に広告費があります。空の月にだけコピーできます");
           var originals = bounded(storeId, source);

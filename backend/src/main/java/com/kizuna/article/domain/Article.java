@@ -1,6 +1,6 @@
 package com.kizuna.article.domain;
 
-import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import com.kizuna.shared.publication.Publication;
@@ -65,10 +65,9 @@ public class Article extends StoreScopedEntity {
     publication = next;
   }
 
-  /**
-   * 開いた時点の版との照合。陳腐化したフォームの提出は JPA の @Version では捕まらない（再読込後の正当な更新に見える）ため、 往復させた版を明示比較して 409 で拒否する。
-   */
+  // 古いフォームの提出は読み直した後の正当な更新に見え、JPA の @Version では捕まらないので、If-Match の版と明示的に比べる。
   public void requireVersion(long expected) {
-    if (getVersion() != expected) throw new ConflictException("他の担当者が記事を更新しました。最新の内容を確認してください");
+    if (getVersion() != expected)
+      throw new PreconditionFailedException("他の担当者が記事を更新しました。最新の内容を確認してください");
   }
 }

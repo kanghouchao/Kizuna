@@ -21,4 +21,5 @@ public record ExecutionResult(
     OffsetDateTime startedAt,
     OffsetDateTime finishedAt,
     Long processedCount,
-    String failureCode) {}
+    String failureCode,
+    Long version) {}

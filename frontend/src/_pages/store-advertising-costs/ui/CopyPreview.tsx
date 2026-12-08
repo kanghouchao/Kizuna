@@ -18,19 +18,28 @@ import {
 import { CostTable } from './CostTable';
 export function CopyPreview({
   month,
+  refresh = 0,
   disabled,
   onSubmit,
 }: {
   month: string;
+  /** 増えるたびにコピー内容を読み直す。版の食い違いで送れなかった後に、最新の版で確認し直させる。 */
+  refresh?: number;
   disabled: boolean;
   onSubmit: (m: Mutation) => void;
 }) {
   const source = previousMonth(month);
   const [page, setPage] = useState(0);
   const expected = useRef<number | null>(null);
+  const read = useRef(refresh);
   const preview = useResource(
     source
       ? async () => {
+          // 読み直しは前月の版が進んだ後にも来るので、前に見た版との突き合わせを最初からやり直す
+          if (read.current !== refresh) {
+            read.current = refresh;
+            expected.current = null;
+          }
           const before = await advertisingApi.month(source);
           const [rows, target] = await Promise.all([
             advertisingApi.list(source, page),
@@ -46,7 +55,7 @@ export function CopyPreview({
           return { source: after, target, rows };
         }
       : null,
-    [source, month, page]
+    [source, month, page, refresh]
   );
   const form = useForm<{ reason: string }>({ defaultValues: { reason: '' } });
   const formId = useId();

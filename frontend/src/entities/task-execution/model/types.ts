@@ -13,6 +13,7 @@ export interface ExecutionSummary {
   finished_at: string | null;
   processed_count: number | null;
   failure_code: string | null;
+  version: number;
 }
 export interface ExecutionResponse {
   execution: ExecutionSummary;

@@ -19,6 +19,7 @@ import com.kizuna.review.domain.ReviewValues.PermissionStatus;
 import com.kizuna.review.domain.ReviewValues.Status;
 import com.kizuna.shared.exception.DbConstraint;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.shared.web.Replays;
 import jakarta.annotation.security.PermitAll;
@@ -61,8 +62,9 @@ public class ReviewController {
       @CurrentStore Long storeId,
       Principal principal,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @RequestBody ReviewDecisionRequest request) {
-    return write(storeId, principal, request.decide(id), false);
+    return write(storeId, principal, request.decide(id, version), false);
   }
 
   @PostMapping("/{id}/withdrawals")
@@ -71,8 +73,9 @@ public class ReviewController {
       @CurrentStore Long storeId,
       Principal principal,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @RequestBody ReviewActionRequest request) {
-    return write(storeId, principal, request.withdrawal(id), false);
+    return write(storeId, principal, request.withdrawal(id, version), false);
   }
 
   @PostMapping("/{id}/permissions")
@@ -81,8 +84,9 @@ public class ReviewController {
       @CurrentStore Long storeId,
       Principal principal,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @RequestBody ReviewPermissionRequest request) {
-    return write(storeId, principal, request.grant(id), true);
+    return write(storeId, principal, request.grant(id, version), true);
   }
 
   @PostMapping("/{id}/permission-revocations")
@@ -91,8 +95,9 @@ public class ReviewController {
       @CurrentStore Long storeId,
       Principal principal,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @RequestBody ReviewPermissionRevocationRequest request) {
-    return write(storeId, principal, request.revoke(id), false);
+    return write(storeId, principal, request.revoke(id, version), false);
   }
 
   @PutMapping("/{id}/publication")
@@ -101,8 +106,9 @@ public class ReviewController {
       @CurrentStore Long storeId,
       Principal principal,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @RequestBody ReviewPublicationRequest request) {
-    return write(storeId, principal, request.publish(id), false);
+    return write(storeId, principal, request.publish(id, version), false);
   }
 
   @PostMapping("/{id}/corrections")
@@ -113,8 +119,9 @@ public class ReviewController {
       @CurrentStore Long storeId,
       Principal principal,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @RequestBody ReviewCorrectionRequest request) {
-    return write(storeId, principal, request.correction(id), true);
+    return write(storeId, principal, request.correction(id, version), true);
   }
 
   @GetMapping

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -55,6 +56,7 @@ import org.springframework.security.test.context.support.WithAnonymousUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
@@ -119,31 +121,13 @@ class ReviewControllerTest {
         .perform(
             post("/reviews/00000000-0000-7000-8000-000000000101/decisions")
                 .header("X-Store-ID", STORE_ID.toString())
+                .header("If-Match", "\"0\"")
                 .contentType("application/json")
-                .content(
-                    "{\"version\":0,\"decision\":\"APPROVE\",\"reason\":\"確認\",\"dedupe_key\":\"k\"}")
+                .content("{\"decision\":\"APPROVE\",\"reason\":\"確認\",\"dedupe_key\":\"k\"}")
                 .with(jwtUser(42L, "PERM_REVIEW_VIEW", "PERM_REVIEW_MODERATE")))
         .andExpect(status().isOk());
 
     verify(reviews).write(eq(STORE_ID), eq(42L), any(ReviewCommand.Decide.class));
-  }
-
-  @Test
-  @DisplayName("版を文字列で送った審査は全体の厳格な型照合で 400 になり service に届かないこと")
-  void decisionRejectsVersionSentAsString() throws Exception {
-    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
-
-    mockMvc
-        .perform(
-            post("/reviews/00000000-0000-7000-8000-000000000101/decisions")
-                .header("X-Store-ID", STORE_ID.toString())
-                .contentType("application/json")
-                .content(
-                    "{\"version\":\"0\",\"decision\":\"APPROVE\",\"reason\":\"確認\",\"dedupe_key\":\"k\"}")
-                .with(jwtUser(42L, "PERM_REVIEW_VIEW", "PERM_REVIEW_MODERATE")))
-        .andExpect(status().isBadRequest());
-
-    verifyNoInteractions(reviews);
   }
 
   @Test
@@ -229,17 +213,20 @@ class ReviewControllerTest {
     var view = List.of("PERM_REVIEW_VIEW");
     var manage = List.of("PERM_REVIEW_VIEW", "PERM_REVIEW_MANAGE");
     var moderate = List.of("PERM_REVIEW_VIEW", "PERM_REVIEW_MODERATE");
+    // 引数の解決は権限の判定より先なので、版を求める端点には If-Match を付けて権限の拒否まで届かせる
+    String version = "\"0\"";
     return List.of(
         new Guarded(get("/reviews"), view),
         new Guarded(get("/reviews/" + ID), view),
         new Guarded(get("/reviews/" + ID + "/history"), view),
         new Guarded(post("/reviews"), manage),
-        new Guarded(post("/reviews/" + ID + "/withdrawals"), manage),
-        new Guarded(post("/reviews/" + ID + "/permissions"), manage),
-        new Guarded(post("/reviews/" + ID + "/permission-revocations"), manage),
-        new Guarded(post("/reviews/" + ID + "/corrections"), manage),
-        new Guarded(post("/reviews/" + ID + "/decisions"), moderate),
-        new Guarded(put("/reviews/" + ID + "/publication"), moderate));
+        new Guarded(post("/reviews/" + ID + "/withdrawals").header("If-Match", version), manage),
+        new Guarded(post("/reviews/" + ID + "/permissions").header("If-Match", version), manage),
+        new Guarded(
+            post("/reviews/" + ID + "/permission-revocations").header("If-Match", version), manage),
+        new Guarded(post("/reviews/" + ID + "/corrections").header("If-Match", version), manage),
+        new Guarded(post("/reviews/" + ID + "/decisions").header("If-Match", version), moderate),
+        new Guarded(put("/reviews/" + ID + "/publication").header("If-Match", version), moderate));
   }
 
   @Test
@@ -275,8 +262,9 @@ class ReviewControllerTest {
     return List.of(
         post("/reviews").contentType("application/json").content(intake(originOrderId, "")),
         post("/reviews/" + ID + "/corrections")
+            .header("If-Match", "\"0\"")
             .contentType("application/json")
-            .content(intake(originOrderId, "\"version\":0,\"reason\":\"訂正\",")));
+            .content(intake(originOrderId, "\"reason\":\"訂正\",")));
   }
 
   private static ReviewViews.Written written(boolean replayed) {
@@ -375,5 +363,90 @@ class ReviewControllerTest {
         new SpelAwareProxyProjectionFactory().createProjection(ReviewDetailsView.class, row),
         null,
         false);
+  }
+
+  private static final String REVIEW = "/reviews/" + ID;
+  private static final String DECISION =
+      "{\"decision\":\"APPROVE\",\"reason\":\"確認\",\"dedupe_key\":\"k\"}";
+  private static final String WITHDRAWAL = "{\"reason\":\"取下げ\",\"dedupe_key\":\"k\"}";
+  private static final String GRANT =
+      "{\"basis_type\":\"WRITTEN\",\"granted_at\":\"2026-01-01T00:00:00Z\",\"evidence_note\":\"書面\",\"dedupe_key\":\"k\"}";
+  private static final String REVOCATION =
+      "{\"withdrawal_received_at\":\"2026-01-01T00:00:00Z\",\"reason\":\"撤回\",\"dedupe_key\":\"k\"}";
+  private static final String PUBLICATION = "{\"published\":true,\"dedupe_key\":\"k\"}";
+  private static final String CORRECTION = intake(null, "\"reason\":\"訂正\",");
+
+  /** 既存の口コミを URL で指す書き込み。If-Match の版が命令の版になる。 */
+  private static List<MockHttpServletRequestBuilder> addressed(String field) {
+    String version = field == null ? "" : field;
+    return List.of(
+        post(REVIEW + "/decisions").content(DECISION.replace("{", "{" + version)),
+        post(REVIEW + "/withdrawals").content(WITHDRAWAL.replace("{", "{" + version)),
+        post(REVIEW + "/permissions").content(GRANT.replace("{", "{" + version)),
+        post(REVIEW + "/permission-revocations").content(REVOCATION.replace("{", "{" + version)),
+        put(REVIEW + "/publication").content(PUBLICATION.replace("{", "{" + version)),
+        post(REVIEW + "/corrections").content(CORRECTION.replace("{", "{" + version)));
+  }
+
+  private ResultActions write(MockHttpServletRequestBuilder request, String ifMatch)
+      throws Exception {
+    request
+        .header("X-Store-ID", STORE_ID.toString())
+        .contentType("application/json")
+        .with(holding(ALL));
+    if (ifMatch != null) request.header("If-Match", ifMatch);
+    return mockMvc.perform(request);
+  }
+
+  @Test
+  @DisplayName("審査・取り下げ・公開許可・撤回・公開設定・訂正は、対象の版を If-Match で受け取り命令へ渡すこと")
+  void addressedWritesTakeTheVersionFromIfMatch() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    when(reviews.write(eq(STORE_ID), eq(42L), any())).thenReturn(written(false));
+    for (var request : addressed(null))
+      write(request, "\"5\"").andExpect(status().is2xxSuccessful());
+    var commands = ArgumentCaptor.forClass(ReviewCommand.class);
+    verify(reviews, times(6)).write(eq(STORE_ID), eq(42L), commands.capture());
+    assertThat(commands.getAllValues())
+        .extracting(
+            command ->
+                switch (command) {
+                  case ReviewCommand.Decide c -> c.version();
+                  case ReviewCommand.Withdraw c -> c.version();
+                  case ReviewCommand.Grant c -> c.version();
+                  case ReviewCommand.Revoke c -> c.version();
+                  case ReviewCommand.Publish c -> c.version();
+                  case ReviewCommand.Correct c -> c.version();
+                  case ReviewCommand.Receive c -> -1L;
+                })
+        .containsOnly(5L);
+  }
+
+  @Test
+  @DisplayName("If-Match の欠落は 428、形式違いは 400 で、service に届かないこと")
+  void missingIfMatchIs428AndMalformedIs400() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    for (var request : addressed(null)) write(request, null).andExpect(status().is(428));
+    for (var malformed : List.of("0", "\"0.5\"", "W/\"0\"", "\"-1\"", "\"0\", \"1\""))
+      for (var request : addressed(null))
+        write(request, malformed).andExpect(status().isBadRequest());
+    verifyNoInteractions(reviews);
+  }
+
+  @Test
+  @DisplayName("本文に残した対象の版は未知の項目として 400 になること")
+  void addressedVersionLeftInTheBodyIsRejected() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    for (var request : addressed("\"version\":5,"))
+      write(request, "\"5\"").andExpect(status().isBadRequest());
+    verifyNoInteractions(reviews);
+  }
+
+  @Test
+  @DisplayName("受付は If-Match を求めないこと")
+  void receiptTakesNoIfMatch() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    when(reviews.write(eq(STORE_ID), eq(42L), any())).thenReturn(written(false));
+    write(post("/reviews").content(intake(null, "")), null).andExpect(status().isCreated());
   }
 }

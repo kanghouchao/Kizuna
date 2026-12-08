@@ -1641,8 +1641,8 @@ export async function updateAdvertisingCost(
   values: AdvertisingCostValues, reason: string, storeId = STORE1_ID,
 ): Promise<{ id: string; version: number }> {
   const response = await request.put(`/api/advertising-costs/${cost.id}`, {
-    headers: { 'X-Store-ID': storeId, Authorization: `Bearer ${token}` },
-    data: { ...values, version: cost.version, reason, request_id: crypto.randomUUID() },
+    headers: { 'X-Store-ID': storeId, Authorization: `Bearer ${token}`, ...ifMatch(cost.version) },
+    data: { ...values, reason, request_id: crypto.randomUUID() },
   });
   expect(response.status(), await response.text()).toBe(200);
   return response.json();
@@ -1653,8 +1653,8 @@ export async function deleteAdvertisingCost(
   reason: string, storeId = STORE1_ID,
 ): Promise<void> {
   const response = await request.delete(`/api/advertising-costs/${cost.id}`, {
-    headers: { 'X-Store-ID': storeId, Authorization: `Bearer ${token}` },
-    data: { version: cost.version, reason, request_id: crypto.randomUUID() },
+    headers: { 'X-Store-ID': storeId, Authorization: `Bearer ${token}`, ...ifMatch(cost.version) },
+    data: { reason, request_id: crypto.randomUUID() },
   });
   expect(response.status(), await response.text()).toBe(204);
 }

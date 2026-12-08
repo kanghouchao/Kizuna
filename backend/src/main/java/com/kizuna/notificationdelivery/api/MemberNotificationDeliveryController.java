@@ -8,6 +8,7 @@ import com.kizuna.notificationdelivery.api.dto.DeliveryResponse;
 import com.kizuna.notificationdelivery.api.dto.DeliverySummary;
 import com.kizuna.notificationdelivery.application.NotificationService;
 import com.kizuna.shared.exception.DbConstraint;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.shared.web.Replays;
 import jakarta.validation.Valid;
@@ -67,10 +68,11 @@ public class MemberNotificationDeliveryController {
   public DeliveryResponse queue(
       Principal principal,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody DeliveryActionRequest request) {
     return DeliveryResponse.of(
         notifications.queue(
-            null, JwtClaims.userIdOf(principal), id, request.version(), request.reason(), false));
+            null, JwtClaims.userIdOf(principal), id, version, request.reason(), false));
   }
 
   @PostMapping("/{id}/retries")
@@ -79,17 +81,13 @@ public class MemberNotificationDeliveryController {
   public ResponseEntity<DeliveryResponse> retry(
       Principal principal,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody DeliveryActionRequest request) {
     return ResponseEntity.status(201)
         .body(
             DeliveryResponse.of(
                 notifications.queue(
-                    null,
-                    JwtClaims.userIdOf(principal),
-                    id,
-                    request.version(),
-                    request.reason(),
-                    true)));
+                    null, JwtClaims.userIdOf(principal), id, version, request.reason(), true)));
   }
 
   @PostMapping("/{id}/resolutions")
@@ -98,6 +96,7 @@ public class MemberNotificationDeliveryController {
   public ResponseEntity<DeliveryResponse> resolve(
       Principal principal,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody DeliveryResolutionRequest request) {
     return ResponseEntity.status(201)
         .body(
@@ -106,7 +105,7 @@ public class MemberNotificationDeliveryController {
                     null,
                     JwtClaims.userIdOf(principal),
                     id,
-                    request.version(),
+                    version,
                     request.outcome(),
                     request.reason())));
   }

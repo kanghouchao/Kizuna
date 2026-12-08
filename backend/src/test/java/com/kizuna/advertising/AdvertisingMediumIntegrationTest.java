@@ -128,7 +128,7 @@ class AdvertisingMediumIntegrationTest {
     var cost = create(store, id);
     costs.delete(
         store,
-        new DeleteRequest(cost.version(), "誤入力", UUID.randomUUID()).command(cost.id()),
+        new DeleteRequest("誤入力", UUID.randomUUID()).command(cost.id(), cost.version()),
         actorId);
 
     assertThatThrownBy(() -> media.delete(store, actorId, id, 0L))
@@ -150,16 +150,8 @@ class AdvertisingMediumIntegrationTest {
     costs.replace(
         store,
         new ReplaceRequest(
-                AdvertisingCategory.SALES,
-                id,
-                null,
-                null,
-                null,
-                200,
-                cost.version(),
-                "修正",
-                UUID.randomUUID())
-            .command(cost.id()),
+                AdvertisingCategory.SALES, id, null, null, null, 200, "修正", UUID.randomUUID())
+            .command(cost.id(), cost.version()),
         actorId);
 
     media.rename(store, actorId, id, "新名", 0L);

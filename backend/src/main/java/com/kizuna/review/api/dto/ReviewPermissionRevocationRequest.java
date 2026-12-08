@@ -4,8 +4,8 @@ import com.kizuna.review.domain.ReviewCommand;
 import java.time.OffsetDateTime;
 
 public record ReviewPermissionRevocationRequest(
-    Long version, OffsetDateTime withdrawalReceivedAt, String reason, String dedupeKey) {
-  public ReviewCommand.Revoke revoke(String id) {
+    OffsetDateTime withdrawalReceivedAt, String reason, String dedupeKey) {
+  public ReviewCommand.Revoke revoke(String id, long version) {
     return new ReviewCommand.Revoke(id, version, withdrawalReceivedAt, reason, dedupeKey);
   }
 }

@@ -2,6 +2,7 @@ package com.kizuna.survey.api;
 
 import com.kizuna.shared.exception.DbConstraint;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.shared.web.Replays;
 import com.kizuna.survey.api.dto.SurveyAnswerActionRequest;
@@ -40,11 +41,12 @@ public class SurveyResponseController {
       @CurrentStore Long storeId,
       Principal principal,
       @PathVariable String aid,
+      @IfMatchVersion long version,
       @RequestBody SurveyAnswerActionRequest r) {
     return write(
         storeId,
         principal,
-        new SurveyCommand.Withdraw(aid, r.version(), r.reason(), r.dedupeKey()),
+        new SurveyCommand.Withdraw(aid, version, r.reason(), r.dedupeKey()),
         false);
   }
 
@@ -54,11 +56,12 @@ public class SurveyResponseController {
       @CurrentStore Long storeId,
       Principal principal,
       @PathVariable String aid,
+      @IfMatchVersion long version,
       @RequestBody SurveyAnswerCorrectionRequest r) {
     return write(
         storeId,
         principal,
-        new SurveyCommand.Correct(aid, r.version(), r.reason(), r.input(), r.dedupeKey()),
+        new SurveyCommand.Correct(aid, version, r.reason(), r.input(), r.dedupeKey()),
         true);
   }
 

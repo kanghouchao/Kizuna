@@ -1,6 +1,7 @@
 package com.kizuna.notificationdelivery.domain;
 
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -94,20 +95,24 @@ public class NotificationDelivery extends DeliveryRecord {
     if (!content().equals(input)) throw new ConflictException("同じ要求キーに異なる通知が指定されています");
   }
 
-  public void queue(Long version, String reason, boolean retry) {
-    if (!Objects.equals(getVersion(), version)
-        || (retry
-            ? status != DeliveryStatus.FAILED && status != DeliveryStatus.BLOCKED
-            : status != DeliveryStatus.DRAFT))
-      throw new ConflictException("通知の状態が変わりました。再取得して確認してください");
+  public void requireVersion(long expected) {
+    if (!Objects.equals(getVersion(), expected))
+      throw new PreconditionFailedException("通知が他の操作で更新されています。最新の状態を取得してやり直してください");
+  }
+
+  /** 版の照合（requireVersion）を通った後の判定。版が合っていても状態が合わない要求は、取り直しても通らない。 */
+  public void queue(String reason, boolean retry) {
+    if (retry && status != DeliveryStatus.FAILED && status != DeliveryStatus.BLOCKED)
+      throw new ConflictException("再試行できるのは、送信できなかった通知だけです");
+    if (!retry && status != DeliveryStatus.DRAFT)
+      throw new ConflictException("送信待ちにできるのは、下書きの通知だけです");
     this.reason = DeliveryContent.clean(reason, 500);
     status = DeliveryStatus.QUEUED;
   }
 
   /** 結果不明だけを職員の判定で終端へ移す。判定は試行の一つとして数える。 */
-  public void resolve(Long version, DeliveryResolution outcome, String reason) {
-    if (!Objects.equals(getVersion(), version) || status != DeliveryStatus.UNKNOWN)
-      throw new ConflictException("通知の状態が変わりました。再取得して確認してください");
+  public void resolve(DeliveryResolution outcome, String reason) {
+    if (status != DeliveryStatus.UNKNOWN) throw new ConflictException("判定できるのは、送信結果が不明な通知だけです");
     this.reason = DeliveryContent.clean(reason, 500);
     status = outcome.status();
     attemptCount++;

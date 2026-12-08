@@ -178,12 +178,15 @@ describe('編集', () => {
     fireEvent.change(await screen.findByLabelText('本文'), { target: { value: '直した本文' } });
     fireEvent.click(screen.getByRole('button', { name: '記事を保存' }));
     await waitFor(() =>
-      expect(api.update).toHaveBeenCalledWith('7', {
-        title: '夏のお知らせ',
-        body: '直した本文',
-        cover_image_url: cover,
-        version: 3,
-      })
+      expect(api.update).toHaveBeenCalledWith(
+        '7',
+        {
+          title: '夏のお知らせ',
+          body: '直した本文',
+          cover_image_url: cover,
+        },
+        3
+      )
     );
   });
 
@@ -201,12 +204,11 @@ describe('編集', () => {
     fireEvent.change(await screen.findByLabelText('本文'), { target: { value: '直した本文' } });
     fireEvent.click(screen.getByRole('button', { name: '記事を保存' }));
     await waitFor(() =>
-      expect(api.update).toHaveBeenCalledWith('7', {
-        title: '夏のお知らせ',
-        body: '直した本文',
-        cover_image_url: null,
-        version: 3,
-      })
+      expect(api.update).toHaveBeenCalledWith(
+        '7',
+        { title: '夏のお知らせ', body: '直した本文', cover_image_url: null },
+        3
+      )
     );
     // 保存の反映が終わるまで公開設定は操作できない
     await waitFor(() =>
@@ -216,13 +218,16 @@ describe('編集', () => {
     fireEvent.change(screen.getByLabelText(/公開開始/), { target: { value: '2026-11-01T20:00' } });
     fireEvent.click(screen.getByRole('button', { name: '公開設定を保存' }));
     await waitFor(() =>
-      expect(api.updatePublication).toHaveBeenCalledWith('7', {
-        published: true,
-        publish_from: '2026-11-01T11:00:00.000Z',
-        publish_until: null,
-        display_order: null,
-        version: 4,
-      })
+      expect(api.updatePublication).toHaveBeenCalledWith(
+        '7',
+        {
+          published: true,
+          publish_from: '2026-11-01T11:00:00.000Z',
+          publish_until: null,
+          display_order: null,
+        },
+        4
+      )
     );
     expect(await screen.findByText('掲出中')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: '記事を削除' }));
@@ -232,8 +237,10 @@ describe('編集', () => {
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/store/1/articles'));
   });
 
-  test('記事の保存の 409 は入力を残し、押した保存のボタンのそばにだけ案内を出して、読み込むと置き換える', async () => {
-    api.update.mockRejectedValue({ response: { status: 409, data: { error: '競合しました' } } });
+  test('記事の保存の 412 は入力を残し、押した保存のボタンのそばにだけ案内を出して、読み込むと置き換え、読み直した版で送り直せる', async () => {
+    api.update.mockRejectedValueOnce({
+      response: { status: 412, data: { error: '競合しました' } },
+    });
     render(<ArticleEditPage />);
     fireEvent.change(await screen.findByLabelText('表題'), { target: { value: '改題' } });
     fireEvent.click(screen.getByRole('button', { name: '記事を保存' }));
@@ -258,10 +265,20 @@ describe('編集', () => {
     expect(await screen.findByDisplayValue('他の人の表題')).toBeVisible();
     expect(screen.getByRole('button', { name: '記事を保存' })).toBeEnabled();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    api.update.mockResolvedValue({ ...article, title: '他の人の表題', version: 10 });
+    fireEvent.click(screen.getByRole('button', { name: '記事を保存' }));
+    await waitFor(() =>
+      expect(api.update).toHaveBeenLastCalledWith(
+        '7',
+        { title: '他の人の表題', body: '本文です', cover_image_url: null },
+        9
+      )
+    );
   });
 
-  test('公開設定の保存の 409 は、公開設定を保存のボタンのそばに案内を出す', async () => {
-    api.updatePublication.mockRejectedValue({ response: { status: 409 } });
+  test('公開設定の保存の 412 は、公開設定を保存のボタンのそばに案内を出す', async () => {
+    api.updatePublication.mockRejectedValue({ response: { status: 412 } });
     render(<ArticleEditPage />);
     fireEvent.click(await screen.findByRole('button', { name: '公開設定を保存' }));
     const banner = await screen.findByRole('alert');
@@ -270,8 +287,8 @@ describe('編集', () => {
     expect(save.compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  test('削除の 409 も競合として扱い、画面に留まる', async () => {
-    api.remove.mockRejectedValue({ response: { status: 409 } });
+  test('削除の 412 も競合として扱い、画面に留まる', async () => {
+    api.remove.mockRejectedValue({ response: { status: 412 } });
     render(<ArticleEditPage />);
     fireEvent.click(await screen.findByRole('button', { name: '記事を削除' }));
     fireEvent.click(

@@ -69,11 +69,12 @@ public class NotificationService {
 
   @Transactional
   public DeliveryView queue(
-      Long storeId, long actorId, String id, Long version, String reason, boolean retry) {
+      Long storeId, long actorId, String id, long version, String reason, boolean retry) {
     var actor = identities.requireActor(actorId);
     var row = lock(storeId, id);
+    row.requireVersion(version);
     contacts.resolve(storeId, row.content());
-    row.queue(version, reason, retry);
+    row.queue(reason, retry);
     deliveries.flush();
     audit.append(row, actor, retry ? "NOTIFICATION_RETRIED" : "NOTIFICATION_QUEUED");
     return response(storeId, row);
@@ -84,12 +85,13 @@ public class NotificationService {
       Long storeId,
       long actorId,
       String id,
-      Long version,
+      long version,
       DeliveryResolution outcome,
       String reason) {
     var actor = identities.requireActor(actorId);
     var row = lock(storeId, id);
-    row.resolve(version, outcome, reason);
+    row.requireVersion(version);
+    row.resolve(outcome, reason);
     deliveries.flush();
     attempts.saveAndFlush(
         DeliveryAttempt.resolution(row, actor.id(), actor.name(), Timestamps.now()));

@@ -233,9 +233,9 @@ test('訂正再受付は訂正画面へのリンクにする', async () => {
     '/store/1/reviews/10/edit'
   );
 });
-test('409は再送せず最新状態を確認して操作を選び直す', async () => {
+test.each([412, 409])('%iは再送せず最新状態を確認して操作を選び直す', async status => {
   permission('REVIEW_VIEW', 'REVIEW_MODERATE');
-  api.write.mockRejectedValueOnce({ response: { status: 409 } });
+  api.write.mockRejectedValueOnce({ response: { status } });
   render(<ReviewDetailPage />);
   await approve();
   await screen.findByText(
@@ -247,6 +247,22 @@ test('409は再送せず最新状態を確認して操作を選び直す', async
   fireEvent.click(screen.getByRole('button', { name: '最新状態を確認して戻る' }));
   await screen.findByText('取り下げ済み', { selector: '[data-slot="badge"]' });
   expect(api.write).toHaveBeenCalledTimes(1);
+});
+test('412 の後に読み直した口コミから操作を選び直すと、最新の版で送ること', async () => {
+  permission('REVIEW_VIEW', 'REVIEW_MODERATE');
+  api.write
+    .mockRejectedValueOnce({ response: { status: 412 } })
+    .mockResolvedValueOnce(written({ ...row, status: 'APPROVED', version: 2 }));
+  render(<ReviewDetailPage />);
+  await approve();
+  api.get.mockResolvedValue({ ...row, version: 1 });
+  fireEvent.click(await screen.findByRole('button', { name: '最新状態を確認して戻る' }));
+  await approve();
+  await waitFor(() => expect(api.write).toHaveBeenCalledTimes(2));
+  expect(api.write.mock.calls.map(call => (call[0].input as { version: number }).version)).toEqual([
+    0, 1,
+  ]);
+  expect(api.write.mock.calls[1][1]).not.toBe(api.write.mock.calls[0][1]);
 });
 test('操作が404なら口コミの失効を表示し、一覧へのリンクだけを出す', async () => {
   permission('REVIEW_VIEW', 'REVIEW_MODERATE');

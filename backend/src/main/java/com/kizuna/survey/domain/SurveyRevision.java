@@ -1,6 +1,7 @@
 package com.kizuna.survey.domain;
 
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import com.kizuna.survey.domain.SurveyValues.RevisionStatus;
 import jakarta.persistence.Column;
@@ -77,8 +78,16 @@ public class SurveyRevision extends StoreScopedEntity {
     return revision;
   }
 
+  /** 要求の URL が指すこの設問版の版（If-Match）を照合する。 */
   public void requireVersion(Long expected) {
-    if (!getVersion().equals(expected)) throw new ConflictException("設問版が更新されています。最新の内容を確認してください");
+    if (!getVersion().equals(expected))
+      throw new PreconditionFailedException("設問版が他の操作で更新されています。最新の状態を取得してやり直してください");
+  }
+
+  /** 回答の受付は設問版の下への追加なので、本文で送られた設問版の版は前提の版として照合する。 */
+  public void requireReceivingVersion(Long expected) {
+    if (!getVersion().equals(expected))
+      throw new ConflictException("回答を受け付ける設問版が更新されています。設問版を確認し直してください");
   }
 
   public void replace(SurveyDefinition definition) {

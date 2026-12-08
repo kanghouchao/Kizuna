@@ -17,6 +17,7 @@ import com.kizuna.audit.recording.AuditChange;
 import com.kizuna.audit.recording.AuditWriter;
 import com.kizuna.shared.config.AppProperties;
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.task.application.TaskLifecycle;
 import com.kizuna.task.application.TaskRegistry;
@@ -36,8 +37,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -81,6 +84,8 @@ class TaskExecutorTest {
             call -> {
               ExecutionAttempt a = call.getArgument(0);
               a.setId((long) attempts.size() + 1);
+              // JPA が挿入時に振る初版を模す。以後の更新では版を進めない
+              ReflectionTestUtils.setField(a, "version", 0L);
               attempts.put(a.getId(), a);
               return a;
             });
@@ -147,7 +152,7 @@ class TaskExecutorTest {
                         LocalDate.of(2026, 10, 7)),
                     operator))
         .isInstanceOf(ConflictException.class);
-    assertThatThrownBy(() -> executor.retry(first.execution().id(), "二重", operator))
+    assertThatThrownBy(() -> executor.retry(first.execution().id(), 0L, "二重", operator))
         .isInstanceOf(ConflictException.class);
     var events = org.mockito.ArgumentCaptor.forClass(AuditChange.class);
     verify(audit, times(2)).append(events.capture());
@@ -197,7 +202,7 @@ class TaskExecutorTest {
 
     assertThat(replay.created()).isFalse();
     assertThat(replay.execution()).isEqualTo(failed);
-    assertThatThrownBy(() -> executor.retry(failed.id(), "再試行", operator))
+    assertThatThrownBy(() -> executor.retry(failed.id(), 0L, "再試行", operator))
         .isInstanceOf(AccessDeniedException.class);
     verify(handler).execute(any());
     assertThat(attempts).hasSize(1);
@@ -210,19 +215,19 @@ class TaskExecutorTest {
     assertThat(failed.status()).isEqualTo("FAILED");
     assertThat(failed.failureCode()).isEqualTo("EXECUTION_FAILED");
     assertThat(failed.toString()).doesNotContain("private payload");
-    assertThatThrownBy(() -> executor.retry(failed.id(), " ", operator))
+    assertThatThrownBy(() -> executor.retry(failed.id(), 0L, " ", operator))
         .isInstanceOf(ServiceException.class);
     doReturn(2L).when(handler).execute(any());
     when(identities.requireService(anyLong(), any()))
         .thenReturn(new AuditActor(10L, "SERVICE", "新しい実行主体名"));
-    var retried = executor.retry(failed.id(), "復旧を確認", operator);
+    var retried = executor.retry(failed.id(), 0L, "復旧を確認", operator);
     assertThat(retried.status()).isEqualTo("SUCCEEDED");
     assertThat(retried.retryOf()).isEqualTo(failed.id());
     assertThat(retried.reason()).isEqualTo("復旧を確認");
     assertThat(retried.serviceName()).isEqualTo("新しい実行主体名");
     assertThat(lifecycle.get(failed.id()).serviceName()).isEqualTo("実行主体");
     assertThat(lifecycle.get(failed.id()).status()).isEqualTo("FAILED");
-    assertThatThrownBy(() -> executor.retry(failed.id(), "古い試行", operator))
+    assertThatThrownBy(() -> executor.retry(failed.id(), 0L, "古い試行", operator))
         .isInstanceOf(ConflictException.class);
   }
 
@@ -244,16 +249,42 @@ class TaskExecutorTest {
   @Test
   void interruptedStartIsRecoverableButFinishedRecordsRemainImmutable() {
     var start = lifecycle.begin(command("abandoned"), service, null, "SCHEDULED");
-    assertThatThrownBy(() -> lifecycle.interrupt(start.id(), "停止確認", operator, 300))
+    assertThatThrownBy(() -> lifecycle.interrupt(start.id(), 0L, "停止確認", operator, 300))
         .isInstanceOf(ConflictException.class);
-    assertThat(lifecycle.interrupt(start.id(), "停止確認", operator, 0).status())
+    assertThat(lifecycle.interrupt(start.id(), 0L, "停止確認", operator, 0).status())
         .isEqualTo("INTERRUPTED");
     assertThat(lifecycle.fail(start.id(), "EXECUTION_FAILED").status()).isEqualTo("INTERRUPTED");
     var events = org.mockito.ArgumentCaptor.forClass(AuditChange.class);
     verify(audit, times(2)).append(events.capture());
     assertThat(events.getAllValues().getLast().beforeValues()).doesNotContainKey("reason");
     assertThat(events.getAllValues().getLast().afterValues()).containsEntry("reason", "停止確認");
-    assertThat(executor.retry(start.id(), "復旧", operator).status()).isEqualTo("SUCCEEDED");
+    assertThat(executor.retry(start.id(), 0L, "復旧", operator).status()).isEqualTo("SUCCEEDED");
+  }
+
+  @Test
+  @DisplayName("古い版の再試行は 412 の例外で拒み、新しい試行を作らず処理も動かさないこと")
+  void staleRetryIsRefusedBeforeANewAttempt() {
+    when(handler.execute(any())).thenThrow(new IllegalStateException("処理失敗"));
+    var failed = executor.executeScheduled(command("stale-retry")).execution();
+    ReflectionTestUtils.setField(attempts.get(failed.id()), "version", 1L);
+
+    assertThatThrownBy(() -> executor.retry(failed.id(), 0L, "再試行", operator))
+        .isInstanceOf(PreconditionFailedException.class);
+
+    assertThat(attempts).hasSize(1);
+    verify(handler).execute(any());
+  }
+
+  @Test
+  @DisplayName("古い版の中断は 412 の例外で拒み、試行を実行中のまま残すこと")
+  void staleInterruptionLeavesTheAttemptRunning() {
+    var start = lifecycle.begin(command("stale-interrupt"), service, null, "SCHEDULED");
+    ReflectionTestUtils.setField(attempts.get(start.id()), "version", 1L);
+
+    assertThatThrownBy(() -> lifecycle.interrupt(start.id(), 0L, "停止確認", operator, 0))
+        .isInstanceOf(PreconditionFailedException.class);
+
+    assertThat(lifecycle.get(start.id()).status()).isEqualTo("RUNNING");
   }
 
   @Test

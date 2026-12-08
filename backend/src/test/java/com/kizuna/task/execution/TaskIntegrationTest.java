@@ -12,6 +12,7 @@ import com.kizuna.audit.recording.AuditReader;
 import com.kizuna.audit.recording.AuditWriter;
 import com.kizuna.shared.config.AppProperties;
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
 import com.kizuna.store.domain.StoreRepository;
@@ -36,6 +37,7 @@ import javax.sql.DataSource;
 import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -105,13 +107,13 @@ class TaskIntegrationTest {
                 Long.class,
                 failed.id().toString()))
         .isEqualTo(1);
-    var succeeded = executor.retry(failed.id(), "原因を修正したため", OPERATOR);
+    var succeeded = executor.retry(failed.id(), failed.version(), "原因を修正したため", OPERATOR);
     assertThat(succeeded.status()).isEqualTo("SUCCEEDED");
     assertThat(succeeded.retryOf()).isEqualTo(failed.id());
     assertThat(succeeded.attemptNumber()).isEqualTo(2);
     assertThat(countProbe(succeeded.id())).isEqualTo(1);
     assertThat(executor.executeScheduled(command).execution().id()).isEqualTo(succeeded.id());
-    assertThatThrownBy(() -> executor.retry(succeeded.id(), "二重実行", OPERATOR))
+    assertThatThrownBy(() -> executor.retry(succeeded.id(), succeeded.version(), "二重実行", OPERATOR))
         .isInstanceOf(ConflictException.class);
     assertThat(first.getBean(TaskLifecycle.class).get(failed.id()).status()).isEqualTo("FAILED");
   }
@@ -166,7 +168,7 @@ class TaskIntegrationTest {
                 () ->
                     second
                         .getBean(TaskLifecycle.class)
-                        .interrupt(current.id(), "状態確認", OPERATOR, 0))
+                        .interrupt(current.id(), current.version(), "状態確認", OPERATOR, 0))
             .isInstanceOf(PessimisticLockingFailureException.class);
       } finally {
         probe.release.countDown();
@@ -183,10 +185,62 @@ class TaskIntegrationTest {
     var lifecycle = first.getBean(TaskLifecycle.class);
     var started = lifecycle.begin(command(), SERVICE, null, "SCHEDULED");
     var interrupted =
-        second.getBean(TaskLifecycle.class).interrupt(started.id(), "停止を確認", OPERATOR, 0);
+        second
+            .getBean(TaskLifecycle.class)
+            .interrupt(started.id(), lifecycle.get(started.id()).version(), "停止を確認", OPERATOR, 0);
     assertThat(interrupted.status()).isEqualTo("INTERRUPTED");
-    assertThat(second.getBean(TaskExecutor.class).retry(started.id(), "復旧を確認", OPERATOR).status())
+    assertThat(
+            second
+                .getBean(TaskExecutor.class)
+                .retry(started.id(), interrupted.version(), "復旧を確認", OPERATOR)
+                .status())
         .isEqualTo("SUCCEEDED");
+  }
+
+  @Test
+  @DisplayName("成功・失敗・中断の応答の版は、確定した行の版と一致すること")
+  void resultsCarryTheCommittedVersion() {
+    var executor = first.getBean(TaskExecutor.class);
+    var lifecycle = first.getBean(TaskLifecycle.class);
+    var succeeded = executor.executeScheduled(command()).execution();
+    assertThat(succeeded.version()).isEqualTo(lifecycle.get(succeeded.id()).version());
+    var handler = first.getBean(Probe.class);
+    handler.fail = true;
+    ExecutionResult failed;
+    try {
+      failed = executor.executeScheduled(command()).execution();
+    } finally {
+      handler.fail = false;
+    }
+    assertThat(failed.version()).isEqualTo(lifecycle.get(failed.id()).version());
+    var started = lifecycle.begin(command(), SERVICE, null, "SCHEDULED");
+    var interrupted =
+        lifecycle.interrupt(
+            started.id(), lifecycle.get(started.id()).version(), "停止を確認", OPERATOR, 0);
+    assertThat(interrupted.version()).isEqualTo(lifecycle.get(started.id()).version());
+  }
+
+  @Test
+  @DisplayName("読んだ後に版が進んだ試行の再試行・中断は 412 の例外で拒み、行を変えないこと")
+  void staleVersionIsRefusedAgainstTheStoredRow() {
+    var lifecycle = first.getBean(TaskLifecycle.class);
+    var started = lifecycle.begin(command(), SERVICE, null, "SCHEDULED");
+    var read = lifecycle.get(started.id());
+    var interrupted = lifecycle.interrupt(started.id(), read.version(), "停止を確認", OPERATOR, 0);
+
+    assertThatThrownBy(() -> lifecycle.interrupt(started.id(), read.version(), "再確認", OPERATOR, 0))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(
+            () ->
+                first
+                    .getBean(TaskExecutor.class)
+                    .retry(started.id(), read.version(), "復旧を確認", OPERATOR))
+        .isInstanceOf(PreconditionFailedException.class);
+    var stored = lifecycle.get(started.id());
+    assertThat(stored.version()).isEqualTo(interrupted.version());
+    assertThat(stored.status()).isEqualTo("INTERRUPTED");
+    assertThat(stored.reason()).isEqualTo(interrupted.reason());
+    assertThat(lifecycle.latest(read.requestId()).getId()).isEqualTo(started.id());
   }
 
   @Test

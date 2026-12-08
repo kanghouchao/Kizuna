@@ -41,7 +41,6 @@ public final class AdvertisingRequests {
       @JsonProperty(required = true) String planName,
       @JsonProperty(required = true) @PositiveOrZero(message = NON_NEGATIVE) Integer inquiryCount,
       @PositiveOrZero(message = NON_NEGATIVE) Integer amount,
-      @NotNull(message = "版を指定してください") @PositiveOrZero(message = NON_NEGATIVE) Long version,
       String reason,
       @NotNull(message = "要求識別子を指定してください") UUID requestId) {
     public ReplaceRequest {
@@ -51,7 +50,7 @@ public final class AdvertisingRequests {
       reason = AdvertisingValues.reason(reason);
     }
 
-    public AdvertisingCommand.Replace command(String id) {
+    public AdvertisingCommand.Replace command(String id, long version) {
       return new AdvertisingCommand.Replace(
           id,
           category,
@@ -66,15 +65,12 @@ public final class AdvertisingRequests {
     }
   }
 
-  public record DeleteRequest(
-      @NotNull(message = "版を指定してください") @PositiveOrZero(message = NON_NEGATIVE) Long version,
-      String reason,
-      @NotNull(message = "要求識別子を指定してください") UUID requestId) {
+  public record DeleteRequest(String reason, @NotNull(message = "要求識別子を指定してください") UUID requestId) {
     public DeleteRequest {
       reason = AdvertisingValues.reason(reason);
     }
 
-    public AdvertisingCommand.Delete command(String id) {
+    public AdvertisingCommand.Delete command(String id, long version) {
       return new AdvertisingCommand.Delete(id, version, reason, requestId);
     }
   }
@@ -82,15 +78,13 @@ public final class AdvertisingRequests {
   public record CopyRequest(
       @NotNull(message = "前月の版を指定してください") @PositiveOrZero(message = NON_NEGATIVE)
           Long sourceVersion,
-      @NotNull(message = "対象月の版を指定してください") @PositiveOrZero(message = NON_NEGATIVE)
-          Long targetVersion,
       String reason,
       @NotNull(message = "要求識別子を指定してください") UUID requestId) {
     public CopyRequest {
       reason = AdvertisingValues.reason(reason);
     }
 
-    public AdvertisingCommand.Copy command(String targetMonth) {
+    public AdvertisingCommand.Copy command(String targetMonth, long targetVersion) {
       return new AdvertisingCommand.Copy(
           targetMonth, sourceVersion, targetVersion, reason, requestId);
     }

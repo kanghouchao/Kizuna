@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import { createBdd } from 'playwright-bdd';
 import { APP_URL } from '../base-url';
-import { createPermissionRole, authorizedStoreIds, createServiceIdentity, createStaffFixture, loginUser, openLoginForm, waitStaffLanding } from './store-api';
+import { createPermissionRole, authorizedStoreIds, createServiceIdentity, createStaffFixture, loginUser, openLoginForm, waitStaffLanding, ifMatch } from './store-api';
 const { Given, When, Then } = createBdd();
 let operator = '';
 let viewer = '';
@@ -59,7 +59,7 @@ When('失効処理の候補と再送と未来日の拒否を確認する', async
   expect(future.status()).toBe(201);
   const failed = (await future.json()).execution;
   expect(failed.status).toBe('FAILED');
-  expect((await request.post(`/api/task-executions/${failed.id}/retries`, { headers: headers(viewer), data: { reason: '権限境界の検証' } })).status()).toBe(403);
+  expect((await request.post(`/api/task-executions/${failed.id}/retries`, { headers: { ...headers(viewer), ...ifMatch(failed.version) }, data: { reason: '権限境界の検証' } })).status()).toBe(403);
 });
 
 Then('失効処理を画面から選択して結果を確認できる', async ({ page, $testInfo }) => {

@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Objects;
 
 public record SurveyRevisionReplaceRequest(
-    Long version, String title, List<SurveyQuestionRequest> questions, String dedupeKey) {
+    String title, List<SurveyQuestionRequest> questions, String dedupeKey) {
   @JsonAnySetter
   public void unknown(String key, Object value) {
     throw SurveyInput.invalid();

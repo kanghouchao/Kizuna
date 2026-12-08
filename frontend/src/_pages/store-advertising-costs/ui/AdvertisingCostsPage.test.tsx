@@ -3,7 +3,8 @@ import { mediumApi } from '@/entities/medium';
 import { useMe } from '@/entities/user';
 import { storeSessionToken } from '@/shared/api';
 import { notify } from '@/shared/notify';
-import { advertisingApi, type Cost } from '../api/advertising';
+import { LOAD_LATEST_LABEL } from '@/shared/ui';
+import { advertisingApi, previousMonth, type Cost } from '../api/advertising';
 import AdvertisingCostsPage from './AdvertisingCostsPage';
 
 jest.mock('@/widgets/admin-shell', () => ({
@@ -20,7 +21,7 @@ jest.mock('@/entities/user/model/MeContext', () => ({
 jest.mock('@/entities/medium', () => ({ mediumApi: { options: jest.fn() } }));
 jest.mock('../api/advertising', () => ({
   ...jest.requireActual('../api/advertising'),
-  advertisingApi: { list: jest.fn(), month: jest.fn(), mutate: jest.fn() },
+  advertisingApi: { list: jest.fn(), month: jest.fn(), mutate: jest.fn(), get: jest.fn() },
 }));
 jest.mock('@/shared/notify', () => ({
   notify: { success: jest.fn(), error: jest.fn(), warning: jest.fn() },
@@ -156,3 +157,188 @@ test.each([
   expect(await within(dialog).findByRole('alert')).toHaveTextContent('広告費が見つかりません');
   expect(replayButtons()).toHaveLength(0);
 });
+
+const STALE = '広告費が他の操作で更新されています。最新の状態を取得してやり直してください';
+const stale = () =>
+  Object.assign(new Error('rejected'), { response: { status: 412, data: { error: STALE } } });
+const conflictNotice = () =>
+  screen.queryByText(/他の操作で更新されたため、操作を止めています/, { ignore: 'script' });
+const loadLatest = () => screen.getByRole('button', { name: LOAD_LATEST_LABEL });
+// 他の担当者が金額を改め、版が進んだ行
+const current: Cost = { ...cost, amount: 500, version: 3 };
+
+test('変更が 412 になったら入力を残して送信を止め、一覧は取り直し、案内から最新の行を読み込んでから送り直せること', async () => {
+  api.mutate.mockRejectedValueOnce(stale()).mockResolvedValueOnce(undefined as never);
+  api.get.mockResolvedValueOnce(current);
+  const dialog = await submitEdit();
+  await waitFor(() => expect(conflictNotice()).toBeInTheDocument());
+  await waitFor(() => expect(notify.error).toHaveBeenCalledWith(STALE));
+  await waitFor(() => expect(api.list.mock.calls.length).toBeGreaterThan(1));
+  expect(replayButtons()).toHaveLength(0);
+  const save = within(dialog).getByRole('button', { name: '保存する' });
+  await waitFor(() => expect(loadLatest()).toBeEnabled());
+  expect(save).toBeDisabled();
+  expect(within(dialog).getByLabelText('理由')).toHaveValue('月額改定');
+  expect(within(dialog).getByLabelText('金額（円）')).toHaveValue(100);
+  fireEvent.click(save);
+  expect(api.mutate).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(loadLatest());
+  await waitFor(() => expect(conflictNotice()).not.toBeInTheDocument());
+  expect(api.get).toHaveBeenCalledWith('cost-1');
+  // 読み込んだ後は他の担当者の変更が見え、入力はその行から始め直す
+  expect(within(dialog).getByLabelText('金額（円）')).toHaveValue(500);
+  expect(within(dialog).getByLabelText('理由')).toHaveValue('');
+  fireEvent.change(within(dialog).getByLabelText('理由'), { target: { value: '再確認' } });
+  const again = within(dialog).getByRole('button', { name: '保存する' });
+  await waitFor(() => expect(again).toBeEnabled());
+  fireEvent.click(again);
+  await waitFor(() => expect(api.mutate).toHaveBeenCalledTimes(2));
+  expect(api.mutate.mock.calls[1][1]).toMatchObject({
+    kind: 'replace',
+    id: 'cost-1',
+    version: 3,
+    reason: '再確認',
+    values: expect.objectContaining({ amount: 500 }),
+  });
+});
+
+test('削除が 412 になったら送信を止め、案内から最新の行を読み込んでから送り直せること', async () => {
+  api.mutate.mockRejectedValueOnce(stale()).mockResolvedValueOnce(undefined as never);
+  api.get.mockResolvedValueOnce({ ...current, medium: { id: 'medium-a', name: '改名後の媒体' } });
+  render(<AdvertisingCostsPage />);
+  fireEvent.click(await screen.findByRole('button', { name: '削除' }));
+  const dialog = await screen.findByRole('dialog');
+  async function confirmDeletion(reason: string) {
+    fireEvent.change(within(dialog).getByLabelText('理由'), { target: { value: reason } });
+    const review = within(dialog).getByRole('button', { name: '削除内容を確認' });
+    await waitFor(() => expect(review).toBeEnabled());
+    fireEvent.click(review);
+    fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
+  }
+  await confirmDeletion('重複登録');
+  await waitFor(() => expect(conflictNotice()).toBeInTheDocument());
+  const review = within(dialog).getByRole('button', { name: '削除内容を確認' });
+  await waitFor(() => expect(loadLatest()).toBeEnabled());
+  expect(review).toBeDisabled();
+  expect(within(dialog).getByLabelText('理由')).toHaveValue('重複登録');
+  fireEvent.click(review);
+  expect(screen.queryByRole('button', { name: '削除する' })).not.toBeInTheDocument();
+  expect(api.mutate).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(loadLatest());
+  await waitFor(() => expect(conflictNotice()).not.toBeInTheDocument());
+  expect(within(dialog).getByText(/改名後の媒体/)).toBeInTheDocument();
+  await confirmDeletion('重複登録');
+  await waitFor(() => expect(api.mutate).toHaveBeenCalledTimes(2));
+  expect(api.mutate.mock.calls[1][1]).toEqual({
+    kind: 'delete',
+    id: 'cost-1',
+    version: 3,
+    reason: '重複登録',
+  });
+});
+
+test('最新の行の読み込みに失敗したら案内を残し、行が無ければ見つからない案内に替えること', async () => {
+  api.mutate.mockRejectedValueOnce(stale());
+  api.get.mockRejectedValueOnce(httpError(500)).mockRejectedValueOnce(httpError(404));
+  const dialog = await submitEdit();
+  await waitFor(() => expect(loadLatest()).toBeEnabled());
+  fireEvent.click(loadLatest());
+  await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(loadLatest()).toBeEnabled());
+  expect(within(dialog).getByLabelText('理由')).toHaveValue('月額改定');
+  fireEvent.click(loadLatest());
+  expect(await within(dialog).findByText(/広告費が見つかりません/)).toBeInTheDocument();
+  expect(conflictNotice()).not.toBeInTheDocument();
+});
+
+test('412 の案内はダイアログを閉じると消え、開き直した編集は送れること', async () => {
+  api.mutate.mockRejectedValueOnce(stale());
+  const dialog = await submitEdit();
+  await waitFor(() => expect(loadLatest()).toBeEnabled());
+  fireEvent.click(within(dialog).getByRole('button', { name: '閉じる' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  fireEvent.click(await screen.findByRole('button', { name: '編集' }));
+  const reopened = await screen.findByRole('dialog');
+  expect(conflictNotice()).not.toBeInTheDocument();
+  fireEvent.change(within(reopened).getByLabelText('理由'), { target: { value: '再入力' } });
+  await waitFor(() =>
+    expect(within(reopened).getByRole('button', { name: '保存する' })).toBeEnabled()
+  );
+});
+
+test('変更の業務拒否（409）は版の競合として扱わず、案内を出さないこと', async () => {
+  api.mutate.mockRejectedValueOnce(httpError(409));
+  const dialog = await submitEdit();
+  await waitFor(() => expect(notify.error).toHaveBeenCalled());
+  await waitFor(() =>
+    expect(within(dialog).getByRole('button', { name: '保存する' })).toBeEnabled()
+  );
+  expect(conflictNotice()).not.toBeInTheDocument();
+  expect(within(dialog).getByLabelText('理由')).toHaveValue('月額改定');
+});
+
+test.each([
+  ['対象月の更新で 412', 412],
+  ['前月の更新で 409', 409],
+])(
+  '前月コピーが%sになったら、コピー内容を取り直し、理由を残したまま最新の版で送り直せること',
+  async (_, code) => {
+    // 表示中の月の前月をコピー元とする。月の版は他の操作で進む。
+    const versions = { source: 2, target: 0 };
+    let source = '';
+    api.month.mockImplementation(async m => {
+      const isSource = m === source;
+      return {
+        store_id: 1,
+        month: m,
+        version: isSource ? versions.source : versions.target,
+        entry_count: isSource ? 1 : 0,
+        sales_amount: 0,
+        recruitment_amount: 0,
+        recorded_total_amount: 100,
+        generated_at: '2026-11-01T00:00:00Z',
+      };
+    });
+    api.mutate
+      .mockImplementationOnce(async () => {
+        versions.source = 3;
+        versions.target = 1;
+        throw Object.assign(new Error('rejected'), { response: { status: code, data: {} } });
+      })
+      .mockResolvedValueOnce(undefined as never);
+    render(<AdvertisingCostsPage />);
+    const d = new Date();
+    const month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    source = previousMonth(month)!;
+    fireEvent.click(await screen.findByRole('button', { name: '前月からコピー' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(await within(dialog).findByLabelText('コピー理由'), {
+      target: { value: '翌月予定' },
+    });
+    const copy = () => within(dialog).getByRole('button', { name: '金額を確認してコピー' });
+    await waitFor(() => expect(copy()).toBeEnabled());
+    fireEvent.click(copy());
+    await waitFor(() => expect(api.mutate).toHaveBeenCalledTimes(1));
+    expect(api.mutate.mock.calls[0][1]).toEqual({
+      kind: 'copy',
+      source_version: 2,
+      target_version: 0,
+      reason: '翌月予定',
+    });
+    await waitFor(() =>
+      expect(api.month.mock.calls.filter(([m]) => m === source).length).toBeGreaterThan(2)
+    );
+    await waitFor(() => expect(copy()).toBeEnabled());
+    expect(within(dialog).getByLabelText('コピー理由')).toHaveValue('翌月予定');
+    fireEvent.click(copy());
+    await waitFor(() => expect(api.mutate).toHaveBeenCalledTimes(2));
+    expect(api.mutate.mock.calls[1][1]).toEqual({
+      kind: 'copy',
+      source_version: 3,
+      target_version: 1,
+      reason: '翌月予定',
+    });
+  }
+);

@@ -1,6 +1,7 @@
 package com.kizuna.task.domain;
 
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.BaseEntity;
 import jakarta.persistence.Column;
@@ -9,6 +10,7 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
+import java.util.Objects;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -101,6 +103,11 @@ public class ExecutionAttempt extends BaseEntity {
   public void interrupt(OffsetDateTime now) {
     finish(ExecutionStatus.INTERRUPTED, now);
     failureCode = "INTERRUPTED";
+  }
+
+  public void requireVersion(long expected) {
+    if (!Objects.equals(getVersion(), expected))
+      throw new PreconditionFailedException("実行履歴が他の操作で更新されています。最新の状態を取得してやり直してください");
   }
 
   public boolean retryable() {

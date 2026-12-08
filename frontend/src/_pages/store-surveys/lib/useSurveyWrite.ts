@@ -5,6 +5,7 @@ import {
   isBadRequest,
   isConflict,
   isNotFound,
+  isPreconditionFailed,
   memoryOperationStore,
   useOperation,
 } from '@/shared/lib';
@@ -34,9 +35,11 @@ export function useSurveyWrite(onDone: (result: WriteResponse) => void) {
     },
     onFailure: (error: unknown) => {
       const denial = accessError(error);
+      // 412 は読んだ版が古いこと、409 は状態の変化。どちらも読み直してから操作し直させる
+      const stale = isPreconditionFailed(error) || isConflict(error);
       if (denial) setDenied(denial);
-      else if (isBadRequest(error) || isConflict(error) || isNotFound(error)) {
-        setConflict(isConflict(error));
+      else if (isBadRequest(error) || stale || isNotFound(error)) {
+        setConflict(stale);
         setMissing(isNotFound(error));
       }
     },
@@ -51,7 +54,7 @@ export function useSurveyWrite(onDone: (result: WriteResponse) => void) {
     deny: setDenied,
     conflict,
     missing,
-    /** 読み直しを終えたら 409・404 の案内を消す。 */
+    /** 読み直しを終えたら 412・409・404 の案内を消す。 */
     settle: () => {
       setConflict(false);
       setMissing(false);
