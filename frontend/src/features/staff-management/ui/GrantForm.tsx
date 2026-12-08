@@ -19,6 +19,8 @@ import {
   CardTitle,
   Form,
   FormField,
+  FormItem,
+  FormMessage,
 } from '@/shared/ui';
 import type { Grants } from '../lib/grants';
 import { roleSetLabel } from '../lib/roleSetLabel';
@@ -171,15 +173,18 @@ export function GrantForm<T extends GrantFormValues>({
                   control={control}
                   name="store_ids"
                   render={({ field }) => (
-                    <StoreSetPicker
-                      label={storeLabel}
-                      stores={storeCatalog}
-                      isLoading={stores === null && !storesFailed}
-                      failed={storesFailed}
-                      onReload={reloadStores}
-                      storeIds={field.value}
-                      onChange={field.onChange}
-                    />
+                    <FormItem>
+                      <StoreSetPicker
+                        label={storeLabel}
+                        stores={storeCatalog}
+                        isLoading={stores === null && !storesFailed}
+                        failed={storesFailed}
+                        onReload={reloadStores}
+                        storeIds={field.value}
+                        onChange={field.onChange}
+                      />
+                      <FormMessage />
+                    </FormItem>
                   )}
                 />
               </CardContent>
