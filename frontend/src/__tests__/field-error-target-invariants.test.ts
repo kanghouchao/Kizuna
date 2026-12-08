@@ -13,13 +13,15 @@ const LAYERS = ['_pages', 'widgets', 'features'];
 /** 条件付きの欄を持ってよいファイルと、その条件が書き込みの応答の間に切り替わらない理由。 */
 const CONDITIONAL_FIELD_ALLOWED: Record<string, string> = {
   'features/staff-management/ui/GrantForm.tsx':
-    'profile の欄は prop で決まり描画中に切り替わらない。form を渡す StaffCreatePage は profile を常に渡し、editingName を渡さない',
+    'profile の欄は prop で決まり描画中に切り替わらない。form を渡す StaffCreatePage と ServiceIdentityCreatePage は profile を常に渡し、editingName を渡さない',
   '_pages/store-orders/ui/OrderCompletionPage.tsx':
     '利用ポイントの欄は送った値が 0 より大きい間 usePoints > 0 で描かれ続け、details の use_points はその値を送ったときだけ返る。フォームを外す条件（播種・終端）は取り直しでしか動かず、書き込みの間に取り直しは始まらない',
   '_pages/store-media/ui/MediumNameModal.tsx':
     '削除済み（gone）の間は送信の form ごと外すので、欄が隠れている間に送った書き込みは無い。gone へ移す 404 は details を持たない',
   '_pages/store-shifts/ui/ShiftFormModal.tsx':
     '公開の欄を隠す editing は prop で、替えるのは ShiftsPage の openAdd / openEdit だけ。どちらもモーダルの背後の操作で開いている間は押せず、送信中は閉じないので、応答の間に切り替わらない',
+  '_pages/admin-benefit-rules/ui/BenefitRuleFormModal.tsx':
+    '点数の欄は種別で入れ替わるが、種別は送信中に選べない。欄ごと外すのは編集の 404 の取り直しと競合の案内からの読み込みだけで、どちらも欄に出し切れる details を伴わない',
 };
 
 function mainFiles(dir: string): string[] {

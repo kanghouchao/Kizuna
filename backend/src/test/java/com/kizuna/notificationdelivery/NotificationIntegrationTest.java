@@ -223,8 +223,9 @@ class NotificationIntegrationTest {
             email);
     serviceId =
         jdbc.queryForObject(
-            "insert into t_users(display_name,user_type) values ('通知SERVICE','SERVICE') returning id",
-            Long.class);
+            "insert into t_users(display_name,user_type) values (?,'SERVICE') returning id",
+            Long.class,
+            "通知SERVICE-" + UUID.randomUUID());
     Long role =
         jdbc.queryForObject(
             "insert into t_roles(name,is_system) values (?,false) returning id",

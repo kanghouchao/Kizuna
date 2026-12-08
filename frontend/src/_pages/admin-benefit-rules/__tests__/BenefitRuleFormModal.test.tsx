@@ -229,4 +229,76 @@ describe('特典規則フォームの更新の競合', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '規則名' })).toHaveValue('重複した名前');
   });
+
+  const DUPLICATE = 'この規則名は有効な特典規則で既に使われています';
+  const duplicateName = {
+    response: { status: 409, data: { error: DUPLICATE, details: { name: DUPLICATE } } },
+  };
+
+  it('編集の名前の重複（409）は規則名の欄に出し、競合の案内も取り直しもせず、同じ版で送り直させる', async () => {
+    mockedApi.get.mockResolvedValue(detail(3, '来店ボーナス'));
+    mockedApi.update.mockRejectedValueOnce(duplicateName).mockResolvedValueOnce(detail(4, '別名'));
+    const onSaved = jest.fn();
+    renderEditModal(onSaved);
+    const name = await screen.findByRole('textbox', { name: '規則名' });
+    fireEvent.change(name, { target: { value: '入会ボーナス' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+
+    await waitFor(() => expect(name).toHaveAccessibleDescription(DUPLICATE));
+    expect(name).toHaveAttribute('aria-invalid', 'true');
+    expect(name).toHaveValue('入会ボーナス');
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存する' })).toBeEnabled());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(notify.error).not.toHaveBeenCalled();
+    expect(notify.warning).not.toHaveBeenCalled();
+    expect(mockedApi.get).toHaveBeenCalledTimes(1);
+    expect(onSaved).not.toHaveBeenCalled();
+
+    fireEvent.change(name, { target: { value: '別名' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(mockedApi.update).toHaveBeenLastCalledWith(
+      7,
+      expect.objectContaining({ name: '別名' }),
+      3
+    );
+  });
+
+  it('新規作成の名前の重複（409）は規則名の欄に出し、入力を残して送り直させる', async () => {
+    mockedApi.create.mockRejectedValueOnce(duplicateName);
+    renderCreateModal();
+    const name = screen.getByRole('textbox', { name: '規則名' });
+    fireEvent.change(name, { target: { value: '来店ボーナス' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: '付与ポイント' }), {
+      target: { value: '10' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+
+    await waitFor(() => expect(name).toHaveAccessibleDescription(DUPLICATE));
+    expect(name).toHaveAttribute('aria-invalid', 'true');
+    expect(name).toHaveValue('来店ボーナス');
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存する' })).toBeEnabled());
+    expect(notify.error).not.toHaveBeenCalled();
+    expect(notify.warning).not.toHaveBeenCalled();
+  });
+
+  // 種別を切り替えると点数の欄が入れ替わる。応答を待つ間に隠れた欄を名指す誤りは誰にも見えない
+  it('送信中は種別を切り替えられない', async () => {
+    let finish: () => void = () => {};
+    mockedApi.create.mockImplementationOnce(
+      () => new Promise((_, reject) => (finish = () => reject(duplicateName)))
+    );
+    renderCreateModal();
+    fireEvent.change(screen.getByRole('textbox', { name: '規則名' }), {
+      target: { value: '来店ボーナス' },
+    });
+    fireEvent.change(screen.getByRole('spinbutton', { name: '付与ポイント' }), {
+      target: { value: '10' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '種別' })).toBeDisabled());
+    await act(async () => finish());
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '種別' })).toBeEnabled());
+  });
 });

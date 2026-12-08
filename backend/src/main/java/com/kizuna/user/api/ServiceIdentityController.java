@@ -39,7 +39,6 @@ public class ServiceIdentityController {
 
   private final ServiceIdentityService serviceIdentityService;
 
-  // 副キー id は offset ページングの全順序化のため（表示名は重複しうる）。
   @GetMapping
   @PreAuthorize("hasAuthority('PERM_SERVICE_ID_MANAGE')")
   public ResponseEntity<Page<ServiceIdentitySummaryResponse>> list(

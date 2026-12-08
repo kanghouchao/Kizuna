@@ -188,3 +188,9 @@ databaseChangeLog:
               ALTER TABLE t_benefit_rules
               ADD CONSTRAINT ck_t_benefit_rules_once_per_day_login_only CHECK (
                 repeat_policy <> 'ONCE_PER_DAY' OR type = 'LOGIN')
+        # 付与は有効な規則をすべて回し、受益の判定も規則 ID ごとなので、同じ規則が 2 行あると 1 回の事象で
+        # 2 回付く。名前を自然キーにして再送の重複を止める。廃止した規則は名前を手放す。
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX uq_t_benefit_rules_active_name
+              ON t_benefit_rules (name) WHERE enabled

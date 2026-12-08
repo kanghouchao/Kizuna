@@ -197,7 +197,7 @@ export function BenefitRuleFormModal({
       {
         success: editingId !== null ? '特典規則を更新しました' : '特典規則を作成しました',
         failure: (error, kind) => {
-          // 新規作成の 409 は版の食い違いではない（名前の重複等）ので、サーバの理由をそのまま出す
+          // 新規作成の 409 は版の食い違いではないので、サーバの理由をそのまま出す
           if (kind === 'conflict' && editingId !== null) {
             notify.warning(
               '他の管理者が更新したため保存できませんでした。入力中の内容は画面に残しています'
@@ -214,6 +214,7 @@ export function BenefitRuleFormModal({
         onFailure: (_, kind) => {
           if (kind === 'conflict') onSaved();
         },
+        form,
       }
     );
     // 新規作成には読み込み直す対象が無いので、競合をその場で畳んで入力のまま送り直せるようにする
@@ -294,7 +295,8 @@ export function BenefitRuleFormModal({
                       items={BENEFIT_RULE_TYPE_OPTIONS}
                       value={field.value}
                       onValueChange={v => field.onChange(v as BenefitRuleType)}
-                      disabled={editingId !== null}
+                      // 種別で点数の欄が入れ替わる。応答を待つ間に隠れた欄の誤りは誰にも見えない
+                      disabled={editingId !== null || busy}
                       required
                     >
                       <FormControl>

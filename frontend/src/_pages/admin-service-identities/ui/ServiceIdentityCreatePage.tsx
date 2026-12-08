@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { serviceIdentityApi } from '@/entities/user';
 import { GrantForm, toGrantRequest, type GrantFormValues } from '@/features/staff-management';
-import { useWrite } from '@/shared/lib';
+import { type FieldErrorTarget, useWrite } from '@/shared/lib';
 import { FormControl, FormField, FormItem, FormLabel, FormMessage, Input } from '@/shared/ui';
 import { PageHeader } from '@/widgets/page-header';
 import { LIST_HREF, SERVICE_IDENTITY_GRANT_FORM } from './serviceIdentityForm';
@@ -13,7 +13,7 @@ export default function ServiceIdentityCreatePage() {
 
   const { busy, write } = useWrite();
 
-  const submit = async (values: GrantFormValues) => {
+  const submit = async (values: GrantFormValues, form: FieldErrorTarget) => {
     await write(
       () =>
         serviceIdentityApi.create({
@@ -24,6 +24,7 @@ export default function ServiceIdentityCreatePage() {
         success: 'サービスIDを追加しました',
         failure: 'サービスIDの追加に失敗しました',
         onSuccess: () => router.push(LIST_HREF),
+        form,
       }
     );
   };

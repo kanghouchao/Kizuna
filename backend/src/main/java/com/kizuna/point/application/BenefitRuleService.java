@@ -6,6 +6,7 @@ import com.kizuna.point.domain.BenefitRuleRepository;
 import com.kizuna.point.domain.BenefitRuleType;
 import com.kizuna.point.domain.InvalidBenefitRuleException;
 import com.kizuna.shared.exception.DbConstraint;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.user.application.BusinessAudit;
@@ -14,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -34,14 +36,15 @@ public class BenefitRuleService {
   private final BusinessAudit businessAudit;
 
   /**
-   * 指した店舗が実在しないことの写像。集合表の行は commit まで flush されないので、{@code save} だけでは違反が全域ハンドラの兜底へ落ちて 500 になる（FK
-   * 違反は一意違反と違い兜底の 4xx 対象ではない）。画面が選択肢を取ってから提出するまでの削除も、この一本で拾える。
+   * 保存時の整合性違反の写像。集合表の行は commit まで flush されないので、{@code save} だけでは店舗の FK 違反が全域ハンドラの兜底へ落ちて 500
+   * になる。名前の重複は逐次の再送でも並行する競合でも一意索引が判定し、name 欄の重複へ写す。
    */
-  private static final Map<DbConstraint, java.util.function.Supplier<RuntimeException>>
-      STORE_REFERENCE_VIOLATIONS =
-          Map.of(
-              DbConstraint.FK_T_BENEFIT_RULE_STORES_STORE,
-              () -> new InvalidBenefitRuleException("指定された店舗が見つかりません。選択し直してください"));
+  private static final Map<DbConstraint, Supplier<RuntimeException>> SAVE_VIOLATIONS =
+      Map.of(
+          DbConstraint.FK_T_BENEFIT_RULE_STORES_STORE,
+          () -> new InvalidBenefitRuleException("指定された店舗が見つかりません。選択し直してください"),
+          DbConstraint.UQ_T_BENEFIT_RULES_ACTIVE_NAME,
+          () -> new DuplicateValueException("name", "この規則名は有効な特典規則で既に使われています"));
 
   /** 廃止済みも含めた全規則を新しい順に返す。廃止が退場を表すので、一覧から消えるものは無い。 */
   public Page<BenefitRule> list(Pageable pageable) {
@@ -127,7 +130,7 @@ public class BenefitRuleService {
   /** 応答に更新後の版を返し、次回の編集で自分の更新と競合しないようにする。 */
   private BenefitRule persist(BenefitRule rule) {
     return IntegrityViolations.translateOnFailure(
-        () -> benefitRuleRepository.saveAndFlush(rule), STORE_REFERENCE_VIOLATIONS);
+        () -> benefitRuleRepository.saveAndFlush(rule), SAVE_VIOLATIONS);
   }
 
   private BenefitRule find(Long id) {

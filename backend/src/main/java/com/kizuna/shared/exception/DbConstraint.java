@@ -38,6 +38,9 @@ public enum DbConstraint {
   /** t_users.line_user_id の一意制約。 */
   UQ_T_USERS_LINE_USER_ID("uq_t_users_line_user_id"),
 
+  /** サービス ID の行に限った t_users.display_name の部分一意索引。 */
+  UQ_T_USERS_SERVICE_DISPLAY_NAME("uq_t_users_service_display_name"),
+
   /** t_media の (store_id, name) 一意制約。 */
   UQ_T_MEDIA_STORE_NAME("uq_t_media_store_name"),
 
@@ -84,6 +87,9 @@ public enum DbConstraint {
 
   /** t_benefit_rule_stores → t_stores の FK。実在しない店舗を指した特典規則の保存を止める。 */
   FK_T_BENEFIT_RULE_STORES_STORE("fk_t_benefit_rule_stores_store"),
+
+  /** 有効な特典規則の名前の部分一意索引。廃止した規則は名前を手放す。 */
+  UQ_T_BENEFIT_RULES_ACTIVE_NAME("uq_t_benefit_rules_active_name"),
 
   FK_T_SERVICES_STORE("fk_t_services_store"),
 
