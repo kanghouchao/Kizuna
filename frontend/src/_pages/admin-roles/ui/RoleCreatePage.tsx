@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { roleApi } from '@/entities/user';
-import { useWrite } from '@/shared/lib';
+import { type FieldErrorTarget, useWrite } from '@/shared/lib';
 import { Card, CardContent } from '@/shared/ui';
 import { RoleForm, RoleFormValues } from './RoleForm';
 
@@ -11,11 +11,12 @@ export default function RoleCreatePage() {
 
   const { busy, write } = useWrite();
 
-  const submit = (values: RoleFormValues) =>
+  const submit = (values: RoleFormValues, form: FieldErrorTarget) =>
     write(() => roleApi.create({ name: values.name, permissions: values.permissions }), {
       success: 'ロールを追加しました',
       failure: 'ロールの保存に失敗しました',
       onSuccess: () => router.push('/admin/roles'),
+      form,
     });
 
   return (

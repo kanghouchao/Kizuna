@@ -3,7 +3,12 @@
 import { useRouter } from 'next/navigation';
 import { staffApi } from '@/entities/user';
 import { GrantForm, toGrantRequest, type GrantFormValues } from '@/features/staff-management';
-import { EMAIL_PATTERN, EMAIL_PATTERN_MESSAGE, useWrite } from '@/shared/lib';
+import {
+  EMAIL_PATTERN,
+  EMAIL_PATTERN_MESSAGE,
+  type FieldErrorTarget,
+  useWrite,
+} from '@/shared/lib';
 import { FormControl, FormField, FormItem, FormLabel, FormMessage, Input } from '@/shared/ui';
 import { PageHeader } from '@/widgets/page-header';
 import { LIST_HREF, STAFF_GRANT_FORM } from './staffForm';
@@ -18,7 +23,7 @@ export default function StaffCreatePage() {
 
   const { busy, write } = useWrite();
 
-  const submit = async (values: StaffCreateValues) => {
+  const submit = async (values: StaffCreateValues, form: FieldErrorTarget) => {
     await write(
       () =>
         staffApi.create({
@@ -31,6 +36,7 @@ export default function StaffCreatePage() {
         success: '従業員を追加しました',
         failure: '従業員の追加に失敗しました',
         onSuccess: () => router.push(LIST_HREF),
+        form,
       }
     );
   };

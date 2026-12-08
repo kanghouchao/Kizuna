@@ -1,7 +1,7 @@
 'use client';
 
 import { useForm } from 'react-hook-form';
-import { EMAIL_PATTERN, EMAIL_PATTERN_MESSAGE } from '@/shared/lib';
+import { EMAIL_PATTERN, EMAIL_PATTERN_MESSAGE, type FieldErrorTarget } from '@/shared/lib';
 
 export interface LineRegisterValues {
   display_name: string;
@@ -12,7 +12,8 @@ export interface LineRegisterValues {
 interface LineRegisterStepProps {
   defaultDisplayName: string;
   busy: boolean;
-  onSubmit: (values: LineRegisterValues) => Promise<void>;
+  /** 入力値と、応答の誤りを欄に出す先を渡す。 */
+  onSubmit: (values: LineRegisterValues, form: FieldErrorTarget) => Promise<void>;
 }
 
 /**
@@ -24,18 +25,23 @@ export default function LineRegisterStep({
   busy,
   onSubmit,
 }: LineRegisterStepProps) {
+  const form = useForm<LineRegisterValues>({
+    defaultValues: { display_name: defaultDisplayName, email: '', consent: false },
+  });
   const {
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<LineRegisterValues>({
-    defaultValues: { display_name: defaultDisplayName, email: '', consent: false },
-  });
+  } = form;
 
   return (
     // noValidate: 未達の原生制約が生きている限りブラウザが submit の手前で止め、我々の文言は
     // 永久に描かれない。type="email" の執行もここで止まるため、下の pattern が引き継ぐ。
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-7" noValidate>
+    <form
+      onSubmit={handleSubmit(values => onSubmit(values, form))}
+      className="space-y-7"
+      noValidate
+    >
       {/* 文言は .auth-field の外に置く。中に入れると下線（bottom:0 の絶対配置）が
           伸びた入れ物の底へ移り、文言を貫いて描かれる */}
       <div>

@@ -99,16 +99,45 @@ describe('InitialSetupForm', () => {
 
   it('その他の失敗はサーバーの文言で知らせ、画面に留まる', async () => {
     mockedRegister.mockRejectedValue({
-      response: { status: 400, data: { error: 'このメールアドレスは既に使用されています' } },
+      response: { status: 500, data: { error: 'サーバーで問題が発生しました' } },
     });
 
     fillAndSubmit();
 
     await waitFor(() =>
-      expect(mockedNotifyError).toHaveBeenCalledWith('このメールアドレスは既に使用されています')
+      expect(mockedNotifyError).toHaveBeenCalledWith('サーバーで問題が発生しました')
     );
     expect(mockedLogin).not.toHaveBeenCalled();
     expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('メールアドレスの重複（409）はその欄に出し、入力を残して送り直させる', async () => {
+    const DUPLICATE = 'このメールアドレスは既に登録されています';
+    mockedRegister.mockRejectedValueOnce({
+      response: { status: 409, data: { error: DUPLICATE, details: { email: DUPLICATE } } },
+    });
+
+    fillAndSubmit();
+
+    const email = screen.getByLabelText('メールアドレス');
+    await waitFor(() => expect(email).toHaveAccessibleDescription(DUPLICATE));
+    expect(email).toHaveAttribute('aria-invalid', 'true');
+    expect(email).toHaveValue('admin@kizuna.test');
+    expect(screen.getByLabelText('表示名')).toHaveValue('管理者');
+    await waitFor(() => expect(screen.getByRole('button', { name: '登録する' })).toBeEnabled());
+    expect(mockedNotifyError).not.toHaveBeenCalled();
+    expect(mockedLogin).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
+
+    mockedRegister.mockResolvedValue(undefined);
+    mockedLogin.mockRejectedValue(new Error('login failed'));
+    fireEvent.change(email, { target: { value: 'boss@kizuna.test' } });
+    fireEvent.click(screen.getByRole('button', { name: '登録する' }));
+    await waitFor(() =>
+      expect(mockedRegister).toHaveBeenLastCalledWith(
+        expect.objectContaining({ email: 'boss@kizuna.test' })
+      )
+    );
   });
 
   it.each([

@@ -5,8 +5,8 @@ import com.kizuna.member.domain.MemberCodes;
 import com.kizuna.member.domain.MemberRepository;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DbConstraint;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.IntegrityViolations;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.user.domain.User;
 import com.kizuna.user.domain.UserRepository;
 import com.kizuna.user.domain.UserType;
@@ -48,7 +48,7 @@ public class MemberRegistrationService {
   @Transactional
   public String register(MemberRegistrationCommand command) {
     if (userRepository.findByEmail(command.email().toLowerCase(Locale.ROOT)).isPresent()) {
-      throw new ServiceException(DUPLICATE_EMAIL_MESSAGE);
+      throw duplicateEmail();
     }
     User user =
         saveUser(
@@ -71,8 +71,7 @@ public class MemberRegistrationService {
    * LINE 認証で確定した身分の会員登録。パスワードは推測不能な乱数を符号化して置く — LINE のみで登録した会員は
    * パスワードログインの経路を持たない（本人が忘れて困る値ではなく、MEMBER に資格情報を要求する 不変条件を満たすための値）。
    *
-   * <p>重複は 409 で返す（{@link #register} の 400 と異なる）。LINE 登録は前端が既存アカウントとの衝突を検出して 案内へ分岐する必要があり、入力形式の誤り
-   * （400）と区別できなければならない。
+   * <p>LINE ユーザー ID は要求の項目ではないので、その重複は欄を名指さない 409 で返す。
    *
    * @param lineUserId LINE が検証した LINE ユーザー ID
    * @return 作成された会員身分のユーザー
@@ -80,7 +79,7 @@ public class MemberRegistrationService {
   @Transactional
   public User registerWithLine(String email, String displayName, String lineUserId) {
     if (userRepository.findByEmail(email.toLowerCase(Locale.ROOT)).isPresent()) {
-      throw new ConflictException(DUPLICATE_EMAIL_MESSAGE);
+      throw duplicateEmail();
     }
     if (userRepository.existsByLineUserId(lineUserId)) {
       throw new ConflictException(DUPLICATE_LINE_USER_MESSAGE);
@@ -121,23 +120,24 @@ public class MemberRegistrationService {
     throw new IllegalStateException("会員コードの発行に失敗しました");
   }
 
-  /** 事前チェック後の並行登録で同一 email が先に確定した場合、一意制約違反を重複登録の 400 に写像する（事前チェックだけでは競合を塞げないための最終防衛線）。 */
+  /** 事前チェック後の並行登録で同一 email が先に確定した場合、一意制約違反を事前チェックと同じ重複に写像する（事前チェックだけでは競合を塞げないための最終防衛線）。 */
   private User saveUser(User user) {
     return IntegrityViolations.translateOnFailure(
         () -> userRepository.saveAndFlush(user),
-        Map.of(DbConstraint.UQ_T_USERS_EMAIL, () -> new ServiceException(DUPLICATE_EMAIL_MESSAGE)));
+        Map.of(DbConstraint.UQ_T_USERS_EMAIL, MemberRegistrationService::duplicateEmail));
   }
 
-  /**
-   * LINE 登録の保存。事前チェックを擦り抜けた並行登録を、email・LINE ユーザー ID いずれの一意制約違反も 409 へ写像する
-   * （どちらも「先に確定した別要求と衝突した」であり、要求自体の形式は正しい）。
-   */
+  private static DuplicateValueException duplicateEmail() {
+    return new DuplicateValueException("email", DUPLICATE_EMAIL_MESSAGE);
+  }
+
+  /** LINE 登録の保存。事前チェックを擦り抜けた並行登録を、email・LINE ユーザー ID それぞれの事前チェックと同じ 409 へ写像する。 */
   private User saveLineUser(User user) {
     return IntegrityViolations.translateOnFailure(
         () -> userRepository.saveAndFlush(user),
         Map.of(
             DbConstraint.UQ_T_USERS_EMAIL,
-            () -> new ConflictException(DUPLICATE_EMAIL_MESSAGE),
+            MemberRegistrationService::duplicateEmail,
             DbConstraint.UQ_T_USERS_LINE_USER_ID,
             () -> new ConflictException(DUPLICATE_LINE_USER_MESSAGE)));
   }

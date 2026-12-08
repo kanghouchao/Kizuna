@@ -20,13 +20,14 @@ interface InitialSetupFormValues extends InitialSetupRequest {
 /** 最初の管理者の登録フォーム。登録後はそのままログインして管理画面へ遷移する。 */
 export function InitialSetupForm() {
   const router = useRouter();
+  const form = useForm<InitialSetupFormValues>({
+    defaultValues: { email: '', display_name: '', password: '', confirm_password: '' },
+  });
   const {
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<InitialSetupFormValues>({
-    defaultValues: { email: '', display_name: '', password: '', confirm_password: '' },
-  });
+  } = form;
 
   const { busy, write } = useWrite();
 
@@ -62,6 +63,7 @@ export function InitialSetupForm() {
       onFailure: error => {
         if (isNotFound(error)) router.push('/auth/login');
       },
+      form,
     });
   };
 

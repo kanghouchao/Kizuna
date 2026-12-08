@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useId } from 'react';
 import { useForm } from 'react-hook-form';
 import { PermissionCode, PermissionTreeResponse, roleApi } from '@/entities/user';
-import { useManagedList } from '@/shared/lib';
+import { type FieldErrorTarget, useManagedList } from '@/shared/lib';
 import {
   Button,
   Checkbox,
@@ -28,8 +28,8 @@ export interface RoleFormValues {
 interface RoleFormProps {
   /** 編集対象の現在値。省略は新規作成。到着後に mount する前提で、初期値としてだけ使う。 */
   initial?: RoleFormValues & { system: boolean };
-  /** 保存処理。失敗の通知は呼び出し側が行う。 */
-  onSubmit: (values: RoleFormValues) => unknown;
+  /** 保存処理。応答の誤りを欄に出す先も渡す。失敗の通知は呼び出し側が行う。 */
+  onSubmit: (values: RoleFormValues, form: FieldErrorTarget) => unknown;
   /** 書き込み中は true。保存を受け付けず、ボタンの文言を送信中に替える。 */
   busy: boolean;
   /** 競合中など、送信中ではないが保存を受け付けない間は true。 */
@@ -56,7 +56,7 @@ export function RoleForm({ initial, onSubmit, busy, locked = false }: RoleFormPr
         noValidate: 未達の原生制約が生きている限りブラウザが submit の手前で止め、
         我々の文言は永久に描かれない。執行は下の各 rules が担う */}
       <form
-        onSubmit={event => void handleSubmit(onSubmit)(event)}
+        onSubmit={event => void handleSubmit(values => onSubmit(values, form))(event)}
         noValidate
         className="max-w-2xl space-y-6"
       >

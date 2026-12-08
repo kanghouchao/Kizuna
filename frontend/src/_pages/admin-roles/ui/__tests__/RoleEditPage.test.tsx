@@ -155,7 +155,7 @@ describe('ロール編集ページ', () => {
       );
     });
 
-    // 409 は名前の重複などでも返り、そのとき取り直した版は変わらない
+    // 欄を名指さない 409 は取り直しても版が変わらないことがある
     it('取り直した版が同じでも、読み込みを押せば入力は置き換わる', async () => {
       const banner = await conflict();
       fireEvent.click(within(banner).getByRole('button', { name: LOAD }));
@@ -184,7 +184,7 @@ describe('ロール編集ページ', () => {
 
   it('409 以外の失敗は再取得せずサーバ文言を出す', async () => {
     mockedRoleApi.update.mockRejectedValue({
-      response: { status: 400, data: { error: 'このロール名は既に使われています' } },
+      response: { status: 400, data: { error: '指定された権限が存在しません' } },
     });
     render(<RoleEditPage />);
     await screen.findByRole('checkbox', { name: '受注の管理' });
@@ -192,9 +192,41 @@ describe('ロール編集ページ', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存する' }));
 
     await waitFor(() =>
-      expect(mockedNotify.error).toHaveBeenCalledWith('このロール名は既に使われています')
+      expect(mockedNotify.error).toHaveBeenCalledWith('指定された権限が存在しません')
     );
     expect(mockedRoleApi.get).toHaveBeenCalledTimes(1);
     expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('名前の重複（409）はロール名の欄に出し、競合の案内も取り直しもせず、同じ版で送り直させる', async () => {
+    const DUPLICATE = 'このロール名は既に使われています';
+    mockedRoleApi.update.mockRejectedValueOnce({
+      response: { status: 409, data: { error: DUPLICATE, details: { name: DUPLICATE } } },
+    });
+    render(<RoleEditPage />);
+    const input = await screen.findByLabelText('ロール名');
+    await screen.findByRole('checkbox', { name: '受注の管理' });
+    fireEvent.change(input, { target: { value: '店長' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+
+    await waitFor(() => expect(input).toHaveAccessibleDescription(DUPLICATE));
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveValue('店長');
+    expect(await screen.findByRole('button', { name: '保存する' })).toBeEnabled();
+    expect(
+      screen.queryByRole('button', { name: '入力を破棄して最新の内容を読み込む' })
+    ).not.toBeInTheDocument();
+    expect(mockedNotify.error).not.toHaveBeenCalled();
+    expect(mockedNotify.warning).not.toHaveBeenCalled();
+    expect(mockedRoleApi.get).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(input, { target: { value: '副店長' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/admin/roles'));
+    expect(mockedRoleApi.update).toHaveBeenLastCalledWith(5, {
+      name: '副店長',
+      permissions: ['ORDER_MANAGE'],
+      version: 3,
+    });
   });
 });

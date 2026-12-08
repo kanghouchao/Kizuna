@@ -2,6 +2,7 @@ package com.kizuna.member.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -13,7 +14,7 @@ import static org.mockito.Mockito.when;
 import com.kizuna.member.domain.Member;
 import com.kizuna.member.domain.MemberRepository;
 import com.kizuna.shared.exception.ConflictException;
-import com.kizuna.shared.exception.ServiceException;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.user.domain.User;
 import com.kizuna.user.domain.UserRepository;
 import com.kizuna.user.domain.UserType;
@@ -33,6 +34,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 @ExtendWith(MockitoExtension.class)
 class MemberRegistrationServiceTest {
+  private static final String DUPLICATE_EMAIL = "このメールアドレスは既に登録されています。ログインしてご利用ください";
 
   @Mock private UserRepository userRepository;
   @Mock private MemberRepository memberRepository;
@@ -86,11 +88,15 @@ class MemberRegistrationServiceTest {
   }
 
   @Test
-  @DisplayName("既存 email の登録は 400 系例外で拒否し、身分・会員とも作成しない")
-  void registerRejectsDuplicateEmail() {
+  @DisplayName("既存 email の登録は email 欄の重複で拒否し、身分・会員とも作成しない")
+  void registerRejectsADuplicateOfTheEmailField() {
     when(userRepository.findByEmail("member@example.com")).thenReturn(Optional.of(savedUser(10L)));
 
-    assertThatThrownBy(() -> service.register(request())).isInstanceOf(ServiceException.class);
+    assertThatThrownBy(() -> service.register(request()))
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e -> assertThat(e.details()).containsExactly(entry("email", DUPLICATE_EMAIL)))
+        .hasMessage(DUPLICATE_EMAIL);
 
     verify(userRepository, never()).saveAndFlush(any());
     verify(memberRepository, never()).save(any());
@@ -98,8 +104,8 @@ class MemberRegistrationServiceTest {
   }
 
   @Test
-  @DisplayName("並行登録の一意制約違反（事前チェック通過後）は重複登録の 400 系例外に写像する")
-  void registerMapsEmailConstraintViolationToServiceException() {
+  @DisplayName("並行登録の一意制約違反（事前チェック通過後）は同じ email 欄の重複に写像する")
+  void registerMapsEmailConstraintViolationToTheSameDuplicate() {
     when(userRepository.findByEmail("member@example.com")).thenReturn(Optional.empty());
     when(passwordEncoder.encode("password123")).thenReturn("encoded");
     when(userRepository.saveAndFlush(any()))
@@ -111,7 +117,11 @@ class MemberRegistrationServiceTest {
                     new SQLException("duplicate key value violates unique constraint"),
                     "uq_t_users_email")));
 
-    assertThatThrownBy(() -> service.register(request())).isInstanceOf(ServiceException.class);
+    assertThatThrownBy(() -> service.register(request()))
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e -> assertThat(e.details()).containsExactly(entry("email", DUPLICATE_EMAIL)))
+        .hasMessage(DUPLICATE_EMAIL);
 
     verify(memberRepository, never()).save(any());
   }
@@ -144,25 +154,29 @@ class MemberRegistrationServiceTest {
   }
 
   @Test
-  @DisplayName("LINE 登録の重複 email は 409 系例外で拒否する（入力形式の誤りと区別する）")
-  void registerWithLineRejectsDuplicateEmailWithConflict() {
+  @DisplayName("LINE 登録の重複 email は email 欄の重複で拒否する")
+  void registerWithLineRejectsADuplicateOfTheEmailField() {
     when(userRepository.findByEmail("member@example.com")).thenReturn(Optional.of(savedUser(10L)));
 
     assertThatThrownBy(() -> service.registerWithLine("member@example.com", "会員 花子", "U-line-1"))
-        .isInstanceOf(ConflictException.class);
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e -> assertThat(e.details()).containsExactly(entry("email", DUPLICATE_EMAIL)))
+        .hasMessage(DUPLICATE_EMAIL);
 
     verify(userRepository, never()).saveAndFlush(any());
     verify(memberRepository, never()).save(any());
   }
 
   @Test
-  @DisplayName("既に連携済みの LINE ユーザー ID での登録は 409 系例外で拒否する")
+  @DisplayName("既に連携済みの LINE ユーザー ID での登録は欄を名指さない 409 で拒否する")
   void registerWithLineRejectsAlreadyLinkedLineUser() {
     when(userRepository.findByEmail("member@example.com")).thenReturn(Optional.empty());
     when(userRepository.existsByLineUserId("U-line-1")).thenReturn(true);
 
     assertThatThrownBy(() -> service.registerWithLine("member@example.com", "会員 花子", "U-line-1"))
-        .isInstanceOf(ConflictException.class);
+        .isExactlyInstanceOf(ConflictException.class)
+        .satisfies(e -> assertThat(((ConflictException) e).details()).isEmpty());
 
     verify(userRepository, never()).saveAndFlush(any());
   }
@@ -183,14 +197,15 @@ class MemberRegistrationServiceTest {
                     "uq_t_users_line_user_id")));
 
     assertThatThrownBy(() -> service.registerWithLine("member@example.com", "会員 花子", "U-line-1"))
-        .isInstanceOf(ConflictException.class);
+        .isExactlyInstanceOf(ConflictException.class)
+        .satisfies(e -> assertThat(((ConflictException) e).details()).isEmpty());
 
     verify(memberRepository, never()).save(any());
   }
 
   @Test
-  @DisplayName("並行 LINE 登録の email 一意制約違反も 409 系例外へ写像する")
-  void registerWithLineMapsEmailConstraintViolationToConflict() {
+  @DisplayName("並行 LINE 登録の email 一意制約違反も同じ email 欄の重複へ写像する")
+  void registerWithLineMapsEmailConstraintViolationToTheSameDuplicate() {
     when(userRepository.findByEmail("member@example.com")).thenReturn(Optional.empty());
     when(userRepository.existsByLineUserId("U-line-1")).thenReturn(false);
     when(passwordEncoder.encode(anyString())).thenReturn("encoded-random");
@@ -204,7 +219,10 @@ class MemberRegistrationServiceTest {
                     "uq_t_users_email")));
 
     assertThatThrownBy(() -> service.registerWithLine("member@example.com", "会員 花子", "U-line-1"))
-        .isInstanceOf(ConflictException.class);
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e -> assertThat(e.details()).containsExactly(entry("email", DUPLICATE_EMAIL)))
+        .hasMessage(DUPLICATE_EMAIL);
   }
 
   @Test

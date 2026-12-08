@@ -10,9 +10,9 @@ import com.kizuna.cast.domain.CastProfileRepository;
 import com.kizuna.cast.domain.CastRepository;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DbConstraint;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.exception.NotFoundException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.Timestamps;
 import com.kizuna.store.domain.Store;
 import com.kizuna.store.domain.StoreRepository;
@@ -81,7 +81,7 @@ public class CastInvitationAcceptanceService {
     storeRepository.lockAgainstDeletion(invitation.getStoreId());
     CastEnrollment cast = requireCastForUpdate(invitation);
     if (userRepository.findByEmail(command.email().toLowerCase(Locale.ROOT)).isPresent()) {
-      throw new ServiceException(DUPLICATE_EMAIL_MESSAGE);
+      throw duplicateEmail();
     }
     claim(invitation);
 
@@ -258,8 +258,11 @@ public class CastInvitationAcceptanceService {
     } catch (DataIntegrityViolationException ex) {
       throw IntegrityViolations.translate(
           ex,
-          Map.of(
-              DbConstraint.UQ_T_USERS_EMAIL, () -> new ServiceException(DUPLICATE_EMAIL_MESSAGE)));
+          Map.of(DbConstraint.UQ_T_USERS_EMAIL, CastInvitationAcceptanceService::duplicateEmail));
     }
+  }
+
+  private static DuplicateValueException duplicateEmail() {
+    return new DuplicateValueException("email", DUPLICATE_EMAIL_MESSAGE);
   }
 }

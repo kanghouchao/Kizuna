@@ -3,6 +3,7 @@ package com.kizuna.store.application;
 import com.kizuna.point.application.PointLedgerService;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DbConstraint;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
@@ -101,18 +102,20 @@ public class StoreRegistryService {
     return storeRepository.findByDomain(domain).map(StoreView::of);
   }
 
-  /**
-   * 新規登録する。
-   *
-   * <p>ドメインの重複は、制約違反を捕まえるのではなく事前に照会して判定する — 一意制約はここを擦り抜けた競合を受け止める 最後の一枚（409）であり、業務上の重複判定を委ねる先ではない。
-   */
+  /** ドメインの重複は事前に照会して判定し、擦り抜けた並行登録は一意制約の負けを同じ重複へ写す。 */
   @Transactional
   public Long create(long actorId, StoreCreateCommand command) {
     if (storeRepository.findByDomain(command.domain()).isPresent()) {
-      throw new ServiceException("このドメインは既に登録されています");
+      throw duplicateDomain();
     }
     Store saved =
-        saveShortNameUnique(new Store(command.name(), command.shortName(), command.domain()));
+        saveUnique(
+            new Store(command.name(), command.shortName(), command.domain()),
+            Map.of(
+                DbConstraint.UQ_T_STORES_SHORT_NAME,
+                StoreRegistryService::duplicateShortName,
+                DbConstraint.UQ_T_STORES_DOMAIN,
+                StoreRegistryService::duplicateDomain));
     storeProfileRepository.save(StoreProfile.createDefault(saved.getId()));
     // 監査が作成者を読むより先に呼ぶ。先に読まれていると、作成者の行ロックが版照合付きの昇格になる。
     createdStoreGrant.grantToCreator(actorId, saved.getId());
@@ -140,7 +143,9 @@ public class StoreRegistryService {
     boolean renamed = !Objects.equals(store.getName(), patch.name());
     boolean shortNameChanged = !Objects.equals(store.getShortName(), patch.shortName());
     store.apply(patch);
-    saveShortNameUnique(store);
+    saveUnique(
+        store,
+        Map.of(DbConstraint.UQ_T_STORES_SHORT_NAME, StoreRegistryService::duplicateShortName));
     List<String> changed = new ArrayList<>();
     if (renamed) {
       changed.add("name");
@@ -160,11 +165,18 @@ public class StoreRegistryService {
     }
   }
 
-  /** 略称の重複は並行する登録でも起こりうるため、flush で制約違反をこの場に顕在化させて 409 へ写す。 */
-  private Store saveShortNameUnique(Store store) {
+  /** 一意制約の違反は並行する登録でも起こりうるため、flush でこの場に顕在化させて重複へ写す。 */
+  private Store saveUnique(Store store, Map<DbConstraint, Supplier<RuntimeException>> duplicates) {
     return IntegrityViolations.translateOnFailure(
-        () -> storeRepository.saveAndFlush(store),
-        Map.of(DbConstraint.UQ_T_STORES_SHORT_NAME, () -> new ConflictException("この略称は既に使われています")));
+        () -> storeRepository.saveAndFlush(store), duplicates);
+  }
+
+  private static DuplicateValueException duplicateDomain() {
+    return new DuplicateValueException("domain", "このドメインは既に登録されています");
+  }
+
+  private static DuplicateValueException duplicateShortName() {
+    return new DuplicateValueException("short_name", "この略称は既に使われています");
   }
 
   /**

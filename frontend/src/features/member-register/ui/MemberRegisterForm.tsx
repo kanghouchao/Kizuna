@@ -20,13 +20,14 @@ import {
  */
 export function MemberRegisterForm() {
   const router = useRouter();
+  const form = useForm<MemberRegisterRequest>({
+    defaultValues: { email: '', password: '', display_name: '' },
+  });
   const {
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<MemberRegisterRequest>({
-    defaultValues: { email: '', password: '', display_name: '' },
-  });
+  } = form;
 
   const { busy, write } = useWrite();
 
@@ -54,6 +55,7 @@ export function MemberRegisterForm() {
         notify.success('登録が完了しました。ログインしてください');
         router.push(loginPath({ next: loginReturnTarget() }));
       },
+      form,
     });
   };
 

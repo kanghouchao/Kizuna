@@ -1,6 +1,7 @@
 package com.kizuna.user.application;
 
 import com.kizuna.shared.exception.DbConstraint;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
@@ -173,12 +174,15 @@ public class RoleService {
   }
 
   /**
-   * 保存時の名称一意制約違反（並行作成レース）を事前チェックと同じ 400 へ変換する。それ以外の整合性違反は実装欠陥であり（権限は事前検証済み）、 握りつぶさず全域ハンドラの分類に委ねる。
+   * 名称の重複は逐次の作成・改名でも並行する競合でも一意制約が判定し、name 欄の重複へ写す。それ以外の整合性違反は実装欠陥であり（権限は事前検証済み）、
+   * 握りつぶさず全域ハンドラの分類に委ねる。
    */
   private Role save(Role role) {
     return IntegrityViolations.translateOnFailure(
         () -> roleRepository.saveAndFlush(role),
-        Map.of(DbConstraint.UQ_T_ROLES_NAME, () -> new ServiceException("このロール名は既に使われています")));
+        Map.of(
+            DbConstraint.UQ_T_ROLES_NAME,
+            () -> new DuplicateValueException("name", "このロール名は既に使われています")));
   }
 
   private Map<Long, String> codesById(Set<Long> permissionIds) {

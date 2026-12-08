@@ -2,11 +2,14 @@ package com.kizuna.member.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.assertj.core.api.Assertions.entry;
 
 import com.kizuna.member.domain.EmailVerificationTokenRepository;
 import com.kizuna.member.domain.MemberRepository;
 import com.kizuna.notification.transport.ContactTransport;
 import com.kizuna.shared.config.AppProperties;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.exception.TooManyRequestsException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
@@ -295,6 +298,60 @@ class MemberEmailVerificationIntegrationTest {
     } finally {
       pool.shutdownNow();
     }
+  }
+
+  /**
+   * 勝者の利用者行を未確定のまま保ち、同じメールアドレスの登録を逐次の検査を素通りさせて一意索引の待ちに入れる。勝者の確定後に一意制約で負けた敗者が、 逐次の検査と同じ email
+   * 欄の重複を返し、検証メールも送らないことを確かめる。
+   */
+  @Test
+  void 並行する同じメールアドレスの登録の敗者は逐次の検査と同じ重複になる() throws Exception {
+    String email = email();
+    var probe = new RowLockProbe(jdbc, tx);
+    var inserted = new CountDownLatch(1);
+    var commit = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    Throwable lost;
+    try {
+      Future<?> winner =
+          pool.submit(
+              () ->
+                  tx.executeWithoutResult(
+                      status -> {
+                        jdbc.update(
+                            "insert into t_users(email,display_name,user_type) values (?,'勝者','MEMBER')",
+                            email);
+                        inserted.countDown();
+                        try {
+                          commit.await(10, TimeUnit.SECONDS);
+                        } catch (InterruptedException ex) {
+                          Thread.currentThread().interrupt();
+                        }
+                      }));
+      assertThat(inserted.await(10, TimeUnit.SECONDS)).isTrue();
+      Future<?> loser =
+          pool.submit(
+              () ->
+                  registration.register(new MemberRegistrationCommand(email, "pass12345", "検証会員")));
+      try {
+        assertThat(probe.awaitBlockedStatement()).contains("t_users");
+      } finally {
+        commit.countDown();
+      }
+      winner.get(10, TimeUnit.SECONDS);
+      lost = catchThrowable(() -> loser.get(10, TimeUnit.SECONDS)).getCause();
+    } finally {
+      commit.countDown();
+      pool.shutdownNow();
+    }
+
+    assertThat(lost)
+        .isInstanceOfSatisfying(
+            DuplicateValueException.class,
+            e ->
+                assertThat(e.details())
+                    .containsExactly(entry("email", "このメールアドレスは既に登録されています。ログインしてご利用ください")));
+    assertThat(transport.deliveries).isEmpty();
   }
 
   /**

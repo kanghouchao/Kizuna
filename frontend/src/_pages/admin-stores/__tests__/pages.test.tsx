@@ -2,6 +2,7 @@ import { startTransition } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { PageResult } from '@/shared/api';
 import { Store, adminStoreApi } from '@/entities/store';
+import { notify } from '@/shared/notify';
 import StoresPage from '../ui/StoresPage';
 import StoreCreatePage from '../ui/StoreCreatePage';
 import StoreEditPage from '../ui/StoreEditPage';
@@ -421,6 +422,74 @@ describe('店舗管理 3 画面の挙動', () => {
       'href',
       '/admin/stores'
     );
+  });
+
+  it.each([
+    ['domain', /ドメイン/, 'このドメインは既に登録されています'],
+    ['short_name', /略称/, 'この略称は既に使われています'],
+  ])(
+    '新規作成の %s の重複（409）はその欄に出し、入力を残して送り直させること',
+    async (field, label, message) => {
+      mockedApi.create
+        .mockRejectedValueOnce({
+          response: { status: 409, data: { error: message, details: { [field]: message } } },
+        })
+        .mockResolvedValueOnce({ id: 1 });
+
+      render(<StoreCreatePage />);
+      fireEvent.change(screen.getByLabelText(/店舗名/), { target: { value: 'ガンマ店' } });
+      fireEvent.change(screen.getByLabelText(/略称/), { target: { value: '新宿' } });
+      fireEvent.change(screen.getByLabelText(/ドメイン/), {
+        target: { value: 'gamma.example.com' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: '店舗を作成' }));
+
+      const input = screen.getByLabelText(label);
+      await waitFor(() =>
+        expect(input).toHaveAccessibleDescription(expect.stringContaining(message))
+      );
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByLabelText(/店舗名/)).toHaveValue('ガンマ店');
+      expect(screen.getByLabelText(/略称/)).toHaveValue('新宿');
+      expect(screen.getByLabelText(/ドメイン/)).toHaveValue('gamma.example.com');
+      expect(notify.error).not.toHaveBeenCalled();
+      expect(mockPush).not.toHaveBeenCalled();
+
+      fireEvent.click(await screen.findByRole('button', { name: '店舗を作成' }));
+      await waitFor(() => expect(mockedApi.create).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/admin/stores'));
+    }
+  );
+
+  it('編集の略称の重複（409）は略称の欄に出し、入力を残して送り直させること', async () => {
+    const message = 'この略称は既に使われています';
+    mockedApi.getById.mockResolvedValue(store({ id: '1', name: 'デルタ店', short_name: 'デ' }));
+    mockedApi.update
+      .mockRejectedValueOnce({
+        response: { status: 409, data: { error: message, details: { short_name: message } } },
+      })
+      .mockResolvedValueOnce(undefined);
+
+    render(<StoreEditPage />);
+    const shortNameInput = await screen.findByLabelText(/略称/);
+    fireEvent.change(shortNameInput, { target: { value: '本店' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() =>
+      expect(shortNameInput).toHaveAccessibleDescription(expect.stringContaining(message))
+    );
+    expect(shortNameInput).toHaveAttribute('aria-invalid', 'true');
+    expect(shortNameInput).toHaveValue('本店');
+    expect(screen.getByLabelText(/店舗名/)).toHaveValue('デルタ店');
+    expect(notify.error).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByRole('button', { name: '保存' }));
+    await waitFor(() => expect(mockedApi.update).toHaveBeenCalledTimes(2));
+    expect(mockedApi.update).toHaveBeenLastCalledWith('1', {
+      name: 'デルタ店',
+      short_name: '本店',
+    });
   });
 });
 

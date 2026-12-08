@@ -1,13 +1,13 @@
 package com.kizuna.user.application;
 
 import com.kizuna.shared.exception.DbConstraint;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.exception.StaleSessionException;
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.shared.storescope.StoreScopeHolder;
-import com.kizuna.user.domain.DuplicateStaffEmailException;
 import com.kizuna.user.domain.HqPasswordResetNotAllowedException;
 import com.kizuna.user.domain.InvalidRoleGrantException;
 import com.kizuna.user.domain.InvalidStoreScopeException;
@@ -183,7 +183,7 @@ public class AdminStaffService {
     requireGrantable(roles.values(), actor);
     requireStoresWithinActorScope(command.storeIds(), actor.scope());
     if (repository.findByEmail(command.email().toLowerCase(Locale.ROOT)).isPresent()) {
-      throw new DuplicateStaffEmailException("このメールアドレスは既に登録されています");
+      throw duplicateEmail();
     }
     User user =
         User.builder()
@@ -440,19 +440,23 @@ public class AdminStaffService {
   }
 
   /**
-   * 保存時の整合性違反を制約名で分類する。email 一意制約違反（同一メール二重送信レース）は重複エラー、店舗 FK 違反（存在しない店舗 id）は店舗エラー、ロール FK
-   * 違反（requireRoles 通過後の並行ロール削除）はロール不存在エラーへ変換する（いずれも 400）。それ以外の整合性違反は実装欠陥であり、握りつぶさず全域ハンドラの分類に委ねる。
+   * 保存時の整合性違反を制約名で分類する。email 一意制約違反（同一メール二重送信レース）は事前検査と同じ重複、店舗 FK 違反（存在しない店舗 id）は店舗エラー、ロール FK
+   * 違反（requireRoles 通過後の並行ロール削除）はロール不存在エラーへ変換する。それ以外の整合性違反は実装欠陥であり、握りつぶさず全域ハンドラの分類に委ねる。
    */
   private User save(User user) {
     return IntegrityViolations.translateOnFailure(
         () -> repository.saveAndFlush(user),
         Map.of(
             DbConstraint.UQ_T_USERS_EMAIL,
-            () -> new DuplicateStaffEmailException("このメールアドレスは既に登録されています"),
+            AdminStaffService::duplicateEmail,
             DbConstraint.FK_T_USER_STORES_STORE,
             () -> new InvalidStoreScopeException("指定された店舗が存在しません"),
             DbConstraint.FK_T_USER_ROLES_ROLE,
             () -> new ServiceException("指定されたロールが存在しません")));
+  }
+
+  private static DuplicateValueException duplicateEmail() {
+    return new DuplicateValueException("email", "このメールアドレスは既に登録されています");
   }
 
   private static StaffView toView(User user, Map<Long, Role> roles, Actor actor) {

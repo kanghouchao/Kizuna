@@ -12,6 +12,7 @@ import com.kizuna.audit.domain.AuditEvent;
 import com.kizuna.audit.domain.AuditEventRepository;
 import com.kizuna.audit.recording.AuditWriter;
 import com.kizuna.point.application.PointLedgerService;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.store.domain.AttendanceRecordCheck;
@@ -127,7 +128,8 @@ class StoreAuditTest {
     when(stores.findByDomain("old.example.test")).thenReturn(Optional.of(store));
     var command = new StoreCreateCommand("重複", null, "old.example.test");
 
-    assertThatThrownBy(() -> registry.create(9L, command)).isInstanceOf(ServiceException.class);
+    assertThatThrownBy(() -> registry.create(9L, command))
+        .isInstanceOf(DuplicateValueException.class);
 
     assertThat(recorded).isEmpty();
   }
