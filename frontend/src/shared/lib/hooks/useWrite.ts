@@ -2,7 +2,12 @@
 
 import { useEffect, useRef, useTransition } from 'react';
 import { notify } from '@/shared/notify';
-import { applyFieldErrors, getApiErrorMessage, type FieldErrorTarget } from '../apiError';
+import {
+  applyFieldErrors,
+  captureFieldValues,
+  getApiErrorMessage,
+  type FieldErrorTarget,
+} from '../apiError';
 
 export interface WriteOptions<R> {
   /** 省くと成功の案内を出さない */
@@ -13,7 +18,10 @@ export interface WriteOptions<R> {
   onSuccess?: (result: R) => unknown;
   /** 失敗の後の反映（取り直し等）。promise を返したら、その完了まで busy が残る。 */
   onFailure?: (error: unknown) => unknown;
-  /** 渡すと、応答の details が名指した欄に誤りを出す。すべてを欄に出せたら failure の案内は出さない。 */
+  /**
+   * 渡すと、応答の details が名指した欄に誤りを出す。すべてを欄に出せたら failure の案内は出さない。
+   * 応答を待つ間に値を書き換えた欄には出さない。
+   */
   form?: FieldErrorTarget;
 }
 
@@ -63,12 +71,13 @@ export function useWrite() {
     send: () => Promise<R>,
     { success, failure, onSuccess, onFailure, form }: WriteOptions<R>
   ): Promise<'success' | 'failed'> => {
+    const sent = form && captureFieldValues(form);
     let result: R;
     try {
       result = await send();
     } catch (error) {
       // 外れた画面の欄は誰にも見えないので、欄に出さずに案内する
-      if (!(form && mounted.current && applyFieldErrors(error, form)))
+      if (!(form && mounted.current && applyFieldErrors(error, form, sent)))
         announceFailure(failure, error);
       await reflect(onFailure && (() => onFailure(error)));
       return 'failed';

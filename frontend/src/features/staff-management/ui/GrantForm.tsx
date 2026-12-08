@@ -184,6 +184,7 @@ export function GrantForm<T extends GrantFormValues>({
                           onReload={reloadStores}
                           storeIds={field.value}
                           onChange={field.onChange}
+                          ref={field.ref}
                         />
                       </FormControl>
                       <FormMessage />

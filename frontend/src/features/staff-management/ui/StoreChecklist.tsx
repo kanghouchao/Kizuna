@@ -1,5 +1,6 @@
 'use client';
 
+import type { Ref } from 'react';
 import { AuthorizedStore } from '@/entities/user';
 import { cn } from '@/shared/lib';
 import { Button, Checkbox, Label, RegionError } from '@/shared/ui';
@@ -15,6 +16,8 @@ interface StoreChecklistProps {
   storeIds: number[];
   onChange: (storeIds: number[]) => void;
   className?: string;
+  /** 誤りの焦点を受ける先。先頭の店舗が受ける。 */
+  ref?: Ref<HTMLElement>;
 }
 
 /** 店舗目録から個別店舗を選ぶチェックボックス一覧。全選択・全解除と、目録の読み込み中・失敗・空の表示を持つ。 */
@@ -26,8 +29,10 @@ export function StoreChecklist({
   storeIds,
   onChange,
   className,
+  ref,
 }: StoreChecklistProps) {
   const storeIdsInCatalog = stores.flatMap(store => (store.id === undefined ? [] : [store.id]));
+  const firstId = storeIdsInCatalog[0];
   const toggleStore = (id: number) =>
     onChange(
       storeIds.includes(id) ? storeIds.filter(storeId => storeId !== id) : [...storeIds, id]
@@ -78,6 +83,7 @@ export function StoreChecklist({
                     className="mt-0.5"
                     checked={storeIds.includes(id)}
                     onCheckedChange={() => toggleStore(id)}
+                    ref={id === firstId ? ref : undefined}
                   />
                   {store.name}
                 </Label>

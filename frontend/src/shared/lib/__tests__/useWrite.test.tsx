@@ -2,7 +2,7 @@ import { startTransition, useState } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { notify } from '@/shared/notify';
 import { useWrite } from '@/shared/lib';
-import type { ErrorOption, FieldError } from 'react-hook-form';
+import { duplicate, formWith } from '../hooks/testing/field-error-test-support';
 
 jest.mock('@/shared/notify', () => ({
   notify: { success: jest.fn(), error: jest.fn(), warning: jest.fn() },
@@ -11,34 +11,6 @@ jest.mock('@/shared/notify', () => ({
 const failure = '保存に失敗しました';
 const rejectWith = (status: number, error?: string) => () =>
   Promise.reject({ response: { status, data: error ? { error } : {} } });
-
-// 欄を持つ path だけが誤りに ref を残す、react-hook-form の useForm と同じ振る舞いの写す先
-const formWith = (...fields: string[]) => {
-  const errors: Record<string, FieldError> = {};
-  return {
-    errors,
-    setError: (name: string, error: ErrorOption) => {
-      errors[name] = {
-        type: error.type ?? 'server',
-        message: error.message,
-        ref: fields.includes(name) ? { name } : undefined,
-      };
-    },
-    getFieldState: (name: string) => ({ error: errors[name] }),
-    clearErrors: (name: string) => {
-      delete errors[name];
-    },
-  };
-};
-const duplicate = (field: string) => ({
-  response: {
-    status: 409,
-    data: {
-      error: '同じ名前が既に登録されています',
-      details: { [field]: '同じ名前が既に登録されています' },
-    },
-  },
-});
 
 function deferred<T = void>() {
   let resolve: (value: T) => void = () => {};
@@ -322,6 +294,26 @@ describe('useWrite', () => {
     expect(form.errors.name?.message).toBe('同じ名前が既に登録されています');
     expect(notify.error).not.toHaveBeenCalled();
     expect(onFailure).toHaveBeenCalledWith(error);
+  });
+
+  it('応答を待つ間に書き換えた欄には details を出さず、サーバの理由を案内する', async () => {
+    const { result } = renderHook(() => useWrite());
+    const form = formWith('email');
+    form.values.email = 'a@example.com';
+    const response = deferred<null>();
+
+    let pending: Promise<unknown> = Promise.resolve();
+    act(() => {
+      pending = result.current.write(() => response.promise, { failure, form });
+    });
+    form.values.email = 'b@example.com';
+    await act(async () => {
+      response.reject(duplicate('email'));
+      await pending;
+    });
+
+    expect(form.errors).toEqual({});
+    expect(notify.error).toHaveBeenCalledWith('同じ名前が既に登録されています');
   });
 
   it('form に欄の無い details は今までどおりサーバの理由を案内する', async () => {

@@ -1,10 +1,11 @@
 import { act, render, screen } from '@testing-library/react';
 import { Controller, useForm, type UseFormReturn } from 'react-hook-form';
-import { applyFieldErrors } from '@/shared/lib';
+import { applyFieldErrors, captureFieldValues } from '@/shared/lib';
 
 interface Values {
   name: string;
   nested: { code: string };
+  tags: string[];
   hidden: string;
 }
 
@@ -18,7 +19,7 @@ const setup = () => {
   const onValid = jest.fn();
   function Harness() {
     const current = useForm<Values>({
-      defaultValues: { name: '', nested: { code: '' }, hidden: '' },
+      defaultValues: { name: '', nested: { code: '' }, tags: ['a'], hidden: '' },
     });
     form = current;
     const { errors } = current.formState;
@@ -42,14 +43,32 @@ const setup = () => {
             </>
           )}
         />
+        <Controller
+          control={current.control}
+          name="tags"
+          render={({ field, fieldState }) => (
+            <>
+              <label>
+                タグ
+                <input
+                  ref={field.ref}
+                  value={field.value.join(',')}
+                  onChange={event => field.onChange(event.target.value.split(','))}
+                />
+              </label>
+              {fieldState.error && <p>{fieldState.error.message}</p>}
+            </>
+          )}
+        />
       </form>
     );
   }
   render(<Harness />);
-  const apply = (error: unknown) => {
+  // 既定では送った値と今の値が同じ。送信後に書き換える試験は書き換える前に写し取った値を渡す
+  const apply = (error: unknown, sent = captureFieldValues(form!)) => {
     let applied = false;
     act(() => {
-      applied = applyFieldErrors(error, form!);
+      applied = applyFieldErrors(error, form!, sent);
     });
     return applied;
   };
@@ -143,6 +162,45 @@ describe('applyFieldErrors', () => {
     expect(screen.getByText('名前の誤り')).toBeVisible();
     expect(screen.getByText('コードの誤り')).toBeVisible();
     expect(screen.getByLabelText('名前')).toHaveFocus();
+  });
+
+  it('送った後に書き換えた欄には出さず false を返し、書き換えていない欄には出してフォーカスする', () => {
+    const { form, apply } = setup();
+    const sent = captureFieldValues(form());
+    act(() => form().setValue('name', '別の名前'));
+
+    expect(
+      apply(rejected(409, { name: '名前が重複しています', 'nested.code': 'コードの誤り' }), sent)
+    ).toBe(false);
+
+    expect(form().getFieldState('name').error).toBeUndefined();
+    expect(screen.queryByText('名前が重複しています')).not.toBeInTheDocument();
+    expect(screen.getByText('コードの誤り')).toBeVisible();
+    expect(screen.getByLabelText('コード')).toHaveFocus();
+  });
+
+  it('送った後に書き換えた入れ子の欄にも出さない', () => {
+    const { form, apply } = setup();
+    const sent = captureFieldValues(form());
+    act(() => form().setValue('nested.code', 'B'));
+
+    expect(apply(rejected(409, { 'nested.code': 'コードが重複しています' }), sent)).toBe(false);
+
+    expect(form().getFieldState('nested.code').error).toBeUndefined();
+  });
+
+  it('配列の値は中身で比べ、送った値のままなら出し、書き換えていれば出さない', () => {
+    const { form, apply } = setup();
+    const sent = captureFieldValues(form());
+    act(() => form().setValue('tags', ['a']));
+
+    expect(apply(rejected(400, { tags: 'タグの誤り' }), sent)).toBe(true);
+    expect(screen.getByText('タグの誤り')).toBeVisible();
+
+    act(() => form().clearErrors());
+    act(() => form().setValue('tags', ['a', 'b']));
+    expect(apply(rejected(400, { tags: 'タグの誤り' }), sent)).toBe(false);
+    expect(form().getFieldState('tags').error).toBeUndefined();
   });
 
   it.each([404, 412, 422, 423, 500])('%i の details は欄に出さない', status => {
