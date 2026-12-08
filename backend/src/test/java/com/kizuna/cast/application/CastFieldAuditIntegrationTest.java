@@ -653,6 +653,57 @@ class CastFieldAuditIntegrationTest {
     assertThat(count("t_audit_events")).isEqualTo(20);
   }
 
+  /** 同じキーの作成は店舗行のロックで直列になり、後着は確定した先着を逐次の検査で見て、キーを名指す重複で負ける。 */
+  @Test
+  void concurrentCreatorOfTheSameKeyLosesWithTheKeyNamedDuplicate() throws Exception {
+    var probe = new RowLockProbe(jdbc, transactions);
+    var created = new CountDownLatch(1);
+    var commit = new CountDownLatch(1);
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      var winner =
+          executor.submit(
+              () ->
+                  transactions.executeWithoutResult(
+                      status -> {
+                        definition("same-key", false);
+                        created.countDown();
+                        await(commit);
+                      }));
+      try {
+        assertThat(created.await(10, TimeUnit.SECONDS)).isTrue();
+        var loser =
+            executor.submit(
+                () -> {
+                  try {
+                    definition("same-key", false);
+                    return null;
+                  } catch (RuntimeException rejected) {
+                    return rejected;
+                  }
+                });
+        String blocked;
+        try {
+          blocked = probe.awaitBlockedStatement();
+        } finally {
+          commit.countDown();
+        }
+        winner.get(15, TimeUnit.SECONDS);
+        assertThat(loser.get(15, TimeUnit.SECONDS))
+            .isInstanceOfSatisfying(
+                DuplicateValueException.class,
+                e ->
+                    assertThat(e.details())
+                        .containsOnlyKeys("key")
+                        .containsEntry("key", "このキーは既に登録されています: same-key"));
+        assertThat(blocked).contains("t_stores");
+      } finally {
+        commit.countDown();
+      }
+    }
+    assertThat(fields.list(storeId)).hasSize(1);
+    assertThat(count("t_audit_events")).isEqualTo(1);
+  }
+
   private boolean concurrentCreate(String key, CountDownLatch ready, CountDownLatch start) {
     ready.countDown();
     await(start);

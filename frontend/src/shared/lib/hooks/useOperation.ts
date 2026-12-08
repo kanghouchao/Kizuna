@@ -15,6 +15,8 @@ interface Snapshot {
   pending: PendingOperation<unknown> | null;
   unreadable: boolean;
 }
+// replay は保持した内容を送るので、応答の誤りを今のフォームの欄に出すと別の値を指す。form は受けない
+type OperationOptions<R> = Omit<WriteOptions<R>, 'form'>;
 /** 操作の内容と重複排除のキーは別の引数で渡す。内容の型はキーを持たず、再送で内容とキーを変えない。 */
 export type SendOperation<P, R> = (
   payload: P,
@@ -144,7 +146,7 @@ export function useOperation<P, R>(
 
   const run = async (
     created: { payload: P } | undefined,
-    { success, failure, onSuccess, onFailure, form }: WriteOptions<R>
+    { success, failure, onSuccess, onFailure }: OperationOptions<R>
   ): Promise<'success' | 'failed' | 'refused'> => {
     // execute が送らなかったことは失敗として受けて黙らせる。成功として受けると成功の案内が出る
     let refused = false;
@@ -161,7 +163,6 @@ export function useOperation<P, R>(
           if (!refused) announceFailure(failure, error);
         },
         onSuccess,
-        form,
         onFailure: onFailure && (error => (refused ? undefined : onFailure(error))),
       }
     );
@@ -178,8 +179,8 @@ export function useOperation<P, R>(
      * 結果不明の間（pending が残る間）は含まないので、新しい操作の入口は pending と併せて塞ぐ。
      */
     busy: base.busy || snapshot.pending?.phase === 'submitting',
-    start: (payload: P, options: WriteOptions<R>) => run({ payload }, options),
-    replay: (options: WriteOptions<R>) => run(undefined, options),
+    start: (payload: P, options: OperationOptions<R>) => run({ payload }, options),
+    replay: (options: OperationOptions<R>) => run(undefined, options),
   };
 }
 

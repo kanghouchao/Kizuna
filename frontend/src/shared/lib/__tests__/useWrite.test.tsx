@@ -335,4 +335,47 @@ describe('useWrite', () => {
     expect(form.errors).toEqual({});
     expect(notify.error).toHaveBeenCalledWith('同じ名前が既に登録されています');
   });
+
+  it('details の一部しか欄に出せない失敗は、出せた欄に誤りを残してサーバの理由も案内する', async () => {
+    const { result } = renderHook(() => useWrite());
+    const form = formWith('name');
+    const onFailure = jest.fn();
+    const error = {
+      response: {
+        status: 409,
+        data: {
+          error: '値が重複しています',
+          details: { name: '名前の重複', code: 'コードの重複' },
+        },
+      },
+    };
+
+    await act(async () => {
+      await result.current.write(() => Promise.reject(error), { failure, onFailure, form });
+    });
+
+    expect(form.errors.name?.message).toBe('名前の重複');
+    expect(form.errors.code).toBeUndefined();
+    expect(notify.error).toHaveBeenCalledWith('値が重複しています');
+    expect(onFailure).toHaveBeenCalledWith(error);
+  });
+
+  it('画面が外れた後の失敗は、form の欄に出さずに案内する', async () => {
+    const { result, unmount } = renderHook(() => useWrite());
+    const response = deferred<null>();
+    const form = formWith('name');
+
+    let pending: Promise<unknown> = Promise.resolve();
+    act(() => {
+      pending = result.current.write(() => response.promise, { failure, form });
+    });
+    unmount();
+    await act(async () => {
+      response.reject(duplicate('name'));
+      await pending;
+    });
+
+    expect(form.errors).toEqual({});
+    expect(notify.error).toHaveBeenCalledWith('同じ名前が既に登録されています');
+  });
 });

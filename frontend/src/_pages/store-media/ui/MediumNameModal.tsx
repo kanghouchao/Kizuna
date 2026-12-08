@@ -60,7 +60,8 @@ export function MediumNameModal({
     <Dialog
       open={open}
       onOpenChange={next => {
-        if (!next) onClose();
+        // 送信中は閉じさせない。閉じると欄が外れ、応答の誤りを出した欄がどこにも見えなくなる
+        if (!next && !busy) onClose();
       }}
     >
       <Form {...form}>
@@ -83,7 +84,7 @@ export function MediumNameModal({
               </Button>
             ) : (
               <>
-                <Button type="button" variant="outline" onClick={onClose}>
+                <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
                   キャンセル
                 </Button>
                 <Button type="submit" disabled={busy || versionPending}>

@@ -229,6 +229,27 @@ test('改名の重複（409）は媒体名の欄に出し、取り直さずに�
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 });
 
+// 閉じると欄が外れ、応答の誤りがどこにも見えなくなる。送信中は閉じさせず、応答の誤りを欄に出す
+test.each([
+  ['キャンセル', () => fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }))],
+  ['×', () => fireEvent.click(screen.getByRole('button', { name: 'Close' }))],
+  ['Escape', () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })],
+])('送信中は%sで閉じず、応答の重複を媒体名の欄に出す', async (_, close) => {
+  let fail: (reason: unknown) => void = () => {};
+  api.create.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+  render(<MediaPage />);
+  fireEvent.click(await screen.findByRole('button', { name: '媒体を登録' }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.change(within(dialog).getByLabelText('媒体名'), { target: { value: '求人誌' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存する' }));
+  await within(dialog).findByRole('button', { name: '保存中...' });
+
+  close();
+  await act(async () => fail(rejectedOn(409, 'name', DUPLICATE)));
+
+  await expectErrorOnTheNameInput(dialog, '求人誌', DUPLICATE);
+});
+
 test('改名の応答で行を差し替えて閉じる', async () => {
   api.rename.mockResolvedValue({ ...medium, name: '求人サイト', version: 4 });
   render(<MediaPage />);

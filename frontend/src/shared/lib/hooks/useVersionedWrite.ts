@@ -25,7 +25,7 @@ interface VersionedWriteOptions<R> {
   onSuccess?: (result: R) => unknown;
   /** 競合の標識・404 の取り直しの後に呼ぶ、失敗の反映。busy の残り方は useWrite に従う */
   onFailure?: (error: unknown, kind: WriteFailure) => unknown;
-  /** useWrite と同じ。欄に誤りを出せた失敗は 'failed' で、競合を立てない。 */
+  /** useWrite と同じ。すべてを欄に出せた失敗は 'failed' で、競合を立てない。 */
   form?: FieldErrorTarget;
 }
 
@@ -38,7 +38,7 @@ const failureKind = (error: unknown): WriteFailure => {
 /**
  * version を往復する書き込みのライフサイクル。412（If-Match の版が古い）と、版を本文で送るモジュールの
  * 409 は「表示中の対象が古いかもしれない」合図で、競合フラグを立て、取り直す（reload）まで次を送らない。
- * form の欄に誤りを出せた 409（値の重複等）は対象が古い合図ではないので除く。404 は即座に取り直す。
+ * details をすべて form の欄に出せた 409（値の重複等）は対象が古い合図ではないので除く。404 は即座に取り直す。
  * useOperation の 409（受領内容の不一致）は確定した結果で取り直さない。別物として扱う。
  */
 export function useVersionedWrite<T = void>(reloadTarget: () => T | Promise<T>) {
@@ -57,7 +57,7 @@ export function useVersionedWrite<T = void>(reloadTarget: () => T | Promise<T>) 
     { success, failure, onSuccess, onFailure, form }: VersionedWriteOptions<R>
   ): Promise<WriteOutcome> => {
     if (conflictRef.current) return 'refused';
-    // 欄に誤りを出せた失敗では failure が呼ばれず、種類は failed のまま残る
+    // すべてを欄に出せた失敗では failure が呼ばれず、種類は failed のまま残る
     let failedAs: WriteFailure = 'failed';
     const outcome = await base.write(send, {
       success,

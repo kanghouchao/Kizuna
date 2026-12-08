@@ -13,7 +13,7 @@ export interface WriteOptions<R> {
   onSuccess?: (result: R) => unknown;
   /** 失敗の後の反映（取り直し等）。promise を返したら、その完了まで busy が残る。 */
   onFailure?: (error: unknown) => unknown;
-  /** 渡すと、応答の details が名指した欄に誤りを出す。一つでも出せたら failure の案内は出さない。 */
+  /** 渡すと、応答の details が名指した欄に誤りを出す。すべてを欄に出せたら failure の案内は出さない。 */
   form?: FieldErrorTarget;
 }
 
@@ -67,7 +67,9 @@ export function useWrite() {
     try {
       result = await send();
     } catch (error) {
-      if (!(form && applyFieldErrors(error, form))) announceFailure(failure, error);
+      // 外れた画面の欄は誰にも見えないので、欄に出さずに案内する
+      if (!(form && mounted.current && applyFieldErrors(error, form)))
+        announceFailure(failure, error);
       await reflect(onFailure && (() => onFailure(error)));
       return 'failed';
     }
