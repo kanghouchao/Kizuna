@@ -116,6 +116,37 @@ describe('カスタムフィールド定義の新規作成モーダルの送信�
     expect(mockedApi.create).not.toHaveBeenCalled();
   });
 
+  // 閉じると欄が外れ、応答の誤りがどこにも見えなくなる。送信中は閉じさせず、応答の誤りを欄に出す
+  it.each([
+    ['キャンセル', () => fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }))],
+    ['×', () => fireEvent.click(screen.getByRole('button', { name: 'Close' }))],
+    ['Escape', () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })],
+  ])('送信中は%sで閉じず、応答の重複を key の欄に出すこと', async (_, close) => {
+    const DUPLICATE = 'このキーは既に登録されています: blood_type';
+    let fail: (reason: unknown) => void = () => {};
+    mockedApi.create.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    const onClose = jest.fn();
+    render(<CastFieldCreateModal open onClose={onClose} onCreated={jest.fn()} />);
+    fireEvent.change(screen.getByLabelText('key'), { target: { value: 'blood_type' } });
+    fireEvent.change(screen.getByLabelText('label'), { target: { value: '血液型' } });
+    fireEvent.click(screen.getByRole('button', { name: '追加する' }));
+    await screen.findByRole('button', { name: '追加中...' });
+
+    close();
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () =>
+      fail({ response: { status: 409, data: { error: DUPLICATE, details: { key: DUPLICATE } } } })
+    );
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('key')).toHaveAccessibleDescription(
+        expect.stringContaining(DUPLICATE)
+      )
+    );
+    expect(await screen.findByRole('button', { name: '追加する' })).toBeEnabled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('key の重複（409）は key の欄に出し、閉じずに入力を残して送り直させること', async () => {
     const DUPLICATE = 'このキーは既に登録されています: blood_type';
     mockedApi.create.mockRejectedValueOnce({

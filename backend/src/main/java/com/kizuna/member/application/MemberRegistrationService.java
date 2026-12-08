@@ -72,9 +72,6 @@ public class MemberRegistrationService {
    * パスワードログインの経路を持たない（本人が忘れて困る値ではなく、MEMBER に資格情報を要求する 不変条件を満たすための値）。
    *
    * <p>LINE ユーザー ID は要求の項目ではないので、その重複は欄を名指さない 409 で返す。
-   *
-   * @param lineUserId LINE が検証した LINE ユーザー ID
-   * @return 作成された会員身分のユーザー
    */
   @Transactional
   public User registerWithLine(String email, String displayName, String lineUserId) {

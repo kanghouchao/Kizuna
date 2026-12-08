@@ -440,4 +440,28 @@ describe('useVersionedWrite', () => {
     expect(result.current.conflict).toBe(true);
     expect(notify.error).toHaveBeenCalledWith('同じ名前が既に登録されています');
   });
+
+  it('details の一部しか欄に出せない 409 は、出せた欄に誤りを残して競合を立てる', async () => {
+    const { result } = setup();
+    const form = formWith('name');
+    const error = {
+      response: {
+        status: 409,
+        data: {
+          error: '値が重複しています',
+          details: { name: '名前の重複', code: 'コードの重複' },
+        },
+      },
+    };
+
+    let outcome;
+    await act(async () => {
+      outcome = await result.current.write(() => Promise.reject(error), { ...messages, form });
+    });
+
+    expect(outcome).toBe('conflict');
+    expect(result.current.conflict).toBe(true);
+    expect(form.errors.name?.message).toBe('名前の重複');
+    expect(notify.error).toHaveBeenCalledWith('値が重複しています');
+  });
 });

@@ -91,10 +91,10 @@ describe('applyFieldErrors', () => {
     expect(onValid).toHaveBeenCalledTimes(1);
   });
 
-  it('欄の無い項目名と並んでも、欄のある項目には出して先頭のその欄へフォーカスする', () => {
+  it('欄の無い項目名と並ぶと、欄のある項目には出して先頭のその欄へフォーカスし、false を返す', () => {
     const { form, apply } = setup();
 
-    expect(apply(rejected(409, { hidden: '重複', name: '名前が重複しています' }))).toBe(true);
+    expect(apply(rejected(409, { hidden: '重複', name: '名前が重複しています' }))).toBe(false);
 
     expect(form().getFieldState('hidden').error).toBeUndefined();
     expect(screen.getByText('名前が重複しています')).toBeVisible();

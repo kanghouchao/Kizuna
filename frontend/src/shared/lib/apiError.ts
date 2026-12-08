@@ -79,21 +79,25 @@ export interface FieldErrorTarget {
 }
 
 /**
- * 400 と 409 の details を、同じ path の欄の誤りとして出し、先頭の欄へフォーカスする。一つでも出せたら true。
- * 欄の無い path に残した誤りは送信の検証で消えず、以後の送信をすべて止めるので、setError が欄の ref を
- * 結び付けなかった誤りは取り消して出せなかったものとする。
+ * 400 と 409 の details を、同じ path の欄の誤りとして出し、出せた先頭の欄へフォーカスする。
+ * すべてを欄に出せたときだけ true で、欄の誤りが失敗の案内を兼ねる。欄の無い path に残した誤りは送信の検証で
+ * 消えず以後の送信をすべて止めるので、setError が欄の ref を結び付けなかった誤りは取り消して出せなかったものとする。
  */
 export function applyFieldErrors(error: unknown, form: FieldErrorTarget): boolean {
   if (!isBadRequest(error) && !isConflict(error)) return false;
   const details = (error as { response?: { data?: { details?: unknown } } }).response?.data
     ?.details;
   if (!details || typeof details !== 'object') return false;
-  let applied = false;
+  let landed = false;
+  let missed = false;
   for (const [path, message] of Object.entries(details)) {
     if (typeof message !== 'string') continue;
-    form.setError(path, { type: 'server', message }, { shouldFocus: !applied });
-    if (form.getFieldState(path).error?.ref) applied = true;
-    else form.clearErrors(path);
+    form.setError(path, { type: 'server', message }, { shouldFocus: !landed });
+    if (form.getFieldState(path).error?.ref) landed = true;
+    else {
+      form.clearErrors(path);
+      missed = true;
+    }
   }
-  return applied;
+  return landed && !missed;
 }
