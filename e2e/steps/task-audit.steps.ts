@@ -11,6 +11,7 @@ import {
   waitSidebarReady,
   STORE1_ID,
   openLoginForm,
+  ifMatch,
 } from './store-api';
 const { Given, When, Then } = createBdd();
 let admin = '';
@@ -80,7 +81,7 @@ When('処理を再送し主体の権限と対象範囲を検証する', async ({
   expect(replay.status()).toBe(200);
   expect((await replay.json()).execution.id).toBe(execution.id);
   expect((await request.post('/api/task-executions', { headers: headers(operator), data: { ...body, period_end: '2026-10-08' } })).status()).toBe(409);
-  expect((await request.post(`/api/task-executions/${execution.id}/retries`, { headers: headers(operator), data: { reason: '完了済みの再試行' } })).status()).toBe(409);
+  expect((await request.post(`/api/task-executions/${execution.id}/retries`, { headers: { ...headers(operator), ...ifMatch(execution.version) }, data: { reason: '完了済みの再試行' } })).status()).toBe(409);
   expect((await request.post('/api/task-executions', { headers: headers(operator), data: { ...body, task_name: 'UNREGISTERED' } })).status()).toBe(400);
   expect((await request.post(`/api/service-identities/${serviceId}/suspension`, { headers: headers(admin) })).status()).toBe(204);
   const replayAfterSuspension = await request.post('/api/task-executions', { headers: headers(operator), data: body });

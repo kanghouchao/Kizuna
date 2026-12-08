@@ -1,6 +1,6 @@
 package com.kizuna.advertising.domain;
 
-import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -66,7 +66,8 @@ public class AdvertisingCost extends StoreScopedEntity {
   }
 
   public void requireVersion(long expected) {
-    if (!getVersion().equals(expected)) throw new ConflictException("広告費が更新されています。再読み込みしてください");
+    if (!getVersion().equals(expected))
+      throw new PreconditionFailedException("広告費が他の操作で更新されています。最新の状態を取得してやり直してください");
   }
 
   public void delete() {

@@ -1,4 +1,4 @@
-import { apiClient, fromSpringPage, PageResult } from '@/shared/api';
+import { apiClient, fromSpringPage, ifMatch, PageResult } from '@/shared/api';
 import {
   ExecutionSummary,
   ExecutionResponse,
@@ -18,10 +18,10 @@ export const taskExecutionApi = {
     (await apiClient.get(`${path}/${id}`)).data,
   create: async (data: ExecutionRequest): Promise<ExecutionResponse> =>
     (await apiClient.post(path, data)).data,
-  retry: async (id: number, reason: string): Promise<ExecutionResponse> =>
-    (await apiClient.post(`${path}/${id}/retries`, { reason })).data,
-  interrupt: async (id: number, reason: string): Promise<ExecutionResponse> =>
-    (await apiClient.post(`${path}/${id}/interruption`, { reason })).data,
+  retry: async (id: number, version: number, reason: string): Promise<ExecutionResponse> =>
+    (await apiClient.post(`${path}/${id}/retries`, { reason }, ifMatch(version))).data,
+  interrupt: async (id: number, version: number, reason: string): Promise<ExecutionResponse> =>
+    (await apiClient.post(`${path}/${id}/interruption`, { reason }, ifMatch(version))).data,
   candidates: async (
     page: number,
     taskName = 'SERVICE_IDENTITY_CHECK'

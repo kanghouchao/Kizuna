@@ -286,6 +286,36 @@ describe('回答の訂正画面', () => {
     }
   );
 
+  test('訂正の412は入力を保ち、読み直した回答の版で送り直す', async () => {
+    api.write
+      .mockRejectedValueOnce({ response: { status: 412 } })
+      .mockResolvedValueOnce(
+        written('CORRECTION_RECEIVED', { answer: { ...answer, id: '31', supersedes_id: '30' } })
+      );
+    render(<SurveyCorrectPage />);
+    await shown();
+    fireEvent.change(screen.getByLabelText('操作理由'), { target: { value: '保持する理由' } });
+    const submit = async () => {
+      fireEvent.click(screen.getByRole('button', { name: '確認へ' }));
+      fireEvent.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', { name: '確定する' })
+      );
+    };
+    await submit();
+    await screen.findByText(/状態が更新されています/);
+    expect(screen.getByRole('button', { name: '確認へ' })).toBeDisabled();
+    api.answer.mockResolvedValue({ ...answer, version: 2 });
+    fireEvent.click(screen.getByRole('button', { name: '最新状態を確認' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '確認へ' })).toBeEnabled());
+    expect(screen.getByLabelText('操作理由')).toHaveValue('保持する理由');
+    await submit();
+    await waitFor(() => expect(api.write).toHaveBeenCalledTimes(2));
+    expect(
+      api.write.mock.calls.map(call => (call[0].input as { version: number }).version)
+    ).toEqual([0, 2]);
+    expect(api.write.mock.calls[1][1]).not.toBe(api.write.mock.calls[0][1]);
+  });
+
   test('訂正済みの回答では入力を出さない', async () => {
     api.answer.mockResolvedValue({ ...answer, superseded_by_id: '31' });
     render(<SurveyCorrectPage />);

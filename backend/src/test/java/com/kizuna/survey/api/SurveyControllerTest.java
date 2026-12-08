@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -21,6 +22,7 @@ import com.kizuna.shared.storescope.StoreScopeHolder;
 import com.kizuna.survey.application.SurveyReadService;
 import com.kizuna.survey.application.SurveyService;
 import com.kizuna.survey.application.SurveyViews.RevisionWritten;
+import com.kizuna.survey.application.SurveyViews.Written;
 import com.kizuna.survey.domain.SurveyCommand;
 import com.kizuna.survey.domain.SurveyDefinition;
 import com.kizuna.survey.domain.SurveyHistory;
@@ -48,6 +50,7 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
@@ -247,6 +250,8 @@ class SurveyControllerTest {
     var manage = List.of("PERM_SURVEY_VIEW", "PERM_SURVEY_MANAGE");
     var record = List.of("PERM_SURVEY_VIEW", "PERM_SURVEY_RECORD");
     String revision = "/surveys/s1/revisions/r1";
+    // 引数の解決は権限の判定より先なので、版を求める端点には If-Match を付けて権限の拒否まで届かせる
+    String version = "\"0\"";
     return List.of(
         new Guarded(get("/surveys"), view),
         new Guarded(get("/surveys/s1"), view),
@@ -259,12 +264,12 @@ class SurveyControllerTest {
         new Guarded(get("/survey-responses/101/history"), view),
         new Guarded(post("/surveys"), manage),
         new Guarded(post("/surveys/s1/revisions"), manage),
-        new Guarded(put(revision), manage),
-        new Guarded(post(revision + "/openings"), manage),
-        new Guarded(post(revision + "/closures"), manage),
+        new Guarded(put(revision).header("If-Match", version), manage),
+        new Guarded(post(revision + "/openings").header("If-Match", version), manage),
+        new Guarded(post(revision + "/closures").header("If-Match", version), manage),
         new Guarded(post(revision + "/responses"), record),
-        new Guarded(post("/survey-responses/101/withdrawals"), record),
-        new Guarded(post("/survey-responses/101/corrections"), record));
+        new Guarded(post("/survey-responses/101/withdrawals").header("If-Match", version), record),
+        new Guarded(post("/survey-responses/101/corrections").header("If-Match", version), record));
   }
 
   @Test
@@ -308,5 +313,108 @@ class SurveyControllerTest {
             "担当者");
     ReflectionTestUtils.setField(revision, "id", "r1");
     return revision;
+  }
+
+  private static final String SID = "00000000-0000-7000-8000-000000000001";
+  private static final String RID = "00000000-0000-7000-8000-000000000002";
+  private static final String AID = "00000000-0000-7000-8000-000000000003";
+  private static final String REVISION = "/surveys/" + SID + "/revisions/" + RID;
+  private static final String ANSWER = "/survey-responses/" + AID;
+  private static final String DEFINITION_BODY =
+      "{\"title\":\"題名\",\"questions\":[{\"question_key\":\"q1\",\"type\":\"TEXT\",\"prompt\":\"設問\",\"required\":true,\"options\":[]}],\"dedupe_key\":\"k\"}";
+  private static final String ACTION_BODY = "{\"reason\":\"理由\",\"dedupe_key\":\"k\"}";
+  private static final String ANSWER_INPUT =
+      "\"received_via\":\"PAPER\",\"received_at\":\"2026-01-01T00:00:00Z\",\"answers\":[{\"question_key\":\"q1\",\"text\":\"回答\"}],\"dedupe_key\":\"k\"}";
+  private static final String CORRECTION_BODY = "{\"reason\":\"理由\"," + ANSWER_INPUT;
+  private static final String RECEIVE_BODY = "{\"revision_version\":4," + ANSWER_INPUT;
+
+  /** 既存の設問版・回答を URL で指す書き込み。If-Match の版が命令の版になる。 */
+  private static List<MockHttpServletRequestBuilder> addressed() {
+    return List.of(
+        put(REVISION).content(DEFINITION_BODY),
+        post(REVISION + "/openings").content(ACTION_BODY),
+        post(REVISION + "/closures").content(ACTION_BODY),
+        post(ANSWER + "/withdrawals").content(ACTION_BODY),
+        post(ANSWER + "/corrections").content(CORRECTION_BODY));
+  }
+
+  private ResultActions write(MockHttpServletRequestBuilder request, String ifMatch)
+      throws Exception {
+    request
+        .header("X-Store-ID", STORE_ID.toString())
+        .contentType("application/json")
+        .with(jwtUser(42L, ALL.toArray(String[]::new)));
+    if (ifMatch != null) request.header("If-Match", ifMatch);
+    return mockMvc.perform(request);
+  }
+
+  private static Written written() {
+    return new RevisionWritten(
+        revision(),
+        new Receipt(
+            "op",
+            Operation.DRAFT_REPLACED.receiptName(),
+            "r1",
+            Map.of("committed_version", 0L),
+            false));
+  }
+
+  @Test
+  @DisplayName("設問版の差し替え・開始・終了と回答の取り下げ・訂正は、対象の版を If-Match で受け取り命令へ渡すこと")
+  void addressedWritesTakeTheVersionFromIfMatch() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    when(service.write(eq(STORE_ID), eq(42L), any())).thenReturn(written());
+    for (var request : addressed()) write(request, "\"5\"").andExpect(status().is2xxSuccessful());
+    var commands = ArgumentCaptor.forClass(SurveyCommand.class);
+    verify(service, times(5)).write(eq(STORE_ID), eq(42L), commands.capture());
+    assertThat(commands.getAllValues())
+        .extracting(
+            command ->
+                switch (command) {
+                  case SurveyCommand.Replace c -> c.version();
+                  case SurveyCommand.RevisionAction c -> c.version();
+                  case SurveyCommand.Withdraw c -> c.version();
+                  case SurveyCommand.Correct c -> c.version();
+                  default -> -1L;
+                })
+        .containsOnly(5L);
+  }
+
+  @Test
+  @DisplayName("If-Match の欠落は 428、形式違いは 400 で、service に届かないこと")
+  void missingIfMatchIs428AndMalformedIs400() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    for (var request : addressed()) write(request, null).andExpect(status().is(428));
+    for (var malformed : List.of("5", "W/\"5\"", "\"-1\"", "\"5\", \"6\""))
+      for (var request : addressed()) write(request, malformed).andExpect(status().isBadRequest());
+    verifyNoInteractions(service);
+  }
+
+  @Test
+  @DisplayName("本文に残した対象の版は未知の項目として 400 になること")
+  void addressedVersionLeftInTheBodyIsRejected() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    for (var request :
+        List.of(
+            put(REVISION).content(DEFINITION_BODY.replace("{", "{\"version\":5,")),
+            post(REVISION + "/openings").content(ACTION_BODY.replace("{", "{\"version\":5,")),
+            post(REVISION + "/closures").content(ACTION_BODY.replace("{", "{\"version\":5,")),
+            post(ANSWER + "/withdrawals").content(ACTION_BODY.replace("{", "{\"version\":5,")),
+            post(ANSWER + "/corrections")
+                .content(CORRECTION_BODY.replace("{\"reason\"", "{\"version\":5,\"reason\""))))
+      write(request, "\"5\"").andExpect(status().isBadRequest());
+    verifyNoInteractions(service);
+  }
+
+  @Test
+  @DisplayName("回答の受付は設問版の下への追加なので If-Match を求めず、設問版の版を本文から命令へ渡すこと")
+  void receivingTakesTheRevisionVersionFromTheBodyWithoutIfMatch() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    when(service.write(eq(STORE_ID), eq(42L), any())).thenReturn(written());
+    write(post(REVISION + "/responses").content(RECEIVE_BODY), null)
+        .andExpect(status().isCreated());
+    var command = ArgumentCaptor.forClass(SurveyCommand.Receive.class);
+    verify(service).write(eq(STORE_ID), eq(42L), command.capture());
+    assertThat(command.getValue().version()).isEqualTo(4L);
   }
 }

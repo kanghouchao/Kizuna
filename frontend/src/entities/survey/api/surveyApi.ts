@@ -1,5 +1,5 @@
 import type { AxiosRequestConfig } from 'axios';
-import { apiClient, fromSpringPage, PageResult } from '@/shared/api';
+import { apiClient, fromSpringPage, ifMatch, PageResult } from '@/shared/api';
 import {
   Survey,
   SurveySummary,
@@ -60,9 +60,15 @@ export const surveyApi = {
     dedupeKey: string,
     config?: AxiosRequestConfig
   ): Promise<WriteResponse> => {
-    const body = { ...command.input, dedupe_key: dedupeKey };
+    // 要求の URL が指す設問版・回答の版は If-Match で送る。受付の revision_version は前提の版なので本文に残す
+    const { version, ...input } = command.input as SurveyCommand['input'] & { version?: number };
+    const body = { ...input, dedupe_key: dedupeKey };
+    const sent =
+      version === undefined
+        ? config
+        : { ...config, headers: { ...config?.headers, ...ifMatch(version).headers } };
     if (command.kind === 'REPLACE')
-      return (await apiClient.put(revisionPath(command.sid, command.rid), body, config)).data;
+      return (await apiClient.put(revisionPath(command.sid, command.rid), body, sent)).data;
     let path: string;
     switch (command.kind) {
       case 'CREATE':
@@ -87,6 +93,6 @@ export const surveyApi = {
         path = `${responses}/${command.aid}/withdrawals`;
         break;
     }
-    return (await apiClient.post(path, body, config)).data;
+    return (await apiClient.post(path, body, sent)).data;
   },
 };

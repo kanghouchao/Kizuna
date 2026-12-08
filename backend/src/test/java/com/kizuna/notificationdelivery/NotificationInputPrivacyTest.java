@@ -86,9 +86,10 @@ class NotificationInputPrivacyTest {
           mvc.perform(
                   post("/notification-deliveries/1/queue")
                       .header("X-Store-ID", "1")
+                      .header("If-Match", "\"0\"")
                       .with(auth)
                       .contentType("application/json")
-                      .content("{\"reason\":\"" + secret + "\"}"))
+                      .content("{\"reason\":\"" + secret.repeat(20) + "\"}"))
               .andExpect(status().isBadRequest())
               .andReturn()
               .getResponse();

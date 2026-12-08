@@ -205,12 +205,11 @@ When("広告費を登録変更コピー削除する", async ({ request }) => {
     category: "RECRUITMENT",
     inquiry_count: 0,
     amount: 300,
-    version: original.version,
     reason: "内訳修正",
     request_id: randomUUID(),
   };
   const edit = await request.put(`${base}/${original.id}`, {
-    headers: h(),
+    headers: { ...h(), ...ifMatch(original.version) },
     data: updated,
   });
   expect(edit.status(), await edit.text()).toBe(200);
@@ -223,20 +222,22 @@ When("広告費を登録変更コピー削除する", async ({ request }) => {
   // 再送は初回の写しではなく対象の現在の状態を返す。
   expect(await replay.json()).toEqual(current);
   const stale = await request.put(`${base}/${current.id}`, {
-    headers: h(),
+    headers: { ...h(), ...ifMatch(original.version) },
     data: { ...updated, request_id: randomUUID() },
   });
-  expect(stale.status()).toBe(409);
+  expect(stale.status()).toBe(412);
   const target = month.slice(0, 4) + "-10";
   const copy = {
     source_version: 2,
-    target_version: 0,
     reason: "翌月予定",
     request_id: randomUUID(),
   };
   const copies = await Promise.all(
     [0, 1].map(() =>
-      request.post(`${months}/${target}/copies`, { headers: h(), data: copy }),
+      request.post(`${months}/${target}/copies`, {
+        headers: { ...h(), ...ifMatch(0) },
+        data: copy,
+      }),
     ),
   );
   for (const c of copies) expect(c.status(), await c.text()).toBe(201);
@@ -255,13 +256,12 @@ When("広告費を登録変更コピー削除する", async ({ request }) => {
   expect(
     (
       await request.post(`${months}/${target}/copies`, {
-        headers: h(),
-        data: { ...copy, target_version: 1, request_id: randomUUID() },
+        headers: { ...h(), ...ifMatch(1) },
+        data: { ...copy, request_id: randomUUID() },
       })
     ).status(),
   ).toBe(409);
   const removal = {
-    version: current.version,
     reason: "重複登録",
     request_id: randomUUID(),
   };
@@ -269,7 +269,7 @@ When("広告費を登録変更コピー削除する", async ({ request }) => {
     expect(
       (
         await request.delete(`${base}/${current.id}`, {
-          headers: h(),
+          headers: { ...h(), ...ifMatch(current.version) },
           data: removal,
         })
       ).status(),
@@ -357,9 +357,8 @@ Then("広告費の履歴と冪等性と店舗分離が守られる", async ({ re
   expect(
     (
       await request.delete(`${base}/${referenced.id}`, {
-        headers: h(),
+        headers: { ...h(), ...ifMatch(referenced.version) },
         data: {
-          version: referenced.version,
           reason: "参照の検証",
           request_id: randomUUID(),
         },
@@ -816,13 +815,12 @@ Then(
         (await request.get(mediaBase, { headers: h(), params })).status(),
       ).toBe(400);
     const updated = await request.put(`${base}/${original.id}`, {
-      headers: h(),
+      headers: { ...h(), ...ifMatch(original.version) },
       data: {
         ...values,
         medium_id: await medium(request, "原月変更"),
         inquiry_count: 4,
         amount: 600,
-        version: original.version,
         reason: "集計訂正",
         request_id: randomUUID(),
       },
@@ -833,9 +831,8 @@ Then(
     expect(
       (
         await request.delete(`${base}/${original.id}`, {
-          headers: h(),
+          headers: { ...h(), ...ifMatch(original.version) },
           data: {
-            version: original.version,
             reason: "誤登録",
             request_id: randomUUID(),
           },
@@ -1265,12 +1262,11 @@ Then(
     });
     expect(row("ABC").valid_completed_order_count).toBe(2);
     const updated = await request.put(`${base}/${original.id}`, {
-      headers: h(),
+      headers: { ...h(), ...ifMatch(original.version) },
       data: {
         ...values,
         medium_id: await medium(request, "ABC"),
         amount: 200,
-        version: original.version,
         reason: "原月の費用訂正",
         request_id: randomUUID(),
       },

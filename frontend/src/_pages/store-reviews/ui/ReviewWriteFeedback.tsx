@@ -6,7 +6,7 @@ export function ReviewWriteFeedback({
   onReload,
 }: {
   write: ReturnType<typeof useReviewWrite>;
-  /** 409 の後に口コミを読み直す。口コミを表示しない画面（一覧・受付）では案内を消すだけにする。 */
+  /** 412・409 の後に口コミを読み直す。口コミを表示しない画面（一覧・受付）では案内を消すだけにする。 */
   onReload?: () => void;
 }) {
   return (

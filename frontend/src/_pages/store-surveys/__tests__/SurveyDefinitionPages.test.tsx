@@ -192,6 +192,29 @@ describe('差替', () => {
     expect(screen.queryByLabelText('題名')).not.toBeInTheDocument();
   });
 
+  test('412 の後に読み直した下書きの版で、入力を保ったまま差し替えを送り直す', async () => {
+    fixtures();
+    permission('SURVEY_VIEW', 'SURVEY_MANAGE');
+    api.revision.mockResolvedValue(draft);
+    api.write
+      .mockRejectedValueOnce({ response: { status: 412 } })
+      .mockResolvedValueOnce(written('DRAFT_REPLACED', { revision: draft }));
+    render(<SurveyReplacePage />);
+    fireEvent.change(await screen.findByLabelText('題名'), { target: { value: '保持する題名' } });
+    fireEvent.click(screen.getByRole('button', { name: '下書きを保存' }));
+    await screen.findByText(/状態が更新されています/);
+    expect(screen.getByRole('button', { name: '下書きを保存' })).toBeDisabled();
+    api.revision.mockResolvedValue({ ...draft, version: 4 });
+    fireEvent.click(screen.getByRole('button', { name: '最新状態を確認' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '下書きを保存' })).toBeEnabled());
+    expect(screen.getByLabelText('題名')).toHaveValue('保持する題名');
+    fireEvent.click(screen.getByRole('button', { name: '下書きを保存' }));
+    await waitFor(() => expect(api.write).toHaveBeenCalledTimes(2));
+    expect(
+      api.write.mock.calls.map(call => (call[0].input as { version: number }).version)
+    ).toEqual([3, 4]);
+  });
+
   test('409 の後に読み直して受付が始まっていたら、入力を保ったまま保存を止める', async () => {
     fixtures();
     permission('SURVEY_VIEW', 'SURVEY_MANAGE');

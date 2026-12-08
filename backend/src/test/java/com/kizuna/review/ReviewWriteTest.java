@@ -32,7 +32,7 @@ import com.kizuna.review.domain.ReviewRepository;
 import com.kizuna.review.domain.ReviewValues.Operation;
 import com.kizuna.review.domain.ReviewValues.ReceivedVia;
 import com.kizuna.review.domain.ReviewValues.Status;
-import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.FluentPageCaptor;
 import com.kizuna.user.application.ActorIdentityService;
 import com.kizuna.user.application.BusinessAudit;
@@ -172,7 +172,8 @@ class ReviewWriteTest {
             "00000000-0000-7000-8000-000000000010", 1L, Operation.APPROVED, "確認", "approve");
 
     assertThatThrownBy(() -> service.write(STORE_ID, 1L, stale))
-        .isInstanceOf(ConflictException.class);
+        .isInstanceOf(PreconditionFailedException.class)
+        .hasMessage("口コミが他の操作で更新されています。最新の状態を取得してやり直してください");
     verifyNoInteractions(history, audit);
   }
 

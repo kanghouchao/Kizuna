@@ -105,7 +105,7 @@ function ArticleEdit() {
             onSubmit={(input: ArticleInput) =>
               save(
                 'article',
-                () => articleApi.update(id, { ...input, version: article.version }),
+                () => articleApi.update(id, input, article.version),
                 '記事を保存しました',
                 '記事を保存できませんでした'
               )
@@ -134,10 +134,11 @@ function ArticleEdit() {
               save(
                 'publication',
                 () =>
-                  articleApi.updatePublication(id, {
-                    ...fromPublicationFormValues(values),
-                    version: article.version,
-                  }),
+                  articleApi.updatePublication(
+                    id,
+                    fromPublicationFormValues(values),
+                    article.version
+                  ),
                 '公開設定を保存しました',
                 '公開設定を保存できませんでした'
               )

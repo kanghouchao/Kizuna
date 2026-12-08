@@ -3,6 +3,7 @@ package com.kizuna.notificationdelivery;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.kizuna.audit.recording.AuditActor;
 import com.kizuna.audit.recording.AuditWriter;
@@ -21,6 +22,8 @@ import com.kizuna.member.application.MemberLookupService;
 import com.kizuna.membernotification.application.MemberNotificationSettingService;
 import com.kizuna.membernotification.contact.MemberContacts;
 import com.kizuna.notification.transport.ContactTransport;
+import com.kizuna.notificationdelivery.api.MemberNotificationDeliveryController;
+import com.kizuna.notificationdelivery.api.NotificationDeliveryController;
 import com.kizuna.notificationdelivery.api.dto.DeliveryResponse;
 import com.kizuna.notificationdelivery.application.ContactDecision;
 import com.kizuna.notificationdelivery.application.DeliveryAttempts;
@@ -58,11 +61,17 @@ import com.kizuna.service.domain.ServiceRevision;
 import com.kizuna.service.domain.ServiceRevisionRepository;
 import com.kizuna.service.domain.ServiceTerms;
 import com.kizuna.shared.config.AppProperties;
+import com.kizuna.shared.exception.CommonExceptionHandler;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
+import com.kizuna.shared.storescope.CurrentStoreArgumentResolver;
+import com.kizuna.shared.storescope.StoreScopeHolder;
+import com.kizuna.shared.web.JwtClaims;
+import com.kizuna.shared.web.WebBindingConfig;
 import com.kizuna.store.StoreShortNames;
 import com.kizuna.task.application.ServiceIdentityCheckTask;
 import com.kizuna.task.application.TaskLifecycle;
@@ -77,6 +86,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -100,14 +110,25 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.data.web.PageableHandlerMethodArgumentResolver;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.modulith.events.FailedEventPublications;
 import org.springframework.modulith.events.ResubmissionOptions;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.method.support.HandlerMethodArgumentResolver;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.PropertyNamingStrategies;
+import tools.jackson.databind.json.JsonMapper;
 
 @EnabledIfIntegration
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -117,6 +138,7 @@ class NotificationIntegrationTest {
   private NotificationService notifications;
   private TransactionTemplate tx;
   private FakeTransport transport;
+  private MockMvc mvc;
   private Long storeId, otherStore, operatorId, serviceId, serviceRole;
   private String email;
 
@@ -144,6 +166,25 @@ class NotificationIntegrationTest {
     notifications = context.getBean(NotificationService.class);
     tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
     transport = context.getBean(FakeTransport.class);
+    List<HandlerMethodArgumentResolver> resolvers = new ArrayList<>();
+    new WebBindingConfig(
+            new PageableHandlerMethodArgumentResolver(),
+            new CurrentStoreArgumentResolver(new StoreScopeHolder(), store -> true))
+        .addArgumentResolvers(resolvers);
+    // 本番（application.yml）と同じく未知の項目を拒否し、本文に残った版を 400 で確かめられるようにする
+    var json =
+        JsonMapper.builder()
+            .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+            .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .build();
+    mvc =
+        MockMvcBuilders.standaloneSetup(
+                context.getBean(NotificationDeliveryController.class),
+                context.getBean(MemberNotificationDeliveryController.class))
+            .setCustomArgumentResolvers(resolvers.toArray(HandlerMethodArgumentResolver[]::new))
+            .setControllerAdvice(new CommonExceptionHandler())
+            .setMessageConverters(new JacksonJsonHttpMessageConverter(json))
+            .build();
   }
 
   @AfterAll
@@ -298,6 +339,93 @@ class NotificationIntegrationTest {
     } while (System.nanoTime() < deadline);
     assertThat(row.status()).isEqualTo(status);
     return row;
+  }
+
+  private static final String ACTION = "{\"reason\":\"確認済み\"}";
+  private static final String JUDGMENT = "{\"outcome\":\"FAILED\",\"reason\":\"未配信を確認\"}";
+
+  @Test
+  void overHttpEveryActionTakesTheVersionInIfMatchAndAWrongStatusAtTheCurrentVersionIsConflict()
+      throws Exception {
+    var row = draft();
+    String base = "/notification-deliveries/" + row.id();
+    assertThat(status(post(base + "/queue"), storeId, null, ACTION)).isEqualTo(428);
+    assertThat(status(post(base + "/retries"), storeId, null, ACTION)).isEqualTo(428);
+    assertThat(status(post(base + "/resolutions"), storeId, null, JUDGMENT)).isEqualTo(428);
+    assertThat(status(post(base + "/queue"), storeId, "\"9\"", ACTION)).isEqualTo(412);
+    assertThat(status(post(base + "/retries"), storeId, "\"9\"", ACTION)).isEqualTo(412);
+    assertThat(status(post(base + "/resolutions"), storeId, "\"9\"", JUDGMENT)).isEqualTo(412);
+    assertThat(
+            status(post(base + "/queue"), storeId, "\"0\"", "{\"version\":0,\"reason\":\"確認済み\"}"))
+        .isEqualTo(400);
+    // 版は合っていても、下書きは再試行も判定もできない
+    assertThat(status(post(base + "/retries"), storeId, "\"0\"", ACTION)).isEqualTo(409);
+    assertThat(status(post(base + "/resolutions"), storeId, "\"0\"", JUDGMENT)).isEqualTo(409);
+    assertThat(status(post(base + "/queue"), storeId, "\"0\"", ACTION)).isEqualTo(200);
+    var queued = get(row.id());
+    assertThat(queued.status()).isEqualTo("QUEUED");
+    assertThat(status(post(base + "/queue"), storeId, tag(queued.version()), ACTION))
+        .isEqualTo(409);
+    assertThat(status(post(base + "/queue"), storeId, "\"0\"", ACTION)).isEqualTo(412);
+
+    var unknown = unknownDelivery();
+    String judged = "/notification-deliveries/" + unknown.id();
+    assertThat(status(post(judged + "/retries"), storeId, tag(unknown.version()), ACTION))
+        .isEqualTo(409);
+    assertThat(status(post(judged + "/resolutions"), storeId, tag(unknown.version()), JUDGMENT))
+        .isEqualTo(201);
+    var failed = get(unknown.id());
+    assertThat(failed.status()).isEqualTo("FAILED");
+    assertThat(status(post(judged + "/retries"), storeId, tag(unknown.version()), ACTION))
+        .isEqualTo(412);
+    assertThat(status(post(judged + "/retries"), storeId, tag(failed.version()), ACTION))
+        .isEqualTo(201);
+    assertThat(get(unknown.id()).status()).isEqualTo("QUEUED");
+  }
+
+  @Test
+  void overHttpMemberActionsTakeTheVersionInIfMatchToo() throws Exception {
+    var row =
+        DeliveryResponse.of(
+            notifications
+                .create(
+                    null,
+                    operatorId,
+                    memberContent(
+                        member("if-match@example.invalid", "ALLOWED", null, false),
+                        DeliveryPurpose.BUSINESS))
+                .delivery());
+    String base = "/member-notification-deliveries/" + row.id();
+    assertThat(status(post(base + "/queue"), null, null, ACTION)).isEqualTo(428);
+    assertThat(status(post(base + "/retries"), null, null, ACTION)).isEqualTo(428);
+    assertThat(status(post(base + "/resolutions"), null, null, JUDGMENT)).isEqualTo(428);
+    assertThat(status(post(base + "/queue"), null, "\"9\"", ACTION)).isEqualTo(412);
+    assertThat(status(post(base + "/retries"), null, "\"9\"", ACTION)).isEqualTo(412);
+    assertThat(status(post(base + "/resolutions"), null, "\"9\"", JUDGMENT)).isEqualTo(412);
+    assertThat(status(post(base + "/retries"), null, "\"0\"", ACTION)).isEqualTo(409);
+    assertThat(status(post(base + "/resolutions"), null, "\"0\"", JUDGMENT)).isEqualTo(409);
+    assertThat(status(post(base + "/queue"), null, "\"0\"", ACTION)).isEqualTo(200);
+    assertThat(DeliveryResponse.of(notifications.get(null, row.id())).status()).isEqualTo("QUEUED");
+  }
+
+  private static String tag(long version) {
+    return "\"" + version + "\"";
+  }
+
+  /** handler は利用者 ID を検証済みの Bearer トークンから読むため、担当者をそのトークンとして要求に載せる。 */
+  private int status(MockHttpServletRequestBuilder request, Long store, String ifMatch, String body)
+      throws Exception {
+    var jwt =
+        Jwt.withTokenValue("token")
+            .header("alg", "HS256")
+            .subject(email)
+            .claim(JwtClaims.USER_ID, operatorId)
+            .build();
+    request.principal(new JwtAuthenticationToken(jwt, List.of()));
+    if (store != null) request.header("X-Store-ID", store);
+    if (ifMatch != null) request.header("If-Match", ifMatch);
+    request.contentType("application/json").content(body);
+    return mvc.perform(request).andReturn().getResponse().getStatus();
   }
 
   @Test
@@ -464,7 +592,7 @@ class NotificationIntegrationTest {
     assertThatThrownBy(() -> resolve(sent, DeliveryResolution.FAILED, "判定の上書き"))
         .isInstanceOf(ConflictException.class);
     assertThatThrownBy(() -> resolve(unknown, DeliveryResolution.FAILED, "古い版で判定"))
-        .isInstanceOf(ConflictException.class);
+        .isInstanceOf(PreconditionFailedException.class);
 
     var draft = draft();
     assertThatThrownBy(() -> resolve(draft, DeliveryResolution.FAILED, "下書きを判定"))
@@ -597,7 +725,9 @@ class NotificationIntegrationTest {
     assertThatThrownBy(() -> notifications.get(otherStore, row.id()))
         .isInstanceOf(NotFoundException.class);
     queue(row);
-    assertThatThrownBy(() -> queue(row)).isInstanceOf(ConflictException.class);
+    assertThatThrownBy(() -> queue(row)).isInstanceOf(PreconditionFailedException.class);
+    var queued = get(row.id());
+    assertThatThrownBy(() -> queue(queued)).isInstanceOf(ConflictException.class);
     String source = guest();
     var input = content(source);
     var a = notifications.create(storeId, operatorId, input);
@@ -1201,6 +1331,8 @@ class NotificationIntegrationTest {
   @EnableJpaRepositories("com.kizuna")
   @ComponentScan(basePackageClasses = NotificationService.class)
   @Import({
+    NotificationDeliveryController.class,
+    MemberNotificationDeliveryController.class,
     AuditWriter.class,
     TaskExecutor.class,
     TaskLifecycle.class,

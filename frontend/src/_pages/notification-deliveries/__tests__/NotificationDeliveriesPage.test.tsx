@@ -159,12 +159,12 @@ test('判定と理由が無ければ送らず、未送達と判定すると再�
   expect(notify.success).toHaveBeenCalledWith('判定を記録しました');
   await waitFor(() => expect(api.history).toHaveBeenCalledTimes(2));
 });
-test('判定が競合したら最新の状態を取るまで送らない', async () => {
+test('判定の版が古ければ（412）最新の状態を取るまで送らない', async () => {
   api.get
     .mockResolvedValueOnce({ ...row, status: 'UNKNOWN', version: 4 })
     .mockResolvedValueOnce({ ...row, status: 'SENT', version: 5 });
   api.resolve.mockRejectedValue({
-    response: { status: 409, data: { error: '状態が変わりました' } },
+    response: { status: 412, data: { error: '状態が変わりました' } },
   });
   render(<StoreNotificationDeliveriesPage />);
   const dialog = await detail();
@@ -506,10 +506,10 @@ test('本人情報が未取得のサーバー描画では権限に依存した�
   expect(api.list).not.toHaveBeenCalled();
 });
 
-test('送信待ちが競合したら最新の状態を取るまで送らない', async () => {
+test('送信待ちの版が古ければ（412）最新の状態を取るまで送らず、取り直した版で送る', async () => {
   api.get.mockResolvedValueOnce(row).mockResolvedValueOnce({ ...row, version: 2 });
   api.queue
-    .mockRejectedValueOnce({ response: { status: 409, data: { error: '状態が変わりました' } } })
+    .mockRejectedValueOnce({ response: { status: 412, data: { error: '状態が変わりました' } } })
     .mockResolvedValueOnce({ ...row, status: 'QUEUED', version: 3 });
   render(<StoreNotificationDeliveriesPage />);
   const dialog = await detail();

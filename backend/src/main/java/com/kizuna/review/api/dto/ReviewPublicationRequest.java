@@ -6,13 +6,12 @@ import com.kizuna.shared.publication.Publication;
 import java.time.OffsetDateTime;
 
 public record ReviewPublicationRequest(
-    Long version,
     Boolean published,
     OffsetDateTime publishFrom,
     OffsetDateTime publishUntil,
     Integer displayOrder,
     String dedupeKey) {
-  public ReviewCommand.Publish publish(String id) {
+  public ReviewCommand.Publish publish(String id, long version) {
     if (published == null) throw new ServiceException("公開・非公開を指定してください");
     return new ReviewCommand.Publish(
         id,

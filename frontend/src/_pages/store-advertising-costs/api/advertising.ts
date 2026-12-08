@@ -1,5 +1,5 @@
 import type { AxiosRequestConfig } from 'axios';
-import { apiClient, fetchBlob, spreadsheetTypes, type Page } from '@/shared/api';
+import { apiClient, fetchBlob, ifMatch, spreadsheetTypes, type Page } from '@/shared/api';
 export type Category = 'SALES' | 'RECRUITMENT';
 export interface MediumRef {
   id: string;
@@ -185,22 +185,21 @@ export const advertisingApi = {
     ).data,
   change: async (month: string, id: string) =>
     (await apiClient.get<ChangeDetail>(`${months}/${month}/changes/${id}`)).data,
+  /** 要求の URL が指す資源（広告費の行、コピーでは対象月）の版は If-Match で送る。前月の版は本文に残す。 */
   async mutate(month: string, m: Mutation, requestId: string, config?: AxiosRequestConfig) {
     const body =
       m.kind === 'create'
         ? { ...m.values, month, request_id: requestId }
         : m.kind === 'replace'
-          ? { ...m.values, version: m.version, reason: m.reason, request_id: requestId }
+          ? { ...m.values, reason: m.reason, request_id: requestId }
           : m.kind === 'delete'
-            ? { version: m.version, reason: m.reason, request_id: requestId }
-            : {
-                source_version: m.source_version,
-                target_version: m.target_version,
-                reason: m.reason,
-                request_id: requestId,
-              };
+            ? { reason: m.reason, request_id: requestId }
+            : { source_version: m.source_version, reason: m.reason, request_id: requestId };
+    const version =
+      m.kind === 'copy' ? m.target_version : m.kind === 'create' ? undefined : m.version;
     return apiClient.request({
       ...config,
+      headers: { ...config?.headers, ...(version === undefined ? {} : ifMatch(version).headers) },
       method: m.kind === 'replace' ? 'PUT' : m.kind === 'delete' ? 'DELETE' : 'POST',
       url: m.kind === 'copy' ? `${months}/${month}/copies` : 'id' in m ? `${base}/${m.id}` : base,
       data: body,

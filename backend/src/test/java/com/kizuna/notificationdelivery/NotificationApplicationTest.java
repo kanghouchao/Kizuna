@@ -96,6 +96,7 @@ class NotificationApplicationTest {
   private static NotificationDelivery row() {
     var row = NotificationDelivery.draft(STORE_ID, content());
     ReflectionTestUtils.setField(row, "id", "101");
+    ReflectionTestUtils.setField(row, "version", 0L);
     return row;
   }
 
@@ -116,7 +117,7 @@ class NotificationApplicationTest {
     when(deliveries.findByIdAndAttributedStoreIdForUpdate("101", STORE_ID))
         .thenReturn(Optional.of(row));
     assertThat(service.get(STORE_ID, "101").row().getId()).isEqualTo("101");
-    assertThat(service.queue(STORE_ID, 1L, "101", null, "確認済み", false).row().getStatus())
+    assertThat(service.queue(STORE_ID, 1L, "101", 0L, "確認済み", false).row().getStatus())
         .isEqualTo(DeliveryStatus.QUEUED);
     var pageable = PageRequest.of(0, 10);
     when(attempts.findByDeliveryId("101", pageable)).thenReturn(new PageImpl<>(List.of()));
@@ -133,7 +134,7 @@ class NotificationApplicationTest {
     var other = STORE_ID + 1;
     when(deliveries.findByIdAndAttributedStoreId("101", STORE_ID)).thenReturn(Optional.of(row()));
     assertThatThrownBy(() -> service.get(other, "101")).isInstanceOf(NotFoundException.class);
-    assertThatThrownBy(() -> service.queue(other, 1L, "101", null, "確認済み", false))
+    assertThatThrownBy(() -> service.queue(other, 1L, "101", 0L, "確認済み", false))
         .isInstanceOf(NotFoundException.class);
   }
 
@@ -147,7 +148,7 @@ class NotificationApplicationTest {
             new ServiceExecutionIdentityService.ServiceScope(
                 SERVICE, new StoreScope(Set.of(STORE_ID))));
     var row = row();
-    row.queue(null, "確認済み", false);
+    row.queue("確認済み", false);
     when(deliveries.findDueForStores(
             DeliveryStatus.QUEUED, OffsetDateTime.now(clock), Set.of(STORE_ID), Limit.of(100)))
         .thenReturn(List.of(row));
@@ -186,7 +187,7 @@ class NotificationApplicationTest {
     var authorization = mock(DeliveryAuthorization.class);
     var claims = new DeliveryAttempts(deliveries, attempts, authorization, contacts, audit, clock);
     var row = row();
-    row.queue(null, "確認済み", false);
+    row.queue("確認済み", false);
     row.dispatch();
     var attempt = DeliveryAttempt.dispatch(row, 3L, 5L, "通知SERVICE", OffsetDateTime.now(clock));
     ReflectionTestUtils.setField(attempt, "id", "201");

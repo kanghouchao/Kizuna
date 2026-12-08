@@ -59,6 +59,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.boot.WebApplicationType;
@@ -86,6 +87,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -107,6 +109,8 @@ class ReviewIntegrationTest {
       JsonMapper.builder()
           .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
           .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+          // 本番（application.yml）と同じく未知の項目を拒み、本文に残した版を 400 にする
+          .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
           .addModule(new StrictScalarJsonModule())
           .addModule(new PageModule(new SpringDataWebSettings(PageSerializationMode.VIA_DTO)))
           .build();
@@ -283,31 +287,88 @@ class ReviewIntegrationTest {
     String id = receipt.get("review").get("id").asString();
     String decision =
         """
-        {"version":0,"decision":"APPROVE","reason":"  内容確認  ","dedupe_key":"approval"}
+        {"decision":"APPROVE","reason":"  内容確認  ","dedupe_key":"approval"}
         """;
-    var approved = send("/" + id + "/decisions", decision, 200);
+    var approved = send("/" + id + "/decisions", 0, decision, 200);
     assertThat(approved.get("review").get("status").asString()).isEqualTo("APPROVED");
     assertThat(approved.get("review").get("publication_eligible").asBoolean()).isFalse();
     assertThat(approved.get("review").get("publication_blockers").toString())
         .isEqualTo("[\"NO_PERMISSION\"]");
     send(
         "/" + id + "/withdrawals",
+        1,
         """
-        {"version":1,"reason":"受付取消","dedupe_key":"withdrawal"}
+        {"reason":"受付取消","dedupe_key":"withdrawal"}
         """,
         200);
-    var replay = send("/" + id + "/decisions", decision, 200);
+    var replay = send("/" + id + "/decisions", 0, decision, 200);
     assertThat(replay.get("operation").get("id")).isEqualTo(approved.get("operation").get("id"));
     assertThat(replay.get("operation").get("committed_version").asLong()).isEqualTo(1);
     assertThat(replay.get("review").get("version").asLong()).isEqualTo(2);
     assertThat(replay.get("review").get("status").asString()).isEqualTo("WITHDRAWN");
-    send("/" + id + "/decisions", decision.replace("approval\"", "another\""), 409);
+    send("/" + id + "/decisions", 0, decision.replace("approval\"", "another\""), 412);
     assertThat(
             jdbc.queryForObject(
                 "select count(*) from t_review_history where review_id=?", Integer.class, id))
         .isEqualTo(3);
     without("PERM_REVIEW_MODERATE");
-    send("/" + id + "/decisions", decision, 403);
+    send("/" + id + "/decisions", 0, decision, 403);
+  }
+
+  @Test
+  @DisplayName("既存の口コミへの書き込みは古い If-Match で 412、欠落で 428。同じ操作キーの再送は古い If-Match でも記録した結果を返すこと")
+  void staleIfMatchIsPreconditionFailedButAReplayOfTheSameKeyAnswersFromItsReceipt()
+      throws Exception {
+    String id = intake("stale-intake");
+    var writes =
+        Map.of(
+            "/decisions",
+            "{\"decision\":\"APPROVE\",\"reason\":\"確認\",\"dedupe_key\":\"stale-decide\"}",
+            "/withdrawals",
+            "{\"reason\":\"取下げ\",\"dedupe_key\":\"stale-withdraw\"}",
+            "/permissions",
+            "{\"basis_type\":\"WRITTEN\",\"granted_at\":\"2026-01-02T00:00:00Z\",\"evidence_note\":\"書面\",\"dedupe_key\":\"stale-grant\"}",
+            "/permission-revocations",
+            "{\"withdrawal_received_at\":\"2026-01-03T00:00:00Z\",\"reason\":\"撤回\",\"dedupe_key\":\"stale-revoke\"}",
+            "/corrections",
+            "{\"reason\":\"訂正\",\"body\":\"訂正本文\",\"received_via\":\"PAPER\",\"received_at\":\"2026-01-02T00:00:00Z\",\"dedupe_key\":\"stale-correct\"}");
+    String publication = "{\"published\":true,\"dedupe_key\":\"stale-publish\"}";
+    for (var write : writes.entrySet()) {
+      send("/" + id + write.getKey(), write.getValue(), 428);
+      send("/" + id + write.getKey(), 1, write.getValue(), 412);
+    }
+    mvc.perform(
+            put("/reviews/" + id + "/publication")
+                .principal(auth)
+                .contentType("application/json")
+                .content(publication))
+        .andExpect(status().is(428));
+    publish(id, 1, publication, 412);
+    var approved =
+        send(
+            "/" + id + "/decisions",
+            0,
+            "{\"decision\":\"APPROVE\",\"reason\":\"確認\",\"dedupe_key\":\"approve\"}",
+            200);
+    publish(id, 1, "{\"published\":true,\"dedupe_key\":\"publish\"}", 200);
+    var replay =
+        send(
+            "/" + id + "/decisions",
+            0,
+            "{\"decision\":\"APPROVE\",\"reason\":\"確認\",\"dedupe_key\":\"approve\"}",
+            200);
+    assertThat(replay.get("operation").get("id")).isEqualTo(approved.get("operation").get("id"));
+    assertThat(replay.get("operation").get("replayed").asBoolean()).isTrue();
+    assertThat(replay.get("review").get("version").asLong()).isEqualTo(2);
+    send(
+        "/" + id + "/decisions",
+        "{\"decision\":\"APPROVE\",\"reason\":\"確認\",\"dedupe_key\":\"approve\"}",
+        428);
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from t_operation_receipts where store_id=? and operation_key like 'stale-%' and operation_key <> 'stale-intake'",
+                Integer.class, storeId))
+        .isZero();
   }
 
   @Test
@@ -323,15 +384,16 @@ class ReviewIntegrationTest {
     String id = intake.get("review").get("id").asString();
     send(
         "/" + id + "/decisions",
+        0,
         """
-        {"version":0,"decision":"APPROVE","reason":"確認","dedupe_key":"permission-approve"}
+        {"decision":"APPROVE","reason":"確認","dedupe_key":"permission-approve"}
         """,
         200);
     String grant =
         """
-        {"version":1,"basis_type":"WRITTEN","granted_at":"2026-01-02T09:00:00+09:00","evidence_note":"  書面の記録  ","dedupe_key":"permission-grant"}
+        {"basis_type":"WRITTEN","granted_at":"2026-01-02T09:00:00+09:00","evidence_note":"  書面の記録  ","dedupe_key":"permission-grant"}
         """;
-    var granted = send("/" + id + "/permissions", grant, 201);
+    var granted = send("/" + id + "/permissions", 1, grant, 201);
     assertThat(granted.get("review").get("publication_eligible").asBoolean()).isTrue();
     assertThat(granted.get("review").get("permission").get("scope").asString())
         .isEqualTo("OWN_STORE_WEBSITE");
@@ -351,8 +413,9 @@ class ReviewIntegrationTest {
           .isZero();
     publish(
         id,
+        2,
         """
-        {"version":2,"published":true,"dedupe_key":"permission-publish"}
+        {"published":true,"dedupe_key":"permission-publish"}
         """,
         200);
     var shown = publicReviews(storeId, "").get("content");
@@ -367,21 +430,19 @@ class ReviewIntegrationTest {
     var revoked =
         send(
             "/" + id + "/permission-revocations",
+            3,
             """
-        {"version":3,"withdrawal_received_at":"2026-01-03T00:00:00Z","reason":"本人から撤回","dedupe_key":"permission-revoke"}
+        {"withdrawal_received_at":"2026-01-03T00:00:00Z","reason":"本人から撤回","dedupe_key":"permission-revoke"}
         """,
             200);
     assertThat(revoked.get("review").get("status").asString()).isEqualTo("APPROVED");
     assertThat(revoked.get("review").get("permission_status").asString()).isEqualTo("REVOKED");
     assertThat(publicReviews(storeId, "").get("content")).isEmpty();
-    var replay = send("/" + id + "/permissions", grant, 200);
+    var replay = send("/" + id + "/permissions", 1, grant, 200);
     assertThat(replay.get("review").get("permission_status").asString()).isEqualTo("REVOKED");
     assertThat(replay.get("review").get("permission").get("revocation").get("reason").asString())
         .isEqualTo("本人から撤回");
-    send(
-        "/" + id + "/permissions",
-        grant.replace("\"version\":1", "\"version\":4").replace("permission-grant", "regrant"),
-        409);
+    send("/" + id + "/permissions", 4, grant.replace("permission-grant", "regrant"), 409);
   }
 
   @Test
@@ -397,21 +458,23 @@ class ReviewIntegrationTest {
     String id = intake.get("review").get("id").asString();
     send(
         "/" + id + "/permissions",
+        0,
         """
-        {"version":0,"basis_type":"VERBAL","granted_at":"2026-01-01T00:00:00Z","evidence_note":"口頭確認","dedupe_key":"correction-permission"}
+        {"basis_type":"VERBAL","granted_at":"2026-01-01T00:00:00Z","evidence_note":"口頭確認","dedupe_key":"correction-permission"}
         """,
         201);
     send(
         "/" + id + "/decisions",
+        1,
         """
-        {"version":1,"decision":"APPROVE","reason":"確認済み","dedupe_key":"correction-approve"}
+        {"decision":"APPROVE","reason":"確認済み","dedupe_key":"correction-approve"}
         """,
         200);
     String correction =
         """
-        {"version":2,"reason":"誤記の訂正","body":"訂正した本文","received_via":"VERBAL","received_at":"2026-01-02T00:00:00Z","dedupe_key":"correction"}
+        {"reason":"誤記の訂正","body":"訂正した本文","received_via":"VERBAL","received_at":"2026-01-02T00:00:00Z","dedupe_key":"correction"}
         """;
-    var corrected = send("/" + id + "/corrections", correction, 201);
+    var corrected = send("/" + id + "/corrections", 2, correction, 201);
     String next = corrected.get("review").get("id").asString();
     assertThat(corrected.get("review").get("supersedes_id").asString()).isEqualTo(id);
     assertThat(corrected.get("review").get("status").asString()).isEqualTo("PENDING");
@@ -432,18 +495,19 @@ class ReviewIntegrationTest {
     assertThat(old.get("superseded_by_id").asString()).isEqualTo(next);
     send(
         "/" + next + "/withdrawals",
+        0,
         """
-        {"version":0,"reason":"訂正版も取り下げ","dedupe_key":"withdraw-correction"}
+        {"reason":"訂正版も取り下げ","dedupe_key":"withdraw-correction"}
         """,
         200);
-    var replay = send("/" + id + "/corrections", correction, 200);
+    var replay = send("/" + id + "/corrections", 2, correction, 200);
     assertThat(replay.get("operation").get("id")).isEqualTo(corrected.get("operation").get("id"));
     assertThat(replay.get("review").get("status").asString()).isEqualTo("WITHDRAWN");
     send(
         "/" + id + "/corrections",
-        correction
-            .replace("\"version\":2", "\"version\":3")
-            .replace("\"dedupe_key\":\"correction\"", "\"dedupe_key\":\"another-correction\""),
+        3,
+        correction.replace(
+            "\"dedupe_key\":\"correction\"", "\"dedupe_key\":\"another-correction\""),
         409);
     var events = read("/" + id + "/history?size=2", 200);
     assertThat(events.get("content").size()).isEqualTo(2);
@@ -587,12 +651,12 @@ class ReviewIntegrationTest {
     String id = receipts.get(0).get("review").get("id").asString();
     String correction =
         """
-        {"version":0,"reason":"訂正理由","body":"訂正本文","received_via":"PAPER","received_at":"2026-01-01T00:00:00Z","dedupe_key":"race-correction"}
+        {"reason":"訂正理由","body":"訂正本文","received_via":"PAPER","received_at":"2026-01-01T00:00:00Z","dedupe_key":"race-correction"}
         """;
     var corrections =
         concurrent(
-            () -> send("/" + id + "/corrections", correction, 0),
-            () -> send("/" + id + "/corrections", correction, 0));
+            () -> send("/" + id + "/corrections", 0, correction, 0),
+            () -> send("/" + id + "/corrections", 0, correction, 0));
     assertThat(corrections.get(0).get("operation").get("id"))
         .isEqualTo(corrections.get(1).get("operation").get("id"));
     assertThat(
@@ -609,13 +673,15 @@ class ReviewIntegrationTest {
             () ->
                 send(
                     "/" + next + "/corrections",
+                    0,
                     correction.replace("race-correction", "race-a"),
-                    -1),
+                    -2),
             () ->
                 send(
                     "/" + next + "/corrections",
+                    0,
                     correction.replace("race-correction", "race-b"),
-                    -1));
+                    -2));
     assertThat(competing.stream().filter(result -> result.has("operation")).count()).isEqualTo(1);
     assertThat(competing.stream().filter(result -> result.has("error")).count()).isEqualTo(1);
   }
@@ -633,14 +699,14 @@ class ReviewIntegrationTest {
     String id = receipt.get("review").get("id").asString();
     String correction =
         """
-        {"version":0,"reason":"機密の訂正理由","body":"機密の新本文","received_via":"PAPER","received_at":"2026-01-01T00:00:00Z","dedupe_key":"rollback-correction"}
+        {"reason":"機密の訂正理由","body":"機密の新本文","received_via":"PAPER","received_at":"2026-01-01T00:00:00Z","dedupe_key":"rollback-correction"}
         """;
     jdbc.execute(
         "create function fail_review_audit() returns trigger language plpgsql as $$ begin if NEW.action='REVIEW_CORRECTION_RECEIVED' then raise exception '検証用の監査失敗'; end if; return NEW; end $$");
     jdbc.execute(
         "create trigger fail_review_audit before insert on t_audit_events for each row execute function fail_review_audit()");
     try {
-      send("/" + id + "/corrections", correction, 500);
+      send("/" + id + "/corrections", 0, correction, 500);
     } finally {
       jdbc.execute("drop trigger fail_review_audit on t_audit_events");
       jdbc.execute("drop function fail_review_audit()");
@@ -650,7 +716,7 @@ class ReviewIntegrationTest {
             jdbc.queryForObject(
                 "select count(*) from t_reviews where store_id=?", Integer.class, storeId))
         .isEqualTo(1);
-    send("/" + id + "/corrections", correction, 201);
+    send("/" + id + "/corrections", 0, correction, 201);
     assertThat(
             jdbc.queryForObject(
                 "select string_agg(before_values::text || after_values::text, ' ') from t_audit_events where originating_store_id=?",
@@ -671,26 +737,30 @@ class ReviewIntegrationTest {
     String id = receipt.get("review").get("id").asString();
     send(
         "/" + id + "/decisions",
+        0,
         """
-        {"version":0,"decision":"REJECT","reason":"対象外","dedupe_key":"reject"}
+        {"decision":"REJECT","reason":"対象外","dedupe_key":"reject"}
         """,
         200);
     send(
         "/" + id + "/permissions",
+        1,
         """
-        {"version":1,"basis_type":"WRITTEN","granted_at":"2026-01-01T00:00:00Z","evidence_note":"記録","dedupe_key":"rejected-grant"}
+        {"basis_type":"WRITTEN","granted_at":"2026-01-01T00:00:00Z","evidence_note":"記録","dedupe_key":"rejected-grant"}
         """,
         409);
     send(
         "/" + id + "/withdrawals",
+        1,
         """
-        {"version":1,"reason":"元の取り下げ理由","dedupe_key":"rejected-withdraw"}
+        {"reason":"元の取り下げ理由","dedupe_key":"rejected-withdraw"}
         """,
         200);
     send(
         "/" + id + "/corrections",
+        2,
         """
-        {"version":2,"reason":"別の訂正理由","body":"新しい受付","received_via":"PAPER","received_at":"2026-01-01T00:00:00Z","dedupe_key":"withdrawn-correction"}
+        {"reason":"別の訂正理由","body":"新しい受付","received_via":"PAPER","received_at":"2026-01-01T00:00:00Z","dedupe_key":"withdrawn-correction"}
         """,
         201);
     var events = read("/" + id + "/history", 200);
@@ -723,7 +793,8 @@ class ReviewIntegrationTest {
   }
 
   @Test
-  void versionMustBeAnIntegerWithoutJsonCoercion() throws Exception {
+  @DisplayName("対象の版は引用符で囲んだ 10 進整数の If-Match だけを受け付け、本文の版は未知の項目として拒むこと")
+  void versionTravelsOnlyAsAStrongNumericIfMatch() throws Exception {
     var receipt =
         send(
             "",
@@ -732,14 +803,12 @@ class ReviewIntegrationTest {
         """,
             201);
     String id = receipt.get("review").get("id").asString();
-    for (String version : List.of("0.5", "\"0\"", "true", "-1", "null")) {
-      send(
-          "/" + id + "/decisions",
-          "{\"version\":"
-              + version
-              + ",\"decision\":\"APPROVE\",\"reason\":\"確認\",\"dedupe_key\":\"strict-version\"}",
-          400);
-    }
+    String decision =
+        "{\"decision\":\"APPROVE\",\"reason\":\"確認\",\"dedupe_key\":\"strict-version\"}";
+    for (String tag : List.of("0", "\"0.5\"", "W/\"0\"", "\"-1\"", "\"true\"", "\"0\", \"1\""))
+      send(post("/reviews/" + id + "/decisions").header("If-Match", tag), decision, 400);
+    send("/" + id + "/decisions", decision, 428);
+    send("/" + id + "/decisions", 0, decision.replace("{", "{\"version\":0,"), 400);
     assertThat(read("/" + id, 200).get("status").asString()).isEqualTo("PENDING");
   }
 
@@ -754,8 +823,9 @@ class ReviewIntegrationTest {
     var published =
         publish(
             id,
+            0,
             """
-            {"version":0,"published":true,"display_order":3,"dedupe_key":"publish"}
+            {"published":true,"display_order":3,"dedupe_key":"publish"}
             """,
             200);
     assertThat(published.get("operation").get("type").asString()).isEqualTo("PUBLICATION_CHANGED");
@@ -765,16 +835,18 @@ class ReviewIntegrationTest {
     assertThat(published.get("review").get("displayed").asBoolean()).isFalse();
     send(
         "/" + id + "/decisions",
+        1,
         """
-        {"version":1,"decision":"APPROVE","reason":"確認","dedupe_key":"publication-approve"}
+        {"decision":"APPROVE","reason":"確認","dedupe_key":"publication-approve"}
         """,
         200);
     assertThat(read("/" + id, 200).get("displayed").asBoolean()).isFalse();
     var granted =
         send(
             "/" + id + "/permissions",
+            2,
             """
-            {"version":2,"basis_type":"WRITTEN","granted_at":"2026-01-02T00:00:00Z","evidence_note":"書面","dedupe_key":"publication-grant"}
+            {"basis_type":"WRITTEN","granted_at":"2026-01-02T00:00:00Z","evidence_note":"書面","dedupe_key":"publication-grant"}
             """,
             201);
     assertThat(granted.get("review").get("displayed").asBoolean()).isTrue();
@@ -783,7 +855,8 @@ class ReviewIntegrationTest {
     var scheduled =
         publish(
             id,
-            "{\"version\":3,\"published\":true,\"publish_from\":\""
+            3,
+            "{\"published\":true,\"publish_from\":\""
                 + OffsetDateTime.now().plusDays(1)
                 + "\",\"dedupe_key\":\"schedule\"}",
             200);
@@ -791,22 +864,25 @@ class ReviewIntegrationTest {
     var ended =
         publish(
             id,
-            "{\"version\":4,\"published\":true,\"publish_until\":\""
+            4,
+            "{\"published\":true,\"publish_until\":\""
                 + OffsetDateTime.now().minusMinutes(2)
                 + "\",\"dedupe_key\":\"ended\"}",
             200);
     assertThat(ended.get("review").get("displayed").asBoolean()).isFalse();
     publish(
         id,
+        5,
         """
-        {"version":5,"published":true,"display_order":3,"dedupe_key":"again"}
+        {"published":true,"display_order":3,"dedupe_key":"again"}
         """,
         200);
     var revoked =
         send(
             "/" + id + "/permission-revocations",
+            6,
             """
-            {"version":6,"withdrawal_received_at":"2026-01-03T00:00:00Z","reason":"撤回","dedupe_key":"publication-revoke"}
+            {"withdrawal_received_at":"2026-01-03T00:00:00Z","reason":"撤回","dedupe_key":"publication-revoke"}
             """,
             200);
     assertThat(revoked.get("review").get("publication").get("published").asBoolean()).isTrue();
@@ -835,21 +911,24 @@ class ReviewIntegrationTest {
     String id = intake("withdraw-publication-intake");
     send(
         "/" + id + "/permissions",
+        0,
         """
-        {"version":0,"basis_type":"VERBAL","granted_at":"2026-01-01T00:00:00Z","evidence_note":"口頭","dedupe_key":"wp-grant"}
+        {"basis_type":"VERBAL","granted_at":"2026-01-01T00:00:00Z","evidence_note":"口頭","dedupe_key":"wp-grant"}
         """,
         201);
     send(
         "/" + id + "/decisions",
+        1,
         """
-        {"version":1,"decision":"APPROVE","reason":"確認","dedupe_key":"wp-approve"}
+        {"decision":"APPROVE","reason":"確認","dedupe_key":"wp-approve"}
         """,
         200);
     var published =
         publish(
             id,
+            2,
             """
-            {"version":2,"published":true,"dedupe_key":"wp-publish"}
+            {"published":true,"dedupe_key":"wp-publish"}
             """,
             200);
     assertThat(published.get("review").get("displayed").asBoolean()).isTrue();
@@ -857,8 +936,9 @@ class ReviewIntegrationTest {
     var corrected =
         send(
             "/" + id + "/corrections",
+            3,
             """
-            {"version":3,"reason":"訂正","body":"訂正本文","received_via":"PAPER","received_at":"2026-01-02T00:00:00Z","dedupe_key":"wp-correct"}
+            {"reason":"訂正","body":"訂正本文","received_via":"PAPER","received_at":"2026-01-02T00:00:00Z","dedupe_key":"wp-correct"}
             """,
             201);
     assertThat(corrected.get("review").get("publication").get("published").asBoolean()).isFalse();
@@ -874,25 +954,24 @@ class ReviewIntegrationTest {
     String id = intake("publication-guard-intake");
     String inverted =
         """
-        {"version":0,"published":true,"publish_from":"2026-12-01T20:00:00+09:00","publish_until":"2026-12-01T20:00:00+09:00","dedupe_key":"bad-period"}
+        {"published":true,"publish_from":"2026-12-01T20:00:00+09:00","publish_until":"2026-12-01T20:00:00+09:00","dedupe_key":"bad-period"}
         """;
-    publish(id, inverted, 400);
-    publish(id, inverted.replace("\"published\":true,", ""), 400);
+    publish(id, 0, inverted, 400);
+    publish(id, 0, inverted.replace("\"published\":true,", ""), 400);
     String valid =
         """
-        {"version":0,"published":true,"publish_from":"2026-12-01T20:00:00+09:00","publish_until":"2026-12-02T03:00:00+09:00","dedupe_key":"valid"}
+        {"published":true,"publish_from":"2026-12-01T20:00:00+09:00","publish_until":"2026-12-02T03:00:00+09:00","dedupe_key":"valid"}
         """;
-    var first = publish(id, valid, 200);
+    var first = publish(id, 0, valid, 200);
     assertThat(first.get("review").get("publication").get("publish_from").asString())
         .isEqualTo("2026-12-01T11:00:00Z");
-    var replay = publish(id, valid, 200);
+    var replay = publish(id, 0, valid, 200);
     assertThat(replay.get("operation").get("id")).isEqualTo(first.get("operation").get("id"));
     assertThat(replay.get("operation").get("replayed").asBoolean()).isTrue();
-    publish(id, valid.replace("\"published\":true", "\"published\":false"), 409);
-    publish(id, valid.replace("\"valid\"", "\"stale\""), 409);
-    String next = valid.replace("\"version\":0", "\"version\":1");
+    publish(id, 0, valid.replace("\"published\":true", "\"published\":false"), 409);
+    publish(id, 0, valid.replace("\"valid\"", "\"stale\""), 412);
     currentStore = otherStore;
-    publish(id, next.replace("\"valid\"", "\"foreign\""), 404);
+    publish(id, 1, valid.replace("\"valid\"", "\"foreign\""), 404);
     currentStore = storeId;
     var intakeOnly =
         bearer(
@@ -903,8 +982,9 @@ class ReviewIntegrationTest {
     mvc.perform(
             put("/reviews/" + id + "/publication")
                 .principal(intakeOnly)
+                .header("If-Match", "\"1\"")
                 .contentType("application/json")
-                .content(next.replace("\"valid\"", "\"intake-only\"")))
+                .content(valid.replace("\"valid\"", "\"intake-only\"")))
         .andExpect(status().isForbidden());
     SecurityContextHolder.getContext().setAuthentication(auth);
     assertThat(read("/" + id, 200).get("version").asLong()).isEqualTo(1);
@@ -916,11 +996,12 @@ class ReviewIntegrationTest {
     approveGrantAndPublish("next", "\"published\":true,\"display_order\":1");
     approveGrantAndPublish("first", "\"published\":true,\"display_order\":0");
     String pending = intake("pending-published");
-    publish(pending, "{\"version\":0,\"published\":true,\"dedupe_key\":\"pending-publish\"}", 200);
+    publish(pending, 0, "{\"published\":true,\"dedupe_key\":\"pending-publish\"}", 200);
     String withdrawn = approveGrantAndPublish("withdrawn", "\"published\":true");
     send(
         "/" + withdrawn + "/withdrawals",
-        "{\"version\":3,\"reason\":\"取り下げ\",\"dedupe_key\":\"withdrawn-withdraw\"}",
+        3,
+        "{\"reason\":\"取り下げ\",\"dedupe_key\":\"withdrawn-withdraw\"}",
         200);
     currentStore = otherStore;
     approveGrantAndPublish("foreign", "\"published\":true,\"display_order\":0");
@@ -967,18 +1048,20 @@ class ReviewIntegrationTest {
             .get("review")
             .get("id")
             .asString();
-    publish(pending, "{\"version\":0,\"published\":true,\"dedupe_key\":\"pending-publish\"}", 200);
+    publish(pending, 0, "{\"published\":true,\"dedupe_key\":\"pending-publish\"}", 200);
     ids.put("pending", pending);
     String withdrawn = approveGrantAndPublish("withdrawn", "\"published\":true");
     send(
         "/" + withdrawn + "/withdrawals",
-        "{\"version\":3,\"reason\":\"取り下げ\",\"dedupe_key\":\"withdrawn-withdraw\"}",
+        3,
+        "{\"reason\":\"取り下げ\",\"dedupe_key\":\"withdrawn-withdraw\"}",
         200);
     ids.put("withdrawn", withdrawn);
     String revoked = approveGrantAndPublish("revoked", "\"published\":true");
     send(
         "/" + revoked + "/permission-revocations",
-        "{\"version\":3,\"withdrawal_received_at\":\"2026-01-03T00:00:00Z\",\"reason\":\"撤回\",\"dedupe_key\":\"revoked-revoke\"}",
+        3,
+        "{\"withdrawal_received_at\":\"2026-01-03T00:00:00Z\",\"reason\":\"撤回\",\"dedupe_key\":\"revoked-revoke\"}",
         200);
     ids.put("revoked", revoked);
 
@@ -1054,17 +1137,17 @@ class ReviewIntegrationTest {
             .asString();
     send(
         "/" + id + "/decisions",
-        "{\"version\":0,\"decision\":\"APPROVE\",\"reason\":\"確認\",\"dedupe_key\":\""
-            + body
-            + "-approve\"}",
+        0,
+        "{\"decision\":\"APPROVE\",\"reason\":\"確認\",\"dedupe_key\":\"" + body + "-approve\"}",
         200);
     send(
         "/" + id + "/permissions",
-        "{\"version\":1,\"basis_type\":\"WRITTEN\",\"granted_at\":\"2026-01-02T00:00:00Z\",\"evidence_note\":\"書面\",\"dedupe_key\":\""
+        1,
+        "{\"basis_type\":\"WRITTEN\",\"granted_at\":\"2026-01-02T00:00:00Z\",\"evidence_note\":\"書面\",\"dedupe_key\":\""
             + body
             + "-grant\"}",
         201);
-    publish(id, "{\"version\":2," + publication + ",\"dedupe_key\":\"" + body + "-publish\"}", 200);
+    publish(id, 2, "{" + publication + ",\"dedupe_key\":\"" + body + "-publish\"}", 200);
     return id;
   }
 
@@ -1093,11 +1176,12 @@ class ReviewIntegrationTest {
     }
   }
 
-  private JsonNode publish(String id, String body, int expected) throws Exception {
+  private JsonNode publish(String id, long version, String body, int expected) throws Exception {
     return json.readTree(
         mvc.perform(
                 put("/reviews/" + id + "/publication")
                     .principal(auth)
+                    .header("If-Match", "\"" + version + "\"")
                     .contentType("application/json")
                     .content(body))
             .andExpect(status().is(expected))
@@ -1193,18 +1277,25 @@ class ReviewIntegrationTest {
   }
 
   private JsonNode send(String path, String body, int expected) throws Exception {
+    return send(post("/reviews" + path), body, expected);
+  }
+
+  /** 既存の口コミを指す書き込み。読んだ版を If-Match で送る。 */
+  private JsonNode send(String path, long version, String body, int expected) throws Exception {
+    return send(post("/reviews" + path).header("If-Match", "\"" + version + "\""), body, expected);
+  }
+
+  /** expected が 0 なら成功のどちらか、負なら成立か版の食い違い（412）を受け入れる（競合の敗者）。 */
+  private JsonNode send(MockHttpServletRequestBuilder request, String body, int expected)
+      throws Exception {
     var response =
-        mvc.perform(
-                post("/reviews" + path)
-                    .principal(auth)
-                    .contentType("application/json")
-                    .content(body))
+        mvc.perform(request.principal(auth).contentType("application/json").content(body))
             .andExpect(
                 result -> {
                   int code = result.getResponse().getStatus();
                   if (expected > 0) assertThat(code).isEqualTo(expected);
                   else if (expected == 0) assertThat(code).isIn(200, 201);
-                  else assertThat(code).isIn(201, 409);
+                  else assertThat(code).isIn(201, 412);
                 })
             .andReturn()
             .getResponse();

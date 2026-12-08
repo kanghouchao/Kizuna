@@ -3,7 +3,7 @@ package com.kizuna.article.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.publication.Publication;
 import java.time.OffsetDateTime;
@@ -65,11 +65,12 @@ class ArticleTest {
   }
 
   @Test
-  void staleVersionIsConflict() {
+  void staleVersionIsPreconditionFailed() {
     var article = Article.write(7L, "表題", "本文", null);
     ReflectionTestUtils.setField(article, "version", 2L);
 
     article.requireVersion(2);
-    assertThatThrownBy(() -> article.requireVersion(1)).isInstanceOf(ConflictException.class);
+    assertThatThrownBy(() -> article.requireVersion(1))
+        .isInstanceOf(PreconditionFailedException.class);
   }
 }

@@ -12,11 +12,13 @@ import com.kizuna.notificationdelivery.domain.DeliverySourceType;
 import com.kizuna.notificationdelivery.domain.DeliveryStatus;
 import com.kizuna.notificationdelivery.domain.NotificationDelivery;
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import java.time.OffsetDateTime;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class DeliveryDomainTest {
   private DeliveryContent content(String body) {
@@ -72,15 +74,14 @@ class DeliveryDomainTest {
           DeliveryStatus.SENT, DeliveryStatus.UNKNOWN, DeliveryStatus.FAILED, DeliveryStatus.BLOCKED
         }) {
       var row = NotificationDelivery.draft(7L, content("本文"));
-      row.queue(null, "確認済み", false);
+      row.queue("確認済み", false);
       row.dispatch();
       row.sending();
       row.finish(terminal);
       if (terminal == DeliveryStatus.SENT || terminal == DeliveryStatus.UNKNOWN)
-        assertThatThrownBy(() -> row.queue(null, "再試行", true))
-            .isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> row.queue("再試行", true)).isInstanceOf(ConflictException.class);
       else {
-        row.queue(null, "再試行", true);
+        row.queue("再試行", true);
         row.dispatch();
         assertThat(row.getAttemptCount()).isEqualTo(2);
       }
@@ -89,7 +90,7 @@ class DeliveryDomainTest {
 
   private NotificationDelivery unknown() {
     var row = NotificationDelivery.draft(7L, content("本文"));
-    row.queue(null, "確認済み", false);
+    row.queue("確認済み", false);
     row.dispatch();
     row.sending();
     row.finish(DeliveryStatus.UNKNOWN);
@@ -99,7 +100,7 @@ class DeliveryDomainTest {
   @Test
   void onlyUnknownIsResolvedAndOnlyUndeliveredJudgmentCanBeRetried() {
     var failed = unknown();
-    failed.resolve(null, DeliveryResolution.FAILED, "  提供元で未配信を確認  ");
+    failed.resolve(DeliveryResolution.FAILED, "  提供元で未配信を確認  ");
     assertThat(failed.getStatus()).isEqualTo(DeliveryStatus.FAILED);
     assertThat(failed.getAttemptCount()).isEqualTo(2);
     var attempt = DeliveryAttempt.resolution(failed, 9L, "通知担当", OffsetDateTime.now());
@@ -109,31 +110,36 @@ class DeliveryDomainTest {
     assertThat(attempt.getTaskExecutionId()).isNull();
     assertThat(attempt.getReason()).isEqualTo("提供元で未配信を確認");
     assertThat(attempt.getStartedAt()).isEqualTo(attempt.getFinishedAt());
-    assertThatThrownBy(() -> failed.resolve(null, DeliveryResolution.SENT, "重ねて判定"))
+    assertThatThrownBy(() -> failed.resolve(DeliveryResolution.SENT, "重ねて判定"))
         .isInstanceOf(ConflictException.class);
-    failed.queue(null, "未送達の判定にもとづき再送", true);
+    failed.queue("未送達の判定にもとづき再送", true);
     assertThat(failed.getStatus()).isEqualTo(DeliveryStatus.QUEUED);
 
     var sent = unknown();
-    sent.resolve(null, DeliveryResolution.SENT, "提供元で配信を確認");
+    sent.resolve(DeliveryResolution.SENT, "提供元で配信を確認");
     assertThat(sent.getStatus()).isEqualTo(DeliveryStatus.SENT);
-    assertThatThrownBy(() -> sent.queue(null, "再送", true)).isInstanceOf(ConflictException.class);
+    assertThatThrownBy(() -> sent.queue("再送", true)).isInstanceOf(ConflictException.class);
 
-    assertThatThrownBy(() -> unknown().resolve(5L, DeliveryResolution.FAILED, "古い版"))
-        .isInstanceOf(ConflictException.class);
-    assertThatThrownBy(() -> unknown().resolve(null, DeliveryResolution.FAILED, " "))
+    assertThatThrownBy(() -> unknown().resolve(DeliveryResolution.FAILED, " "))
         .isInstanceOf(ServiceException.class);
     var draft = NotificationDelivery.draft(7L, content("本文"));
-    assertThatThrownBy(() -> draft.resolve(null, DeliveryResolution.FAILED, "下書き"))
+    assertThatThrownBy(() -> draft.resolve(DeliveryResolution.FAILED, "下書き"))
         .isInstanceOf(ConflictException.class);
   }
 
   @Test
-  void duplicateAndStaleTransitionsAreRejected() {
+  void aStaleVersionIsPreconditionFailedEvenWhenTheStatusWouldAllowTheAction() {
     var row = NotificationDelivery.draft(7L, content("本文"));
-    assertThatThrownBy(() -> row.queue(10L, "確認", false)).isInstanceOf(ConflictException.class);
-    row.queue(null, "確認", false);
-    assertThatThrownBy(() -> row.queue(null, "確認", false)).isInstanceOf(ConflictException.class);
+    ReflectionTestUtils.setField(row, "version", 3L);
+    row.requireVersion(3);
+    assertThatThrownBy(() -> row.requireVersion(2)).isInstanceOf(PreconditionFailedException.class);
+  }
+
+  @Test
+  void duplicateTransitionsAreRejected() {
+    var row = NotificationDelivery.draft(7L, content("本文"));
+    row.queue("確認", false);
+    assertThatThrownBy(() -> row.queue("確認", false)).isInstanceOf(ConflictException.class);
     assertThatThrownBy(row::sending).isInstanceOf(ConflictException.class);
   }
 

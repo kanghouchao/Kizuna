@@ -255,9 +255,11 @@ test('訂正済みの口コミは訂正画面で入力を出さない', async ()
   expect(await screen.findByText('この口コミは訂正済みです')).toBeVisible();
   expect(screen.queryByLabelText('口コミ本文')).not.toBeInTheDocument();
 });
-test('訂正の409は入力を閉じ、読み直した最新の版で入力し直す', async () => {
+test.each([412, 409])('訂正の%iは入力を閉じ、読み直した最新の版で入力し直す', async status => {
   permission('REVIEW_VIEW', 'REVIEW_MANAGE', 'ORDER_MANAGE');
-  api.write.mockRejectedValueOnce({ response: { status: 409 } });
+  api.write
+    .mockRejectedValueOnce({ response: { status } })
+    .mockResolvedValueOnce(written({ ...row, id: '11', supersedes_id: '10' }));
   render(<ReviewEditPage />);
   await fillReceipt('CORRECT');
   await submitReceipt('CORRECT');
@@ -267,4 +269,10 @@ test('訂正の409は入力を閉じ、読み直した最新の版で入力し�
   fireEvent.click(screen.getByRole('button', { name: '最新状態を確認して戻る' }));
   expect(await screen.findByLabelText('口コミ本文')).toHaveValue('他の担当者の訂正前本文');
   expect(api.write).toHaveBeenCalledTimes(1);
+  await fillReceipt('CORRECT');
+  await submitReceipt('CORRECT');
+  await waitFor(() => expect(api.write).toHaveBeenCalledTimes(2));
+  expect(api.write.mock.calls.map(call => (call[0].input as { version: number }).version)).toEqual([
+    0, 3,
+  ]);
 });

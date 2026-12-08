@@ -59,9 +59,11 @@ public class TaskLifecycle {
   }
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public Started retry(Long id, String reason, AuditActor operator, AuditActor service) {
+  public Started retry(
+      Long id, long version, String reason, AuditActor operator, AuditActor service) {
     requireReason(reason);
     var locked = lockAttempt(id, false);
+    locked.attempt().requireVersion(version);
     var request = locked.request();
     var last = latest(request.getId());
     if (!last.getId().equals(id) || !last.retryable()) {
@@ -101,10 +103,11 @@ public class TaskLifecycle {
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public ExecutionResult interrupt(
-      Long id, String reason, AuditActor operator, int minimumAgeSeconds) {
+      Long id, long version, String reason, AuditActor operator, int minimumAgeSeconds) {
     requireReason(reason);
     var locked = lockAttempt(id, true);
     var attempt = locked.attempt();
+    attempt.requireVersion(version);
     var request = locked.request();
     if (attempt.getStartedAt().plusSeconds(minimumAgeSeconds).isAfter(OffsetDateTime.now(clock))) {
       throw new ConflictException("開始直後の実行は中断として記録できません");
@@ -224,7 +227,8 @@ public class TaskLifecycle {
         attempt.getStartedAt(),
         attempt.getFinishedAt(),
         attempt.getProcessedCount(),
-        attempt.getFailureCode());
+        attempt.getFailureCode(),
+        attempt.getVersion());
   }
 
   private static void requireReason(String reason) {

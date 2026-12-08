@@ -3,7 +3,16 @@ import { MePending, hasPermission, useCurrentStoreId, useMe } from '@/entities/u
 import { useEffect, useRef, useState } from 'react';
 import { advertisingApi, validMonth, type Cost, type Mutation } from '../api/advertising';
 import Link from 'next/link';
-import { isNotFound, storePath, useListPage, useResource } from '@/shared/lib';
+import {
+  getApiErrorMessage,
+  isConflict,
+  isNotFound,
+  isPreconditionFailed,
+  storePath,
+  useListPage,
+  useResource,
+} from '@/shared/lib';
+import { notify } from '@/shared/notify';
 import { fromSpringPage, getSessionUserId } from '@/shared/api';
 import {
   Button,
@@ -15,6 +24,7 @@ import {
   TabsList,
   TabsTrigger,
   TabsContent,
+  VersionConflictNotice,
 } from '@/shared/ui';
 import { ListPage } from '@/widgets/list-page';
 import { useAdvertisingOperation, useReloadAfterOperation } from '../model/operation';
@@ -155,7 +165,12 @@ function MonthPage({
     [missing, setMissing] = useState(false),
     [history, setHistory] = useState(false),
     [revision, setRevision] = useState(0),
-    [editorKey, setEditorKey] = useState(0);
+    [editorKey, setEditorKey] = useState(0),
+    [copyRevision, setCopyRevision] = useState(0),
+    [conflict, setConflict] = useState(false),
+    [loadingLatest, setLoadingLatest] = useState(false);
+  // 開いている対象の世代。読み込みの応答が届く前に対象が替わったら、その応答は捨てる。
+  const generation = useRef(0);
   const list = useListPage<Cost, void>(
     async page => fromSpringPage(await advertisingApi.list(month, page)),
     undefined
@@ -170,26 +185,65 @@ function MonthPage({
     reload.current = refresh;
   });
   useReloadAfterOperation(store, month, () => reload.current());
-  function edit(t: Target) {
+  function show(t: Target) {
+    generation.current += 1;
     setMissing(false);
+    setConflict(false);
     setTarget(t);
     setEditorKey(v => v + 1);
+  }
+  function edit(t: Target) {
+    show(t);
     setOpen(true);
   }
-  const outcome = {
+  function close() {
+    generation.current += 1;
+    setConflict(false);
+    setOpen(false);
+  }
+  const outcome = (kind: Mutation['kind']) => ({
     failure: FAILURE,
-    onSuccess: () => setOpen(false),
+    onSuccess: close,
     onFailure: (error: unknown) => {
       if (isNotFound(error)) setMissing(true);
+      // コピー内容は入力ではないので、前提（各月の版・対象月の空き）が変わったら読み直して確認し直させる。
+      if (kind === 'copy' && (isPreconditionFailed(error) || isConflict(error)))
+        setCopyRevision(v => v + 1);
+      // 変更・削除の入力は古い行を元にしている。送らずに止め、利用者が読み込むまで入力を残す。
+      if ((kind === 'replace' || kind === 'delete') && isPreconditionFailed(error))
+        setConflict(true);
     },
-  };
+  });
   function execute(mutation: Mutation) {
     if (pending || storageError) return;
-    void operation.start(mutation, { success: '広告費を保存しました。', ...outcome });
+    void operation.start(mutation, {
+      success: '広告費を保存しました。',
+      ...outcome(mutation.kind),
+    });
   }
   function replay() {
     if (pending?.phase !== 'unknown') return;
-    void operation.replay({ success: '操作結果を確認しました。', ...outcome });
+    void operation.replay({
+      success: '操作結果を確認しました。',
+      ...outcome(pending.payload.kind),
+    });
+  }
+  async function loadLatest() {
+    if (!target || !('cost' in target)) return;
+    const opened = generation.current;
+    setLoadingLatest(true);
+    try {
+      const current = await advertisingApi.get(target.cost.id);
+      if (generation.current === opened) show({ kind: target.kind, cost: current });
+    } catch (error) {
+      if (generation.current !== opened) return;
+      if (isNotFound(error)) {
+        setConflict(false);
+        setMissing(true);
+      } else notify.error(getApiErrorMessage(error, LOAD_FAILURE));
+    } finally {
+      setLoadingLatest(false);
+    }
   }
   const unknown = pending?.phase === 'unknown';
   const noticeRef = useRef<HTMLElement>(null);
@@ -300,7 +354,7 @@ function MonthPage({
       )}
       {canExport && <CostExport store={store} month={month} />}
       {history && <CostHistory key={revision} month={month} />}
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={next => (next ? setOpen(true) : close())}>
         <DialogFrame
           size={target?.kind === 'copy' ? 'lg' : 'sm'}
           title={
@@ -314,7 +368,7 @@ function MonthPage({
           }
           description={`${month}の広告費を操作します。変更内容は履歴に残ります。`}
           footer={
-            <Button variant="outline" onClick={() => setOpen(false)}>
+            <Button variant="outline" onClick={close}>
               閉じる
             </Button>
           }
@@ -323,17 +377,26 @@ function MonthPage({
           {missing ? (
             <p role="alert">広告費が見つかりません。一覧を更新しました。閉じて確認してください。</p>
           ) : target?.kind === 'copy' ? (
-            <CopyPreview key={editorKey} month={month} disabled={blocked} onSubmit={execute} />
+            <CopyPreview
+              key={editorKey}
+              month={month}
+              refresh={copyRevision}
+              disabled={blocked}
+              onSubmit={execute}
+            />
           ) : (
             target && (
               <CostEditor
                 key={editorKey}
                 cost={'cost' in target ? target.cost : undefined}
                 remove={target.kind === 'delete'}
-                disabled={blocked}
+                disabled={blocked || conflict}
                 onSubmit={execute}
               />
             )
+          )}
+          {conflict && !missing && (
+            <VersionConflictNotice busy={loadingLatest} onLoad={() => void loadLatest()} />
           )}
         </DialogFrame>
       </Dialog>
@@ -341,3 +404,5 @@ function MonthPage({
   );
 }
 const FAILURE = '保存できませんでした。通信状態と対象店舗を確認してください。';
+const LOAD_FAILURE =
+  '最新の広告費を読み込めませんでした。通信状態を確認してもう一度お試しください。';

@@ -6,7 +6,6 @@ import com.kizuna.review.domain.ReviewValues.ReceivedVia;
 import java.time.OffsetDateTime;
 
 public record ReviewCorrectionRequest(
-    Long version,
     String reason,
     String body,
     String displayName,
@@ -14,7 +13,7 @@ public record ReviewCorrectionRequest(
     OffsetDateTime receivedAt,
     String originOrderId,
     String dedupeKey) {
-  public ReviewCommand.Correct correction(String id) {
+  public ReviewCommand.Correct correction(String id, long version) {
     return new ReviewCommand.Correct(
         id,
         version,

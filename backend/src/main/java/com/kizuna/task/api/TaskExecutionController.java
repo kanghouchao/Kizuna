@@ -3,6 +3,7 @@ package com.kizuna.task.api;
 import com.kizuna.shared.config.AppProperties;
 import com.kizuna.shared.exception.ResourceLockedException;
 import com.kizuna.shared.storescope.StoreScopeHolder;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.task.api.dto.ExecutionReasonRequest;
 import com.kizuna.task.api.dto.ExecutionSummary;
@@ -103,21 +104,31 @@ public class TaskExecutionController {
   @PostMapping("/{id}/retries")
   @PreAuthorize("hasAuthority('PERM_TASK_MANAGE')")
   public ResponseEntity<TaskExecutionResponse> retry(
-      Principal principal, @PathVariable Long id, @Valid @RequestBody ExecutionReasonRequest req) {
+      Principal principal,
+      @PathVariable Long id,
+      @IfMatchVersion long version,
+      @Valid @RequestBody ExecutionReasonRequest req) {
     var actor = identities.requireActor(JwtClaims.userIdOf(principal));
     return ResponseEntity.status(HttpStatus.CREATED)
-        .body(TaskExecutionResponse.of(executor.retry(id, req.reason(), actor)));
+        .body(TaskExecutionResponse.of(executor.retry(id, version, req.reason(), actor)));
   }
 
   @PostMapping("/{id}/interruption")
   @PreAuthorize("hasAuthority('PERM_TASK_MANAGE')")
   public TaskExecutionResponse interrupt(
-      Principal principal, @PathVariable Long id, @Valid @RequestBody ExecutionReasonRequest req) {
+      Principal principal,
+      @PathVariable Long id,
+      @IfMatchVersion long version,
+      @Valid @RequestBody ExecutionReasonRequest req) {
     var actor = identities.requireActor(JwtClaims.userIdOf(principal));
     try {
       return TaskExecutionResponse.of(
           lifecycle.interrupt(
-              id, req.reason(), actor, properties.getTasks().getInterruptionMinimumAgeSeconds()));
+              id,
+              version,
+              req.reason(),
+              actor,
+              properties.getTasks().getInterruptionMinimumAgeSeconds()));
     } catch (PessimisticLockingFailureException busy) {
       throw new ResourceLockedException("処理が実行中のため中断として記録できません");
     }

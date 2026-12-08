@@ -1,5 +1,5 @@
 import type { AxiosRequestConfig } from 'axios';
-import { apiClient, fromSpringPage, PageResult } from '@/shared/api';
+import { apiClient, fromSpringPage, ifMatch, PageResult } from '@/shared/api';
 import {
   Review,
   ReviewSummary,
@@ -30,11 +30,15 @@ export const reviewApi = {
     dedupeKey: string,
     config?: AxiosRequestConfig
   ): Promise<ReviewWriteResponse> => {
-    const body = { ...command.input, dedupe_key: dedupeKey };
-    if (command.kind === 'CREATE') return (await apiClient.post(path, body, config)).data;
+    if (command.kind === 'CREATE')
+      return (await apiClient.post(path, { ...command.input, dedupe_key: dedupeKey }, config)).data;
+    // 既存の口コミへの操作は、読んだ口コミの版を If-Match で送り、本文には残りの項目と重複防止キーを入れる
+    const { version, ...input } = command.input;
+    const body = { ...input, dedupe_key: dedupeKey };
+    const sent = { ...config, headers: { ...config?.headers, ...ifMatch(version).headers } };
     if (command.kind === 'PUBLISH')
-      return (await apiClient.put(`${path}/${command.id}/${children.PUBLISH}`, body, config)).data;
-    return (await apiClient.post(`${path}/${command.id}/${children[command.kind]}`, body, config))
+      return (await apiClient.put(`${path}/${command.id}/${children.PUBLISH}`, body, sent)).data;
+    return (await apiClient.post(`${path}/${command.id}/${children[command.kind]}`, body, sent))
       .data;
   },
 };

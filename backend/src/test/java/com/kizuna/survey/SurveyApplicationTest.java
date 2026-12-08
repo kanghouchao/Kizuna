@@ -18,6 +18,7 @@ import com.kizuna.receipt.once.Receipt;
 import com.kizuna.receipt.once.ReceiptKey;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import com.kizuna.survey.application.SurveyService;
@@ -55,6 +56,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.projection.SpelAwareProxyProjectionFactory;
@@ -398,7 +400,7 @@ class SurveyApplicationTest {
                         1L,
                         definition("更新"),
                         "stale")))
-        .isInstanceOf(ConflictException.class);
+        .isInstanceOf(PreconditionFailedException.class);
     assertThatThrownBy(
             () ->
                 service.revision(
@@ -453,7 +455,7 @@ class SurveyApplicationTest {
                     1L,
                     new SurveyCommand.Withdraw(
                         response.answer().getId(), 1L, "理由", "stale-answer")))
-        .isInstanceOf(ConflictException.class);
+        .isInstanceOf(PreconditionFailedException.class);
     assertThat(receipts)
         .doesNotContainKeys("stale", "missing-series", "wrong-series", "future", "stale-answer");
   }
@@ -482,5 +484,52 @@ class SurveyApplicationTest {
     }
     assertThat(responses).isEmpty();
     assertThat(receipts).doesNotContainKey("invalid");
+  }
+
+  @Test
+  @DisplayName("要求の URL が指す設問版・回答の版の食い違いは 412、受付の前提の設問版の版の食い違いは 409 になること")
+  void addressedVersionMismatchIsPreconditionFailedButReceivingRevisionMismatchIsConflict() {
+    var revision = create();
+    for (var type : List.of(Operation.OPENED, Operation.CLOSED))
+      assertThatThrownBy(
+              () ->
+                  service.write(
+                      STORE_ID,
+                      1L,
+                      new SurveyCommand.RevisionAction(
+                          revision.revision().getSurveyId(),
+                          revision.revision().getId(),
+                          1L,
+                          type,
+                          "理由",
+                          "stale-" + type)))
+          .isInstanceOf(PreconditionFailedException.class)
+          .hasMessage("設問版が他の操作で更新されています。最新の状態を取得してやり直してください");
+    service.write(STORE_ID, 1L, action(revision, Operation.OPENED, "open"));
+    var answer = (AnswerWritten) service.write(STORE_ID, 1L, receive(revision, "receive"));
+    assertThatThrownBy(
+            () ->
+                service.write(
+                    STORE_ID,
+                    1L,
+                    new SurveyCommand.Receive(
+                        revision.revision().getSurveyId(),
+                        revision.revision().getId(),
+                        1L,
+                        input("原文"),
+                        "stale-receive")))
+        .isExactlyInstanceOf(ConflictException.class)
+        .hasMessage("回答を受け付ける設問版が更新されています。設問版を確認し直してください");
+    assertThatThrownBy(
+            () ->
+                service.write(
+                    STORE_ID,
+                    1L,
+                    new SurveyCommand.Correct(
+                        answer.answer().getId(), 1L, "理由", input("訂正"), "stale-correct")))
+        .isInstanceOf(PreconditionFailedException.class)
+        .hasMessage("回答が他の操作で更新されています。最新の状態を取得してやり直してください");
+    assertThat(receipts)
+        .doesNotContainKeys("stale-OPENED", "stale-CLOSED", "stale-receive", "stale-correct");
   }
 }

@@ -1,4 +1,4 @@
-import { apiClient, fromSpringPage, PageResult, Publication } from '@/shared/api';
+import { apiClient, fromSpringPage, ifMatch, PageResult, Publication } from '@/shared/api';
 import { Article, ArticleInput, ArticleSummary } from '../model/types';
 
 const path = '/articles';
@@ -9,13 +9,15 @@ export const articleApi = {
   get: async (id: string): Promise<Article> => (await apiClient.get(`${path}/${id}`)).data,
   create: async (input: ArticleInput): Promise<{ id: string }> =>
     (await apiClient.post(path, input)).data,
-  update: async (id: string, input: ArticleInput & { version: number }): Promise<Article> =>
-    (await apiClient.put(`${path}/${id}`, input)).data,
+  update: async (id: string, input: ArticleInput, version: number): Promise<Article> =>
+    (await apiClient.put(`${path}/${id}`, input, ifMatch(version))).data,
   updatePublication: async (
     id: string,
-    input: Publication & { version: number }
-  ): Promise<Article> => (await apiClient.put(`${path}/${id}/publication`, input)).data,
+    publication: Publication,
+    version: number
+  ): Promise<Article> =>
+    (await apiClient.put(`${path}/${id}/publication`, publication, ifMatch(version))).data,
   remove: async (id: string, version: number): Promise<void> => {
-    await apiClient.delete(`${path}/${id}`, { params: { version } });
+    await apiClient.delete(`${path}/${id}`, ifMatch(version));
   },
 };

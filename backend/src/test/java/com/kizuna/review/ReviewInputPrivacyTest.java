@@ -86,6 +86,7 @@ class ReviewInputPrivacyTest {
           mvc.perform(
                   post("/reviews/1/permissions")
                       .header("X-Store-ID", "1")
+                      .header("If-Match", "\"0\"")
                       .with(auth)
                       .contentType("application/json")
                       .content("{\"reason\":\"" + secret + "\"}"))

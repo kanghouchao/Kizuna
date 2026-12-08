@@ -194,6 +194,33 @@ test('受付の終了も理由を付けて確定する', async () => {
   });
 });
 
+test('終了の412はダイアログの理由を保ち、読み直した版で送り直す', async () => {
+  fixtures();
+  permission('SURVEY_VIEW', 'SURVEY_MANAGE');
+  api.write
+    .mockRejectedValueOnce({ response: { status: 412 } })
+    .mockResolvedValueOnce(written('CLOSED', { revision: { ...revision, status: 'CLOSED' } }));
+  render(<SurveyRevisionPage />);
+  await shown();
+  fireEvent.click(screen.getByRole('button', { name: '受付を終了' }));
+  const dialog = await screen.findByRole('dialog', { name: '受付を終了' });
+  fireEvent.change(within(dialog).getByLabelText('操作理由'), { target: { value: '期間満了' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '確定する' }));
+  await within(dialog).findByText(/状態が更新されています/);
+  expect(within(dialog).getByRole('button', { name: '確定する' })).toBeDisabled();
+  api.revision.mockResolvedValue({ ...revision, version: 2 });
+  fireEvent.click(within(dialog).getByRole('button', { name: '最新状態を確認' }));
+  await waitFor(() =>
+    expect(within(dialog).getByRole('button', { name: '確定する' })).toBeEnabled()
+  );
+  expect(within(dialog).getByLabelText('操作理由')).toHaveValue('期間満了');
+  fireEvent.click(within(dialog).getByRole('button', { name: '確定する' }));
+  await waitFor(() => expect(api.write).toHaveBeenCalledTimes(2));
+  expect(api.write.mock.calls.map(call => (call[0].input as { version: number }).version)).toEqual([
+    1, 2,
+  ]);
+});
+
 test('受付権限は設問管理を含まず、回答の受付は受付画面へのリンクで移る', async () => {
   fixtures();
   permission('SURVEY_VIEW', 'SURVEY_RECORD');

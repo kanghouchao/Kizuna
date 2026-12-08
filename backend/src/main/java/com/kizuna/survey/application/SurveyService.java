@@ -173,7 +173,7 @@ public class SurveyService {
 
   private Result receive(Long storeId, AuditActor actor, SurveyCommand.Receive c) {
     var revision = revisionRow(storeId, c.surveyId(), c.revisionId());
-    revision.requireVersion(c.version());
+    revision.requireReceivingVersion(c.version());
     revision.require(RevisionStatus.OPEN);
     SurveyInput.requirePast(c.input().receivedAt(), now());
     var row =

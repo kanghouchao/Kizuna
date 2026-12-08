@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Objects;
 
 public record SurveyAnswerCorrectionRequest(
-    Long version,
     String reason,
     String receivedVia,
     OffsetDateTime receivedAt,

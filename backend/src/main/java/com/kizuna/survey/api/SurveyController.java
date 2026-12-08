@@ -2,6 +2,7 @@ package com.kizuna.survey.api;
 
 import com.kizuna.shared.exception.DbConstraint;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.shared.web.Replays;
 import com.kizuna.survey.api.dto.SurveyAnswerCreateRequest;
@@ -75,11 +76,12 @@ public class SurveyController {
       Principal principal,
       @PathVariable String sid,
       @PathVariable String rid,
+      @IfMatchVersion long version,
       @RequestBody SurveyRevisionReplaceRequest r) {
     return write(
         storeId,
         principal,
-        new SurveyCommand.Replace(sid, rid, r.version(), r.definition(), r.dedupeKey()),
+        new SurveyCommand.Replace(sid, rid, version, r.definition(), r.dedupeKey()),
         false);
   }
 
@@ -90,12 +92,13 @@ public class SurveyController {
       Principal principal,
       @PathVariable String sid,
       @PathVariable String rid,
+      @IfMatchVersion long version,
       @RequestBody SurveyRevisionActionRequest r) {
     return write(
         storeId,
         principal,
         new SurveyCommand.RevisionAction(
-            sid, rid, r.version(), Operation.OPENED, r.reason(), r.dedupeKey()),
+            sid, rid, version, Operation.OPENED, r.reason(), r.dedupeKey()),
         false);
   }
 
@@ -106,12 +109,13 @@ public class SurveyController {
       Principal principal,
       @PathVariable String sid,
       @PathVariable String rid,
+      @IfMatchVersion long version,
       @RequestBody SurveyRevisionActionRequest r) {
     return write(
         storeId,
         principal,
         new SurveyCommand.RevisionAction(
-            sid, rid, r.version(), Operation.CLOSED, r.reason(), r.dedupeKey()),
+            sid, rid, version, Operation.CLOSED, r.reason(), r.dedupeKey()),
         false);
   }
 

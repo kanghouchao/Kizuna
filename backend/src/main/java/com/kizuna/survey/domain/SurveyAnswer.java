@@ -1,6 +1,7 @@
 package com.kizuna.survey.domain;
 
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import com.kizuna.survey.domain.SurveyValues.AnswerStatus;
 import com.kizuna.survey.domain.SurveyValues.ReceivedVia;
@@ -83,7 +84,8 @@ public class SurveyAnswer extends StoreScopedEntity {
   }
 
   public void requireVersion(Long version) {
-    if (!getVersion().equals(version)) throw new ConflictException("回答が更新されています。最新の内容を確認してください");
+    if (!getVersion().equals(version))
+      throw new PreconditionFailedException("回答が他の操作で更新されています。最新の状態を取得してやり直してください");
   }
 
   public void requireNoSuccessor() {

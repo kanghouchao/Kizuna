@@ -328,16 +328,22 @@ class PointExpiryIntegrationTest {
     jdbc.execute(
         "create trigger issue820_reject_audit before insert on t_audit_events for each row execute function issue820_reject_audit()");
     Long failedId;
+    long failedVersion;
     try {
       var failed = first.getBean(TaskExecutor.class).executeScheduled(command()).execution();
       assertThat(failed.status()).isEqualTo("FAILED");
       assertThat(expired()).isZero();
       failedId = failed.id();
+      failedVersion = failed.version();
     } finally {
       jdbc.execute("drop trigger issue820_reject_audit on t_audit_events");
       jdbc.execute("drop function issue820_reject_audit()");
     }
-    assertThat(first.getBean(TaskExecutor.class).retry(failedId, "監査ストレージ復旧", operator).status())
+    assertThat(
+            first
+                .getBean(TaskExecutor.class)
+                .retry(failedId, failedVersion, "監査ストレージ復旧", operator)
+                .status())
         .isEqualTo("SUCCEEDED");
     assertThat(expired()).isEqualTo(100);
   }
@@ -359,7 +365,7 @@ class PointExpiryIntegrationTest {
                 failed.id().toString()))
         .isZero();
     first.getBean(PointLedgerService.class).cancel(extra, "重複付与の取消", serviceId);
-    var retried = executor.retry(failed.id(), "過大な付与を訂正", operator);
+    var retried = executor.retry(failed.id(), failed.version(), "過大な付与を訂正", operator);
     assertThat(retried.status()).isEqualTo("SUCCEEDED");
     assertThat(retried.processedCount()).isEqualTo(2);
     assertThat(expired()).isEqualTo(100L + Integer.MAX_VALUE);
@@ -375,7 +381,8 @@ class PointExpiryIntegrationTest {
     assertThat(failed.status()).isEqualTo("FAILED");
     assertThat(expired()).isZero();
     first.getBean(AppProperties.class).getPointsExpiry().setMaxLots(2);
-    assertThat(executor.retry(failed.id(), "許容上限の確認", operator).status()).isEqualTo("SUCCEEDED");
+    assertThat(executor.retry(failed.id(), failed.version(), "許容上限の確認", operator).status())
+        .isEqualTo("SUCCEEDED");
     var future =
         new TaskCommand(
             PointExpiryTask.NAME,
@@ -547,7 +554,7 @@ class PointExpiryIntegrationTest {
             AS_OF.plusDays(1),
             AS_OF.plusDays(1));
     var failed = executor.executeScheduled(future).execution();
-    assertThatThrownBy(() -> executor.retry(failed.id(), "再試行", operator))
+    assertThatThrownBy(() -> executor.retry(failed.id(), failed.version(), "再試行", operator))
         .isInstanceOf(AccessDeniedException.class);
     jdbc.update(
         "insert into t_user_roles(user_id,role_id) values (?,?)", operator.id(), expiryRole);

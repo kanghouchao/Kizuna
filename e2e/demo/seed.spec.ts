@@ -10,6 +10,7 @@ import {
   createStore,
   findRoleIdByName,
   findStoreIdByDomain,
+  ifMatch,
   loginUser,
   setCastPublication,
   todayInTokyo,
@@ -57,14 +58,33 @@ const REVIEWS = [
   { display_name: 'M', body: 'キャストの皆さんの会話の引き出しが多く、あっという間の 2 時間でした。料金の説明も最初に分かりやすくしてもらえたので、会計で驚くこともありませんでした。' },
 ];
 
-async function post(request: APIRequestContext, token: string, path: string, data: unknown, expected = 201) {
-  const response = await request.post(path, { headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` }, data });
+async function post(
+  request: APIRequestContext,
+  token: string,
+  path: string,
+  data: unknown,
+  expected = 201,
+  extraHeaders: Record<string, string> = {},
+) {
+  const response = await request.post(path, {
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}`, ...extraHeaders },
+    data,
+  });
   expect(response.status(), `${path}: ${await response.text()}`).toBe(expected);
   return response.json();
 }
 
-async function put(request: APIRequestContext, token: string, path: string, data: unknown) {
-  const response = await request.put(path, { headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` }, data });
+async function put(
+  request: APIRequestContext,
+  token: string,
+  path: string,
+  data: unknown,
+  extraHeaders: Record<string, string> = {},
+) {
+  const response = await request.put(path, {
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}`, ...extraHeaders },
+    data,
+  });
   expect(response.status(), `${path}: ${await response.text()}`).toBe(200);
   return response.json();
 }
@@ -159,12 +179,17 @@ test('目視用のデータを投入する', async ({ request }) => {
       body: article.body,
       ...(article.cover ? { cover_image_url: cover } : {}),
     });
-    await put(request, token, `/api/articles/${created.id}/publication`, {
-      // 作成の応答は版を返さない。作成直後の版は 0
-      version: 0,
-      published: true,
-      publish_from: new Date(Date.now() - (index + 1) * 86_400_000).toISOString(),
-    });
+    // 作成の応答は版を返さない。作成直後の版は 0
+    await put(
+      request,
+      token,
+      `/api/articles/${created.id}/publication`,
+      {
+        published: true,
+        publish_from: new Date(Date.now() - (index + 1) * 86_400_000).toISOString(),
+      },
+      ifMatch(0),
+    );
   }
 
   for (const [index, review] of REVIEWS.entries()) {
@@ -179,22 +204,35 @@ test('目視用のデータを投入する', async ({ request }) => {
     ).review;
     const base = `/api/reviews/${received.id}`;
     const approved = (
-      await post(request, token, `${base}/decisions`, { version: received.version, decision: 'APPROVE', reason: '内容を確認', dedupe_key: `${key}-approve` }, 200)
+      await post(
+        request,
+        token,
+        `${base}/decisions`,
+        { decision: 'APPROVE', reason: '内容を確認', dedupe_key: `${key}-approve` },
+        200,
+        ifMatch(received.version),
+      )
     ).review;
     const permitted = (
       await post(
         request,
         token,
         `${base}/permissions`,
-        { version: approved.version, basis_type: 'WRITTEN', granted_at: new Date().toISOString(), evidence_note: '書面で掲載を確認', dedupe_key: `${key}-grant` },
+        { basis_type: 'WRITTEN', granted_at: new Date().toISOString(), evidence_note: '書面で掲載を確認', dedupe_key: `${key}-grant` },
         201,
+        ifMatch(approved.version),
       )
     ).review;
-    await put(request, token, `${base}/publication`, {
-      version: permitted.version,
-      published: true,
-      publish_from: new Date(Date.now() - 60_000).toISOString(),
-      dedupe_key: `${key}-publish`,
-    });
+    await put(
+      request,
+      token,
+      `${base}/publication`,
+      {
+        published: true,
+        publish_from: new Date(Date.now() - 60_000).toISOString(),
+        dedupe_key: `${key}-publish`,
+      },
+      ifMatch(permitted.version),
+    );
   }
 });

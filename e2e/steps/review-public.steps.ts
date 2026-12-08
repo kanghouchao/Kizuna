@@ -1,6 +1,6 @@
 import { expect, type APIRequestContext } from '@playwright/test';
 import { createBdd } from 'playwright-bdd';
-import { ADMIN_PASSWORD, STORE_HEADERS, createPermissionRole, authorizedStoreIds, createStaffFixture, loginUser } from './store-api';
+import { ADMIN_PASSWORD, STORE_HEADERS, createPermissionRole, authorizedStoreIds, createStaffFixture, ifMatch, loginUser } from './store-api';
 
 const { Given, When, Then, After } = createBdd();
 let token = '';
@@ -17,7 +17,7 @@ async function publicBodies(request: APIRequestContext): Promise<string[]> {
 }
 
 async function change(request: APIRequestContext, path: string, data: Record<string, unknown>, expected = 200) {
-  const response = await request.post(`/api/reviews/${reviewId}/${path}`, { headers: headers(), data: { version, ...data } });
+  const response = await request.post(`/api/reviews/${reviewId}/${path}`, { headers: { ...headers(), ...ifMatch(version) }, data });
   expect(response.status(), await response.text()).toBe(expected);
   version = (await response.json()).review.version;
 }
@@ -47,8 +47,8 @@ Given('口コミを受付し内部承認と公開許可を記録している', a
 
 When('口コミを公開に設定する', async ({ request }) => {
   const response = await request.put(`/api/reviews/${reviewId}/publication`, {
-    headers: headers(),
-    data: { version, published: true, publish_from: new Date(Date.now() - 60_000).toISOString(), dedupe_key: `public-publish-${suffix}` },
+    headers: { ...headers(), ...ifMatch(version) },
+    data: { published: true, publish_from: new Date(Date.now() - 60_000).toISOString(), dedupe_key: `public-publish-${suffix}` },
   });
   expect(response.status(), await response.text()).toBe(200);
   const result = await response.json();
@@ -92,7 +92,7 @@ Then('口コミページから口コミが消える', async ({ page }) => {
 After(async ({ request }) => {
   if (reviewId && token) {
     await request
-      .post(`/api/reviews/${reviewId}/withdrawals`, { headers: headers(), data: { version, reason: 'E2E の後片付け', dedupe_key: `public-cleanup-${suffix}` } })
+      .post(`/api/reviews/${reviewId}/withdrawals`, { headers: { ...headers(), ...ifMatch(version) }, data: { reason: 'E2E の後片付け', dedupe_key: `public-cleanup-${suffix}` } })
       .catch(() => {});
   }
   token = '';

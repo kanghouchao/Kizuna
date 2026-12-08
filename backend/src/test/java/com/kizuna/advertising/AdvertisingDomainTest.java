@@ -7,7 +7,7 @@ import com.kizuna.advertising.application.AdvertisingInput;
 import com.kizuna.advertising.domain.AdvertisingCategory;
 import com.kizuna.advertising.domain.AdvertisingCost;
 import com.kizuna.advertising.domain.AdvertisingValues;
-import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -62,7 +62,7 @@ class AdvertisingDomainTest {
             .build();
     ReflectionTestUtils.setField(c, "version", 2L);
     c.requireVersion(2);
-    assertThatThrownBy(() -> c.requireVersion(1)).isInstanceOf(ConflictException.class);
+    assertThatThrownBy(() -> c.requireVersion(1)).isInstanceOf(PreconditionFailedException.class);
     c.replace(new AdvertisingValues(AdvertisingCategory.RECRUITMENT, "採用", null, null, 0, 200));
     c.delete();
     assertThat(c.isDeleted()).isTrue();

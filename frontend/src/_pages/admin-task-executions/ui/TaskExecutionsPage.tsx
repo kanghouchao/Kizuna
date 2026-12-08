@@ -3,7 +3,7 @@
 import { useId, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { taskExecutionApi, ExecutionSummary } from '@/entities/task-execution';
-import { createUuid, useListPage, useResource, useWrite } from '@/shared/lib';
+import { createUuid, useListPage, useResource, useVersionedWrite, useWrite } from '@/shared/lib';
 import { TriangleAlertIcon } from 'lucide-react';
 import {
   Badge,
@@ -65,11 +65,11 @@ function time(value: string | null) {
 function ExecutionDetail({ id, onChanged }: { id: number; onChanged: (id: number) => void }) {
   const detail = useResource(() => taskExecutionApi.get(id), [id]);
   const form = useForm<{ reason: string }>({ defaultValues: { reason: '' } });
-  const { busy, write } = useWrite();
-  const mutate = (kind: 'retry' | 'interrupt', reason: string) =>
-    write(
+  const { busy, conflict, write, reload } = useVersionedWrite(detail.reload);
+  const mutate = async (kind: 'retry' | 'interrupt', version: number, reason: string) => {
+    const outcome = await write(
       async () => {
-        const result = await taskExecutionApi[kind](id, reason);
+        const result = await taskExecutionApi[kind](id, version, reason);
         // 履歴は詳細の外にある。反映は詳細を閉じると呼ばれないので、応答の直後に取り直す
         onChanged(result.execution.id);
         return result;
@@ -83,14 +83,12 @@ function ExecutionDetail({ id, onChanged }: { id: number; onChanged: (id: number
         },
       }
     );
-  if (detail.isLoading) return <p>読み込み中...</p>;
+    // 取り直しの間も詳細と理由の入力は描いたまま（読み込み中の表示は初回だけ）なので、入力を失わずにすぐ取り直せる
+    if (outcome === 'conflict') await reload();
+  };
+  if (detail.isLoading && !detail.data) return <p>読み込み中...</p>;
   if (detail.failure || !detail.data)
-    return (
-      <RegionError
-        message="実行の詳細を取得できませんでした"
-        onRetry={() => void detail.reload()}
-      />
-    );
+    return <RegionError message="実行の詳細を取得できませんでした" onRetry={() => void reload()} />;
   const data = detail.data;
   const row = data.execution;
   return (
@@ -124,7 +122,7 @@ function ExecutionDetail({ id, onChanged }: { id: number; onChanged: (id: number
           {data.reason}
         </KeyValueRow>
       </KeyValueList>
-      <Button variant="outline" disabled={busy} onClick={() => void detail.reload()}>
+      <Button variant="outline" disabled={busy} onClick={() => void reload()}>
         最新の状態を取得
       </Button>
       {row.id === id && row.status !== 'SUCCEEDED' && (
@@ -133,7 +131,7 @@ function ExecutionDetail({ id, onChanged }: { id: number; onChanged: (id: number
             noValidate
             className="space-y-6"
             onSubmit={form.handleSubmit(values =>
-              mutate(row.status === 'RUNNING' ? 'interrupt' : 'retry', values.reason)
+              mutate(row.status === 'RUNNING' ? 'interrupt' : 'retry', row.version, values.reason)
             )}
           >
             <FormField
@@ -159,7 +157,7 @@ function ExecutionDetail({ id, onChanged }: { id: number; onChanged: (id: number
                 実際に動いている処理は中断できません。開始から所定の猶予が経過し、処理が動いていない場合だけ中断として記録できます。
               </p>
             )}
-            <Button type="submit" variant="outline" disabled={busy}>
+            <Button type="submit" variant="outline" disabled={busy || conflict}>
               {busy ? '処理中...' : row.status === 'RUNNING' ? '中断を確認して記録' : '再試行する'}
             </Button>
           </form>
