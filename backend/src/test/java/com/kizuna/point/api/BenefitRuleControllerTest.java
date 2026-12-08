@@ -24,6 +24,7 @@ import com.kizuna.point.domain.BenefitRuleRepeatPolicy;
 import com.kizuna.point.domain.BenefitRuleStoreScopeType;
 import com.kizuna.point.domain.BenefitRuleType;
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
 import com.kizuna.shared.storescope.StoreScopeHolder;
@@ -268,6 +269,34 @@ class BenefitRuleControllerTest {
                 .with(jwtUser(ACTOR_ID, "PERM_BENEFIT_MANAGE")))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.error").value("廃止済みの規則です"));
+  }
+
+  @Test
+  @DisplayName("有効な規則と同じ名前の作成・更新は 409 で、details に name を載せること")
+  void duplicateNameIsConflictNamingTheField() throws Exception {
+    String message = "この規則名は有効な特典規則で既に使われています";
+    when(benefitRuleService.create(any(), any(), anyLong()))
+        .thenThrow(new DuplicateValueException("name", message));
+    when(benefitRuleService.update(eq(1L), eq(3L), any(), anyLong()))
+        .thenThrow(new DuplicateValueException("name", message));
+
+    mockMvc
+        .perform(
+            post("/benefit-rules")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(VISIT_RULE_BODY)
+                .with(jwtUser(ACTOR_ID, "PERM_BENEFIT_MANAGE")))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.details.name").value(message));
+    mockMvc
+        .perform(
+            put("/benefit-rules/1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(UPDATE_BODY)
+                .header("If-Match", "\"3\"")
+                .with(jwtUser(ACTOR_ID, "PERM_BENEFIT_MANAGE")))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.details.name").value(message));
   }
 
   @Test

@@ -358,8 +358,9 @@ class ApplicantAnonymizationIntegrationTest {
   private long service(long... stores) {
     long id =
         jdbc.queryForObject(
-            "insert into t_users(display_name,user_type) values ('匿名化処理','SERVICE') returning id",
-            Long.class);
+            "insert into t_users(display_name,user_type) values (?,'SERVICE') returning id",
+            Long.class,
+            "匿名化処理-" + UUID.randomUUID());
     jdbc.update(
         "insert into t_user_roles(user_id,role_id) values (?,?),(?,?)",
         id,

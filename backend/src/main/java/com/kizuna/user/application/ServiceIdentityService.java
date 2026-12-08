@@ -1,6 +1,7 @@
 package com.kizuna.user.application;
 
 import com.kizuna.shared.exception.DbConstraint;
+import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
@@ -237,13 +238,15 @@ public class ServiceIdentityService {
   }
 
   /**
-   * 保存時の整合性違反を制約名で分類する。店舗 FK 違反（存在しない店舗 id）は店舗エラー、ロール FK 違反（requireCustomRoles 通過後の並行ロール削除）は
-   * ロール不存在エラーへ変換する（いずれも 400）。それ以外の整合性違反は実装欠陥であり、握りつぶさず全域ハンドラの分類に委ねる。
+   * 保存時の整合性違反を制約名で分類する。表示名の重複は逐次の再送でも並行する競合でも一意索引が判定し、display_name 欄の重複へ写す。店舗 FK 違反（存在しない店舗
+   * id）は店舗エラー、ロール FK 違反（requireCustomRoles 通過後の並行ロール削除）はロール不存在エラーへ変換する。それ以外は実装欠陥であり、全域ハンドラの分類に委ねる。
    */
   private User save(User user) {
     return IntegrityViolations.translateOnFailure(
         () -> repository.saveAndFlush(user),
         Map.of(
+            DbConstraint.UQ_T_USERS_SERVICE_DISPLAY_NAME,
+            () -> new DuplicateValueException("display_name", "この用途名は既に使われています"),
             DbConstraint.FK_T_USER_STORES_STORE,
             () -> new InvalidStoreScopeException("指定された店舗が存在しません"),
             DbConstraint.FK_T_USER_ROLES_ROLE,

@@ -146,6 +146,32 @@ describe('サービスID追加ページ', () => {
     expect(screen.getByLabelText('用途名')).toHaveValue('夜間失効');
   });
 
+  it('用途名の重複（409）はその欄に出し、入力を残して送り直させる', async () => {
+    const DUPLICATE = 'この用途名は既に使われています';
+    mockedApi.create.mockRejectedValueOnce({
+      response: { status: 409, data: { error: DUPLICATE, details: { display_name: DUPLICATE } } },
+    });
+    render(<ServiceIdentityCreatePage />);
+    const name = screen.getByLabelText('用途名');
+    fireEvent.change(name, { target: { value: '夜間失効' } });
+    fireEvent.click(await screen.findByRole('checkbox', { name: '失効バッチ' }));
+    fireEvent.click(screen.getByRole('button', { name: '追加する' }));
+
+    await waitFor(() => expect(name).toHaveAccessibleDescription(DUPLICATE));
+    expect(name).toHaveAttribute('aria-invalid', 'true');
+    expect(name).toHaveValue('夜間失効');
+    await waitFor(() => expect(screen.getByRole('button', { name: '追加する' })).toBeEnabled());
+    expect(mockedNotify.error).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
+
+    fireEvent.change(name, { target: { value: '夜間失効 2' } });
+    fireEvent.click(screen.getByRole('button', { name: '追加する' }));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/admin/service-identities'));
+    expect(mockedApi.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ display_name: '夜間失効 2' })
+    );
+  });
+
   it('付与できるロールが無ければロール管理での作成を案内し、ROLE_MANAGE が無ければリンクを出さない', async () => {
     mockedApi.grantableRoles.mockResolvedValue([]);
     render(<ServiceIdentityCreatePage />);

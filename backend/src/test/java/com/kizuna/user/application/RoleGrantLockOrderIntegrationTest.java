@@ -155,7 +155,9 @@ class RoleGrantLockOrderIntegrationTest {
             .id();
       }
       case SERVICE_CREATE -> {
-        var command = new ServiceIdentityCommand.Create("付与検証", Set.of(granted), Set.of());
+        var command =
+            new ServiceIdentityCommand.Create(
+                "付与検証-" + UUID.randomUUID(), Set.of(granted), Set.of());
         yield context.getBean(ServiceIdentityService.class).create(actorId, command).id();
       }
       case SERVICE_UPDATE -> {
@@ -239,7 +241,11 @@ class RoleGrantLockOrderIntegrationTest {
     return transaction.execute(
         status ->
             users.saveAndFlush(
-                builder.displayName("付与検証").enabled(true).roleIds(Set.of(roleId)).build()));
+                builder
+                    .displayName("付与検証-" + UUID.randomUUID())
+                    .enabled(true)
+                    .roleIds(Set.of(roleId))
+                    .build()));
   }
 
   @Configuration

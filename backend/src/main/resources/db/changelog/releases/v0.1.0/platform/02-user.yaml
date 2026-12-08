@@ -107,6 +107,12 @@ databaseChangeLog:
             sql: >-
               CREATE UNIQUE INDEX uq_t_users_line_user_id
               ON t_users (line_user_id) WHERE withdrawn_at IS NULL
+        # サービス ID は表示名（用途名）のほかに見分ける手掛かりを持たず、削除もできない。再送で同じ主体が
+        # 2 つできると監査で区別できないので、サービス ID の行の間でだけ表示名を一意にする。
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX uq_t_users_service_display_name
+              ON t_users (display_name) WHERE user_type = 'SERVICE'
         - createTable:
             tableName: t_user_stores
             remarks: 授権店舗集合（明示した店舗だけ。行が無ければどの店舗も授権しない）

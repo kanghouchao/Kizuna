@@ -29,6 +29,7 @@ import java.util.UUID;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
@@ -91,6 +92,12 @@ class BenefitConfigAuditIntegrationTest {
                     .getId());
     jdbc.execute(
         "alter table t_audit_events add constraint fk_test_audit_actor foreign key(actor_id) references t_users(id)");
+  }
+
+  /** 有効な規則の名前は一意なので、前のテストが残した同名の規則を消す。 */
+  @BeforeEach
+  void clearRules() {
+    jdbc.update("delete from t_benefit_rules");
   }
 
   @AfterAll
