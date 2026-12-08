@@ -18,6 +18,7 @@ import {
   CardHeader,
   CardTitle,
   Form,
+  FormControl,
   FormField,
   FormItem,
   FormMessage,
@@ -174,15 +175,17 @@ export function GrantForm<T extends GrantFormValues>({
                   name="store_ids"
                   render={({ field }) => (
                     <FormItem>
-                      <StoreSetPicker
-                        label={storeLabel}
-                        stores={storeCatalog}
-                        isLoading={stores === null && !storesFailed}
-                        failed={storesFailed}
-                        onReload={reloadStores}
-                        storeIds={field.value}
-                        onChange={field.onChange}
-                      />
+                      <FormControl>
+                        <StoreSetPicker
+                          label={storeLabel}
+                          stores={storeCatalog}
+                          isLoading={stores === null && !storesFailed}
+                          failed={storesFailed}
+                          onReload={reloadStores}
+                          storeIds={field.value}
+                          onChange={field.onChange}
+                        />
+                      </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}

@@ -193,7 +193,9 @@ describe('従業員追加ページ', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: '店長' }));
     fireEvent.click(screen.getByRole('button', { name: '追加する' }));
 
-    expect(await screen.findByText(REJECTED)).toBeInTheDocument();
+    const stores = screen.getByRole('group', { name: '担当店舗' });
+    await waitFor(() => expect(stores).toHaveAccessibleDescription(REJECTED));
+    expect(stores).toHaveAttribute('aria-invalid', 'true');
     expect(mockedNotify.error).not.toHaveBeenCalled();
     expect(mockPush).not.toHaveBeenCalled();
   });

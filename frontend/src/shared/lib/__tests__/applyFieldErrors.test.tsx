@@ -101,6 +101,40 @@ describe('applyFieldErrors', () => {
     expect(screen.getByLabelText('名前')).toHaveFocus();
   });
 
+  it('欄の無い親の項目名は、先に出した子の欄の誤りを消さず、以後の送信も止めない', async () => {
+    const { form, apply, onValid } = setup();
+
+    expect(apply(rejected(409, { 'nested.code': 'コードが重複しています', nested: '重複' }))).toBe(
+      false
+    );
+
+    expect(screen.getByText('コードが重複しています')).toBeVisible();
+    expect(form().getFieldState('nested').error).not.toHaveProperty('message');
+    await act(async () => {
+      await form().handleSubmit(onValid)();
+    });
+    expect(onValid).toHaveBeenCalledTimes(1);
+  });
+
+  it('欄の無い親の項目名は、応答の前から子の欄にあった誤りも消さない', () => {
+    const { form, apply } = setup();
+    act(() => form().setError('nested.code', { type: 'validate', message: '入力の誤り' }));
+
+    expect(apply(rejected(409, { nested: '重複' }))).toBe(false);
+
+    expect(screen.getByText('入力の誤り')).toBeVisible();
+  });
+
+  it('文字列でない details の値は出せなかったものとし、他の欄に出せても false を返す', () => {
+    const { apply } = setup();
+
+    expect(apply(rejected(400, { name: '名前の誤り', 'nested.code': { reason: '誤り' } }))).toBe(
+      false
+    );
+
+    expect(screen.getByText('名前の誤り')).toBeVisible();
+  });
+
   it('複数の欄に出しても、フォーカスは先頭の欄に置く', () => {
     const { apply } = setup();
 

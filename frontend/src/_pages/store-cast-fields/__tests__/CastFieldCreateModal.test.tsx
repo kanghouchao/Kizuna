@@ -178,4 +178,21 @@ describe('カスタムフィールド定義の新規作成モーダルの送信�
       expect.objectContaining({ key: 'blood_group' })
     );
   });
+  it('公開区分を名指した誤り（400）は公開の欄に結び付けて出し、案内に頼らないこと', async () => {
+    const REJECTED = '公開区分を指定してください';
+    mockedApi.create.mockRejectedValueOnce({
+      response: { status: 400, data: { error: REJECTED, details: { is_public: REJECTED } } },
+    });
+    render(<CastFieldCreateModal open onClose={jest.fn()} onCreated={jest.fn()} />);
+
+    fireEvent.change(screen.getByLabelText('key'), { target: { value: 'blood_type' } });
+    fireEvent.change(screen.getByLabelText('label'), { target: { value: '血液型' } });
+    fireEvent.click(screen.getByRole('button', { name: '追加する' }));
+
+    const isPublic = screen.getByLabelText('公開する(公開詳細ページに表示)');
+    await waitFor(() => expect(isPublic).toHaveAccessibleDescription(REJECTED));
+    expect(isPublic).toHaveAttribute('aria-invalid', 'true');
+    expect(await screen.findByRole('button', { name: '追加する' })).toBeEnabled();
+    expect(notify.error).not.toHaveBeenCalled();
+  });
 });

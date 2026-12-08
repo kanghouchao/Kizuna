@@ -91,13 +91,34 @@ export function applyFieldErrors(error: unknown, form: FieldErrorTarget): boolea
   let landed = false;
   let missed = false;
   for (const [path, message] of Object.entries(details)) {
-    if (typeof message !== 'string') continue;
+    if (typeof message !== 'string') {
+      missed = true;
+      continue;
+    }
     form.setError(path, { type: 'server', message }, { shouldFocus: !landed });
-    if (form.getFieldState(path).error?.ref) landed = true;
+    const error = form.getFieldState(path).error;
+    if (error?.ref) landed = true;
     else {
+      // clearErrors は path の下の誤りごと消すので、子の欄の誤りは張り直す
       form.clearErrors(path);
+      restoreChildErrors(form, path, error);
       missed = true;
     }
   }
   return landed && !missed;
+}
+
+const OWN_KEYS = new Set(['type', 'message', 'types', 'ref']);
+
+function restoreChildErrors(form: FieldErrorTarget, path: string, tree: unknown) {
+  if (!tree || typeof tree !== 'object') return;
+  for (const [key, child] of Object.entries(tree)) {
+    if (OWN_KEYS.has(key) || !child || typeof child !== 'object') continue;
+    const childPath = `${path}.${key}`;
+    if ('type' in child) {
+      const { type, message, types } = child as ErrorOption;
+      form.setError(childPath, { type, message, types });
+    }
+    restoreChildErrors(form, childPath, child);
+  }
 }

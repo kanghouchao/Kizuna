@@ -60,8 +60,9 @@ export function MediumNameModal({
     <Dialog
       open={open}
       onOpenChange={next => {
-        // 送信中は閉じさせない。閉じると欄が外れ、応答の誤りを出した欄がどこにも見えなくなる
-        if (!next && !busy) onClose();
+        // 送信中は閉じさせない。閉じると欄が外れ、応答の誤りを出した欄がどこにも見えなくなる。
+        // 削除済みの案内は欄を持たないので、送信中でも閉じてよい
+        if (!next && (gone || !busy)) onClose();
       }}
     >
       <Form {...form}>
