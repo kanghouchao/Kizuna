@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AdminMemberDetail, adminMemberApi } from '@/entities/member';
 import { useMe } from '@/entities/user';
 import type { PermissionCode } from '@/entities/user';
@@ -37,6 +37,7 @@ const meWith = (permissions: PermissionCode[]) =>
 
 const detail = (override: Partial<AdminMemberDetail>): AdminMemberDetail => ({
   id: 7,
+  version: 4,
   member_code: '123456789012',
   display_name: '会員 花子',
   email: 'hanako@example.com',
@@ -171,7 +172,7 @@ it('MEMBER_WITHDRAW を持つ職員は理由を入力し「退会」と打って
   fireEvent.click(screen.getByRole('button', { name: '退会させる' }));
 
   await waitFor(() =>
-    expect(api.withdraw).toHaveBeenCalledWith(7, { reason: '本人からの電話依頼' })
+    expect(api.withdraw).toHaveBeenCalledWith(7, { reason: '本人からの電話依頼' }, 4)
   );
   await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
   expect(notify.success).toHaveBeenCalledWith('会員を退会させました');
@@ -203,26 +204,77 @@ const fillWithdrawal = async (reason: string) => {
   await waitFor(() => expect(screen.getByRole('button', { name: '退会させる' })).toBeEnabled());
 };
 
-it('退会の 409 は既に退会済みと案内し、ダイアログを閉じて詳細を取り直す', async () => {
+it('版の競合では入力を残して退会を止め、案内から読み込むと新しい版で送り直せる', async () => {
   meWith(['MEMBER_WITHDRAW']);
-  api.withdraw.mockRejectedValue({
-    response: { status: 409, data: { error: 'この会員は既に退会しています' } },
-  });
+  api.withdraw
+    .mockRejectedValueOnce({ response: { status: 412, data: {} } })
+    .mockResolvedValueOnce(undefined);
   render(<AdminMemberDetailPage />);
   await screen.findByText('会員 花子');
   await fillWithdrawal('本人からの電話依頼');
 
   fireEvent.click(screen.getByRole('button', { name: '退会させる' }));
 
-  await waitFor(() =>
-    expect(notify.warning).toHaveBeenCalledWith(
-      'この会員は既に退会しています。最新の内容を確認してください'
-    )
-  );
-  await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
-  await waitFor(() => expect(screen.queryByLabelText('退会理由')).not.toBeInTheDocument());
+  const notice = await screen.findByText(/他の操作で更新されたため、操作を止めています/);
+  expect(notify.warning).toHaveBeenCalled();
   expect(notify.error).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('退会理由')).toHaveValue('本人からの電話依頼');
+  expect(screen.getByRole('button', { name: '退会させる' })).toBeDisabled();
+
+  api.get.mockResolvedValue(detail({ version: 5, rank: 'GOLD' }));
+  fireEvent.click(
+    within(notice.closest('[role="alert"]') as HTMLElement).getByRole('button', {
+      name: '入力を破棄して最新の内容を読み込む',
+    })
+  );
+  await waitFor(() => expect(screen.getByRole('button', { name: '退会させる' })).toBeEnabled());
+  expect(screen.queryByText(/他の操作で更新されたため/)).not.toBeInTheDocument();
+  expect(screen.getByLabelText('退会理由')).toHaveValue('本人からの電話依頼');
+
+  fireEvent.click(screen.getByRole('button', { name: '退会させる' }));
+  await waitFor(() =>
+    expect(api.withdraw).toHaveBeenLastCalledWith(7, { reason: '本人からの電話依頼' }, 5)
+  );
+  await waitFor(() => expect(notify.success).toHaveBeenCalledWith('会員を退会させました'));
 });
+
+it.each([412, 409])(
+  '%i の後に読み込んだ会員が退会済みなら、ダイアログを閉じて退会情報を見せる',
+  async status => {
+    meWith(['MEMBER_WITHDRAW']);
+    api.withdraw.mockRejectedValue({
+      response: { status, data: { error: 'この会員は既に退会しています' } },
+    });
+    render(<AdminMemberDetailPage />);
+    await screen.findByText('会員 花子');
+    await fillWithdrawal('本人からの電話依頼');
+
+    fireEvent.click(screen.getByRole('button', { name: '退会させる' }));
+
+    await waitFor(() =>
+      expect(notify.warning).toHaveBeenCalledWith('この会員は既に退会しています')
+    );
+    api.get.mockResolvedValue(
+      detail({
+        version: 5,
+        withdrawal: {
+          withdrawn_at: '2026-10-20T10:00:00+09:00',
+          reason: '別の職員の受付',
+          by_self: false,
+          withdrawn_by_name: '職員 次郎',
+        },
+      })
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: '入力を破棄して最新の内容を読み込む' })
+    );
+
+    await waitFor(() => expect(screen.queryByLabelText('退会理由')).not.toBeInTheDocument());
+    expect(screen.getByText('別の職員の受付')).toBeInTheDocument();
+    expect(api.withdraw).toHaveBeenCalledTimes(1);
+    expect(notify.error).not.toHaveBeenCalled();
+  }
+);
 
 it('退会の 423 はサーバの文言を出し、ダイアログを閉じず入力を残して、もう一度押せる', async () => {
   meWith(['MEMBER_WITHDRAW']);
@@ -253,7 +305,7 @@ it('退会の 423 はサーバの文言を出し、ダイアログを閉じず�
 
   fireEvent.click(screen.getByRole('button', { name: '退会させる' }));
   await waitFor(() => expect(api.withdraw).toHaveBeenCalledTimes(2));
-  expect(api.withdraw).toHaveBeenLastCalledWith(7, { reason: '本人からの電話依頼' });
+  expect(api.withdraw).toHaveBeenLastCalledWith(7, { reason: '本人からの電話依頼' }, 4);
   await waitFor(() => expect(notify.success).toHaveBeenCalledWith('会員を退会させました'));
 });
 

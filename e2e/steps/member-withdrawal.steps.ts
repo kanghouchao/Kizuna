@@ -7,7 +7,9 @@ import {
   deleteCustomer,
   linkMemberToCustomer,
   loginAsStoreAdmin,
+  ifMatch,
   loginUser,
+  ownMemberVersion,
   registerMember,
   STORE_HEADERS,
   openLoginForm,
@@ -40,8 +42,9 @@ async function memberPoints(request: APIRequestContext, token: string) {
 }
 
 async function withdrawViaApi(request: APIRequestContext, token: string) {
+  const version = await ownMemberVersion(request, token);
   const res = await request.post("/api/me/member/withdrawal", {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${token}`, ...ifMatch(version) },
     data: { reason: "e2e の退会検証" },
   });
   expect(res.status(), await res.text()).toBe(204);

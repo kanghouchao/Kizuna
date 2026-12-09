@@ -212,6 +212,18 @@ class MemberDirectoryServiceTest {
   }
 
   @Test
+  @DisplayName("照会は会員行の版を返す（代行退会の If-Match に送る値）")
+  void profileCarriesMemberVersion() {
+    Member member = member();
+    ReflectionTestUtils.setField(member, "version", 6L);
+    when(memberRepository.findById(7L)).thenReturn(Optional.of(member));
+    when(userRepository.findById(10L)).thenReturn(Optional.of(user(10L, "会員 花子")));
+    when(memberRankHistoryRepository.findByMemberIdOrderByIdAsc(7L)).thenReturn(List.of());
+
+    assertThat(service.findProfile(7L).orElseThrow().version()).isEqualTo(6L);
+  }
+
+  @Test
   @DisplayName("存在しない会員は空")
   void missingMemberIsEmpty() {
     when(memberRepository.findById(99L)).thenReturn(Optional.empty());
@@ -221,6 +233,7 @@ class MemberDirectoryServiceTest {
   private static Member member() {
     Member member = Member.builder().memberCode("123456789012").userId(10L).build();
     member.setId(7L);
+    ReflectionTestUtils.setField(member, "version", 0L);
     return member;
   }
 

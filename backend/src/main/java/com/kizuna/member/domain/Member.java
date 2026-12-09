@@ -1,5 +1,6 @@
 package com.kizuna.member.domain;
 
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -59,6 +60,13 @@ public class Member extends BaseEntity {
     this.memberCode = memberCode;
     this.userId = userId;
     this.rank = MemberRank.BRONZE;
+  }
+
+  /** 操作者が読んだ会員行の版との照合。退会は取り消せないので、読んだ後に変わった会員を確かめずに終端させない。 */
+  public void requireVersion(long expected) {
+    if (!getVersion().equals(expected)) {
+      throw new PreconditionFailedException("会員が他の操作で更新されています。最新の状態を取得してやり直してください");
+    }
   }
 
   /**

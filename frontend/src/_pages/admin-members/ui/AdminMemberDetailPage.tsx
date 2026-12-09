@@ -55,7 +55,8 @@ function MemberDetail({ id }: { id: number }) {
   const canWithdraw = hasPermission(useMe().me, 'MEMBER_WITHDRAW');
   const [withdrawalOpen, setWithdrawalOpen] = useState(false);
 
-  if (member.isLoading) return <p role="status">読み込み中...</p>;
+  // 取り直しの間も詳細とダイアログを残す。消すと、競合から読み込み直す間に退会理由の入力が失われる
+  if (member.isLoading && !member.data) return <p role="status">読み込み中...</p>;
   if (member.failure === 'notFound')
     return <RegionError message="会員が見つかりません" fallback={BACK} />;
   if (member.failure)
@@ -95,11 +96,12 @@ function MemberDetail({ id }: { id: number }) {
 
       {canWithdraw && (
         <StaffWithdrawalDialog
-          open={withdrawalOpen}
+          open={withdrawalOpen && !withdrawn}
           memberId={id}
+          version={data.version}
           memberLabel={`${data.display_name ?? ''}（${data.member_code ?? ''}）`}
           onClose={() => setWithdrawalOpen(false)}
-          onWithdrawn={() => void member.reload()}
+          onReload={member.reload}
         />
       )}
     </div>

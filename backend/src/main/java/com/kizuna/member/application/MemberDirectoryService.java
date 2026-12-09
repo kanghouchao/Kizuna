@@ -54,6 +54,7 @@ public class MemberDirectoryService {
    */
   public record MemberProfile(
       long id,
+      long version,
       String memberCode,
       long userId,
       String displayName,
@@ -124,6 +125,7 @@ public class MemberDirectoryService {
             .toList();
     return new MemberProfile(
         member.getId(),
+        member.getVersion(),
         member.getMemberCode(),
         user.getId(),
         user.getDisplayName(),

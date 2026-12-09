@@ -43,23 +43,31 @@ public class MemberWithdrawal {
 
   /**
    * 本人による退会。対象は検証済みトークンの利用者 ID で固定する（電子メールは退会で後継へ移りうる）。会員行を先に押さえて
-   * 二重退会（409）と並行する帰属の物化を直列化し、利用者を停止して退会済みにする。
+   * 版の照合（412）・二重退会（409）と並行する帰属の物化を直列化し、利用者を停止して退会済みにする。
    *
    * <p>ここで載るのは FOR NO KEY UPDATE で、仕訳や関連の挿入が会員行へ置く KEY SHARE は止めない。それらを止める FOR UPDATE は、続く退会消去が
    * {@code MemberRepository#lockIdForBalanceConfirmation} で載せる。
    */
-  public WithdrawnMember withdrawSelf(long userId, String reason) {
+  public WithdrawnMember withdrawSelf(long userId, long version, String reason) {
     Optional<Member> member = memberRepository.findByUserIdForUpdate(userId);
     User user =
         userRepository
             .findByIdForUpdate(userId)
             .orElseThrow(() -> new StaleSessionException("認証セッションの主体が存在しません"));
     return applyWithdrawal(
-        member.orElseThrow(() -> new StaleSessionException("会員情報が存在しません")), user, userId, reason);
+        member.orElseThrow(() -> new StaleSessionException("会員情報が存在しません")),
+        user,
+        version,
+        userId,
+        reason);
   }
 
-  /** 職員による代行退会。対象は会員 ID で名指しし、操作者は職員の利用者 ID で記録する。効果と直列化は本人退会と同じで、 存在しない会員は 404、退会済みは 409。 */
-  public WithdrawnMember withdrawByStaff(long memberId, long actorUserId, String reason) {
+  /**
+   * 職員による代行退会。対象は会員 ID で名指しし、操作者は職員の利用者 ID で記録する。効果と直列化は本人退会と同じで、 存在しない会員は 404、版の食い違いは 412、退会済みは
+   * 409。
+   */
+  public WithdrawnMember withdrawByStaff(
+      long memberId, long version, long actorUserId, String reason) {
     Member member =
         memberRepository
             .findByIdForUpdate(memberId)
@@ -68,11 +76,12 @@ public class MemberWithdrawal {
         userRepository
             .findByIdForUpdate(member.getUserId())
             .orElseThrow(() -> new NotFoundException("会員の利用者が見つかりません"));
-    return applyWithdrawal(member, user, actorUserId, reason);
+    return applyWithdrawal(member, user, version, actorUserId, reason);
   }
 
   private WithdrawnMember applyWithdrawal(
-      Member member, User user, long actorUserId, String reason) {
+      Member member, User user, long version, long actorUserId, String reason) {
+    member.requireVersion(version);
     OffsetDateTime now = Timestamps.now();
     long versionBefore = member.getVersion();
     boolean enabledBefore = user.getEnabled();

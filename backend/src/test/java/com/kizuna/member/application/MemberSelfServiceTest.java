@@ -18,6 +18,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class MemberSelfServiceTest {
@@ -45,13 +46,25 @@ class MemberSelfServiceTest {
   @DisplayName("home は本人の会員コードと表示名を返す")
   void homeReturnsOwnMemberCodeAndDisplayName() {
     Mockito.when(userRepository.findById(10L)).thenReturn(Optional.of(memberUser(10L)));
-    Mockito.when(memberRepository.findByUserId(10L))
-        .thenReturn(Optional.of(Member.builder().memberCode("123456789012").userId(10L).build()));
+    Member member = Member.builder().memberCode("123456789012").userId(10L).build();
+    ReflectionTestUtils.setField(member, "version", 0L);
+    Mockito.when(memberRepository.findByUserId(10L)).thenReturn(Optional.of(member));
 
     MemberHome response = service.home(10L);
 
     assertThat(response.memberCode()).isEqualTo("123456789012");
     assertThat(response.displayName()).isEqualTo("会員 花子");
+  }
+
+  @Test
+  @DisplayName("home は本人退会の If-Match に送る会員行の版を返す")
+  void homeCarriesMemberVersion() {
+    Member member = Member.builder().memberCode("123456789012").userId(10L).build();
+    ReflectionTestUtils.setField(member, "version", 6L);
+    Mockito.when(userRepository.findById(10L)).thenReturn(Optional.of(memberUser(10L)));
+    Mockito.when(memberRepository.findByUserId(10L)).thenReturn(Optional.of(member));
+
+    assertThat(service.home(10L).version()).isEqualTo(6L);
   }
 
   @Test
