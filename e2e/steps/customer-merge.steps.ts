@@ -18,7 +18,7 @@ Given('統合の比較用に長い注意事項と同値連絡先を持つ二顧�
   mergedId = await createCustomer(request, token, `${marker}乙${longName}`);
   for (const id of [survivingId, mergedId]) {
     const contactId = await addCustomerContact(request, token, id, 'EMAIL', `${marker}@example.com`);
-    await preferCustomerContact(request, token, id, 'EMAIL', contactId);
+    await preferCustomerContact(request, token, id, contactId);
     await updateCustomer(request, token, id, { ng_content: '連絡前に在宅状況を確認してください。'.repeat(20) });
   }
   await loginViaUiAndEnterStore(page);

@@ -2,6 +2,8 @@
 export interface CustomerResponse {
   preferred_contacts: ContactSummary[];
   id?: string;
+  /** 更新・削除の If-Match に送る版。旧 ID で取得した応答では統合先の行の版 */
+  version: number;
   name?: string;
   address?: string;
   building_name?: string;
@@ -31,6 +33,8 @@ export interface CustomerSummaryResponse {
   matched_contacts: ContactSummary[];
   preferred_contacts: ContactSummary[];
   id?: string;
+  /** 削除の If-Match に送る版。 */
+  version: number;
   name?: string;
   classification?: string;
   /** 会員紐づけの有無。一覧の応答では常に真偽値が入る。 */
@@ -139,6 +143,8 @@ export interface CustomerMemberLinkRequest {
 /** 会員紐づけ応答。customer/api/dto/CustomerMemberLinkResponse.java に対応。 */
 export interface CustomerMemberLinkResponse {
   id: string;
+  /** 解除の If-Match に送る版。 */
+  version: number;
   linked: boolean;
   member_code: string;
   linked_at: string;
@@ -162,9 +168,8 @@ export interface CustomerPointAdjustmentRequest {
   idempotency_key: string;
 }
 
-/** 確認済みの関連区間を理由付きで解除する。 */
+/** 確認済みの関連区間を理由付きで解除する。区間は URL で、版は If-Match で名指す。 */
 export interface CustomerMemberLinkReleaseRequest {
-  expected_link_id: string;
   operation_reason: string;
 }
 
@@ -226,6 +231,8 @@ export interface ContactSummary extends ContactInput {
   id: string;
 }
 export interface ContactResponse extends ContactSummary {
+  /** 更新・可否・削除・優先の If-Match に送る版。 */
+  version: number;
   business_status: ContactPermissionStatus;
   marketing_status: ContactPermissionStatus;
   effective_business_status: ContactPermissionStatus;
@@ -285,7 +292,7 @@ export interface MergePreferences {
 export interface MergeSnapshot {
   id: string;
   profile: MergeProfile;
-  contacts: (ContactResponse & { deleted: boolean })[];
+  contacts: (Omit<ContactResponse, 'version'> & { deleted: boolean })[];
   member_links: (CustomerMemberLinkHistoryResponse & { customer_id: string })[];
 }
 export interface MergePreviewRequest {

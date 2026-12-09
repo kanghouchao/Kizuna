@@ -20,6 +20,8 @@ import com.kizuna.member.application.MemberLookupService;
 import com.kizuna.member.domain.MemberIdentityView;
 import com.kizuna.member.domain.MemberRepository;
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.user.application.BusinessAudit;
 import com.kizuna.user.domain.User;
 import com.kizuna.user.domain.UserRepository;
@@ -33,6 +35,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class CustomerMemberLinkAuditTest {
   private static final Long STORE_ID = 7L;
@@ -140,6 +143,7 @@ class CustomerMemberLinkAuditTest {
             .build();
     link.setId("old-link");
     link.setStoreId(STORE_ID);
+    ReflectionTestUtils.setField(link, "version", 0L);
     return link;
   }
 
@@ -148,7 +152,7 @@ class CustomerMemberLinkAuditTest {
     var old = activeLink();
     when(links.findByStoreIdAndCustomerIdAndStatus(STORE_ID, "customer", LinkStatus.ACTIVE))
         .thenReturn(Optional.of(old));
-    service.unlink(STORE_ID, "customer", old.getId(), "秘密の解除理由", ACTOR_ID);
+    service.unlink(STORE_ID, "customer", old.getId(), 0L, "秘密の解除理由", ACTOR_ID);
     assertThat(audit).hasSize(1);
     var event = audit.getFirst();
     assertThat(event.getTargetId()).isEqualTo(old.getId());
@@ -165,12 +169,14 @@ class CustomerMemberLinkAuditTest {
   }
 
   @Test
-  void staleExpectedIdOccupiedMemberAndMergedCustomerDoNotProduceSuccessfulChanges() {
+  void staleLinkOrVersionOccupiedMemberAndMergedCustomerDoNotProduceSuccessfulChanges() {
     var old = activeLink();
     when(links.findByStoreIdAndCustomerIdAndStatus(STORE_ID, "customer", LinkStatus.ACTIVE))
         .thenReturn(Optional.of(old));
-    assertThatThrownBy(() -> service.unlink(STORE_ID, "customer", "stale", "理由", ACTOR_ID))
-        .isInstanceOf(ConflictException.class);
+    assertThatThrownBy(() -> service.unlink(STORE_ID, "customer", "stale", 0L, "理由", ACTOR_ID))
+        .isInstanceOf(NotFoundException.class);
+    assertThatThrownBy(() -> service.unlink(STORE_ID, "customer", old.getId(), 1L, "理由", ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
     assertThatThrownBy(
             () -> service.link(STORE_ID, "customer", "秘密の会員コード", "stale", "理由", ACTOR_ID))
         .isInstanceOf(ConflictException.class);
@@ -180,7 +186,7 @@ class CustomerMemberLinkAuditTest {
             () -> service.link(STORE_ID, "customer", "秘密の会員コード", old.getId(), "理由", ACTOR_ID))
         .isInstanceOf(ConflictException.class);
     when(customers.isMerged(STORE_ID, "customer")).thenReturn(true);
-    assertThatThrownBy(() -> service.unlink(STORE_ID, "customer", old.getId(), "理由", ACTOR_ID))
+    assertThatThrownBy(() -> service.unlink(STORE_ID, "customer", old.getId(), 0L, "理由", ACTOR_ID))
         .isInstanceOf(ConflictException.class);
     assertThat(audit).isEmpty();
   }

@@ -112,7 +112,7 @@ class CustomerMemberLinkAuditIntegrationTest {
     String first = links.link(STORE_ID, customer, code, null, "秘密の建立理由", ACTOR_ID).getId();
     String second =
         links.link(STORE_ID, customer, memberCode(), first, "秘密の変更理由", ACTOR_ID).getId();
-    links.unlink(STORE_ID, customer, second, "秘密の解除理由", ACTOR_ID);
+    links.unlink(STORE_ID, customer, second, 0L, "秘密の解除理由", ACTOR_ID);
     var events =
         jdbc.queryForList(
             "select action,target_id,source_id,before_values ->> 'version' as"
@@ -193,7 +193,7 @@ class CustomerMemberLinkAuditIntegrationTest {
     String first = links.link(STORE_ID, customer, memberCode(), null, "秘密", ACTOR_ID).getId();
     reject("CUSTOMER_MEMBER_LINK_RELEASED");
     try {
-      assertThatThrownBy(() -> links.unlink(STORE_ID, customer, first, "秘密の解除", ACTOR_ID))
+      assertThatThrownBy(() -> links.unlink(STORE_ID, customer, first, 0L, "秘密の解除", ACTOR_ID))
           .isInstanceOf(DataIntegrityViolationException.class);
     } finally {
       allow();

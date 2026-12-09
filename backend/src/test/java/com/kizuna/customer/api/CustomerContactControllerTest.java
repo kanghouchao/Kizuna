@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -26,6 +28,7 @@ import com.kizuna.customer.domain.ContactType;
 import com.kizuna.customer.domain.CustomerContact;
 import com.kizuna.customer.domain.CustomerContactHistory;
 import com.kizuna.shared.exception.CommonExceptionHandler;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.shared.storescope.StoreScopeHolder;
@@ -135,12 +138,13 @@ class CustomerContactControllerTest {
   }
 
   @Test
-  void writesNameTheTokenUserAsTheActor() throws Exception {
+  void writesNameTheTokenUserAsTheActorAndCarryTheIfMatchVersion() throws Exception {
     var value = new ContactValue(ContactType.PHONE, "09011112222");
     var change = new PermissionChange(ContactPermissionStatus.DENIED, "電話", "本人の申し出");
     when(service.create(STORE_ID, "c1", value, ACTOR_ID)).thenReturn(view());
-    when(service.update(STORE_ID, "c1", "k1", value, ACTOR_ID)).thenReturn(view());
-    when(service.changePermission(STORE_ID, "c1", "k1", ContactPurpose.MARKETING, change, ACTOR_ID))
+    when(service.update(STORE_ID, "c1", "k1", 3L, value, ACTOR_ID)).thenReturn(view());
+    when(service.changePermission(
+            STORE_ID, "c1", "k1", 3L, ContactPurpose.MARKETING, change, ACTOR_ID))
         .thenReturn(view());
     String contact = "{\"type\":\"PHONE\",\"value\":\"09011112222\"}";
 
@@ -156,6 +160,7 @@ class CustomerContactControllerTest {
         .perform(
             put("/customers/c1/contacts/k1")
                 .header("X-Store-ID", STORE_ID.toString())
+                .header("If-Match", "\"3\"")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(contact)
                 .with(manager()))
@@ -164,30 +169,77 @@ class CustomerContactControllerTest {
         .perform(
             put("/customers/c1/contacts/k1/permissions/MARKETING")
                 .header("X-Store-ID", STORE_ID.toString())
+                .header("If-Match", "\"3\"")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"status\":\"DENIED\",\"source\":\"電話\",\"reason\":\"本人の申し出\"}")
+                .content(PERMISSION)
                 .with(manager()))
         .andExpect(status().isOk());
     mockMvc
         .perform(
             delete("/customers/c1/contacts/k1")
                 .header("X-Store-ID", STORE_ID.toString())
+                .header("If-Match", "\"3\"")
                 .with(manager()))
         .andExpect(status().isNoContent());
     mockMvc
         .perform(
-            put("/customers/c1/contact-preferences/PHONE")
+            put("/customers/c1/contacts/k1/preference")
                 .header("X-Store-ID", STORE_ID.toString())
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"contact_id\":\"k1\"}")
+                .header("If-Match", "\"3\"")
+                .with(manager()))
+        .andExpect(status().isNoContent());
+    mockMvc
+        .perform(
+            delete("/customers/c1/contacts/k1/preference")
+                .header("X-Store-ID", STORE_ID.toString())
+                .header("If-Match", "\"3\"")
                 .with(manager()))
         .andExpect(status().isNoContent());
 
     verify(service).create(STORE_ID, "c1", value, ACTOR_ID);
-    verify(service).update(STORE_ID, "c1", "k1", value, ACTOR_ID);
+    verify(service).update(STORE_ID, "c1", "k1", 3L, value, ACTOR_ID);
     verify(service)
-        .changePermission(STORE_ID, "c1", "k1", ContactPurpose.MARKETING, change, ACTOR_ID);
-    verify(service).delete(STORE_ID, "c1", "k1", ACTOR_ID);
-    verify(service).prefer(STORE_ID, "c1", ContactType.PHONE, "k1", ACTOR_ID);
+        .changePermission(STORE_ID, "c1", "k1", 3L, ContactPurpose.MARKETING, change, ACTOR_ID);
+    verify(service).delete(STORE_ID, "c1", "k1", 3L, ACTOR_ID);
+    verify(service).prefer(STORE_ID, "c1", "k1", 3L, ACTOR_ID);
+    verify(service).unprefer(STORE_ID, "c1", "k1", 3L, ACTOR_ID);
   }
+
+  @Test
+  void contactWritesWithoutIfMatchArePreconditionRequired() throws Exception {
+    for (var request :
+        List.of(
+            put("/customers/c1/contacts/k1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"type\":\"PHONE\",\"value\":\"09011112222\"}"),
+            put("/customers/c1/contacts/k1/permissions/MARKETING")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(PERMISSION),
+            delete("/customers/c1/contacts/k1"),
+            put("/customers/c1/contacts/k1/preference"),
+            delete("/customers/c1/contacts/k1/preference"))) {
+      mockMvc
+          .perform(request.header("X-Store-ID", STORE_ID.toString()).with(manager()))
+          .andExpect(status().isPreconditionRequired());
+    }
+    verifyNoInteractions(service);
+  }
+
+  @Test
+  void staleContactVersionIsPreconditionFailed() throws Exception {
+    doThrow(new PreconditionFailedException("連絡先が他の操作で更新されています。最新の状態を取得してやり直してください"))
+        .when(service)
+        .prefer(STORE_ID, "c1", "k1", 2L, ACTOR_ID);
+
+    mockMvc
+        .perform(
+            put("/customers/c1/contacts/k1/preference")
+                .header("X-Store-ID", STORE_ID.toString())
+                .header("If-Match", "\"2\"")
+                .with(manager()))
+        .andExpect(status().isPreconditionFailed());
+  }
+
+  private static final String PERMISSION =
+      "{\"status\":\"DENIED\",\"source\":\"電話\",\"reason\":\"本人の申し出\"}";
 }

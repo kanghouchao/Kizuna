@@ -7,6 +7,7 @@ import java.time.OffsetDateTime;
 
 public record ContactResponse(
     String id,
+    Long version,
     String customerId,
     String originCustomerId,
     ContactType type,
@@ -23,6 +24,7 @@ public record ContactResponse(
     var effective = view.effective();
     return new ContactResponse(
         c.getId(),
+        c.getVersion(),
         c.getCustomerId(),
         c.getOriginCustomerId(),
         c.getType(),

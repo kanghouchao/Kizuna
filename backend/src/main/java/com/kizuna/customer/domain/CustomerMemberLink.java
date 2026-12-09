@@ -1,5 +1,6 @@
 package com.kizuna.customer.domain;
 
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -97,6 +98,11 @@ public class CustomerMemberLink extends StoreScopedEntity {
     this.linkedBy = linkedBy;
     this.linkedAt = linkedAt;
     this.status = LinkStatus.ACTIVE;
+  }
+
+  public void requireVersion(long expected) {
+    if (!getVersion().equals(expected))
+      throw new PreconditionFailedException("会員の紐づけが他の操作で更新されています。最新の状態を取得してやり直してください");
   }
 
   /** 紐づけを解除する。解除済みの区間は再度解除できない。 */

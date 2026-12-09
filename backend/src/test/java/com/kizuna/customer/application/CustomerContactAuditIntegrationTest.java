@@ -27,6 +27,7 @@ import com.kizuna.customer.domain.CustomerMemberLinkRepository;
 import com.kizuna.customer.domain.CustomerMergeRepository;
 import com.kizuna.customer.domain.CustomerRepository;
 import com.kizuna.customer.infrastructure.JpaCustomerCandidateRepository;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
 import com.kizuna.user.application.BusinessAudit;
@@ -190,8 +191,8 @@ class CustomerContactAuditIntegrationTest {
                 ACTOR_ID)
             .contact()
             .getId();
-    service.prefer(STORE_ID, customer.getId(), ContactType.LINE, first, ACTOR_ID);
-    service.prefer(STORE_ID, customer.getId(), ContactType.LINE, second, ACTOR_ID);
+    service.prefer(STORE_ID, customer.getId(), first, 0L, ACTOR_ID);
+    service.prefer(STORE_ID, customer.getId(), second, 0L, ACTOR_ID);
     assertThat(
             jdbc.queryForList(
                 "select id from t_customer_contacts where customer_id = ? and preferred",
@@ -218,7 +219,12 @@ class CustomerContactAuditIntegrationTest {
     assertThat(events.getFirst().get("operation_id"))
         .isEqualTo(events.getLast().get("operation_id"));
     long auditCount = count("t_audit_events");
-    service.prefer(STORE_ID, customer.getId(), ContactType.LINE, second, ACTOR_ID);
+    service.prefer(STORE_ID, customer.getId(), second, 1L, ACTOR_ID);
+    assertThat(count("t_audit_events")).isEqualTo(auditCount);
+    // 前の優先は名指されずに版が進むので、外す前に読んだ版の要求は 412 で止まる
+    assertThatThrownBy(() -> service.unprefer(STORE_ID, customer.getId(), first, 1L, ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
+    service.unprefer(STORE_ID, customer.getId(), first, 2L, ACTOR_ID);
     assertThat(count("t_audit_events")).isEqualTo(auditCount);
   }
 
@@ -235,13 +241,12 @@ class CustomerContactAuditIntegrationTest {
                 ACTOR_ID)
             .contact()
             .getId();
-    service.prefer(STORE_ID, customer.getId(), ContactType.LINE, first, ACTOR_ID);
+    service.prefer(STORE_ID, customer.getId(), first, 0L, ACTOR_ID);
     long auditsBefore = count("t_audit_events");
     long historiesBefore = count("t_customer_contact_history");
     reject("action <> 'CUSTOMER_CONTACT_PREFERENCE_CHANGED' or target_id <> '" + second + "'");
     try {
-      assertThatThrownBy(
-              () -> service.prefer(STORE_ID, customer.getId(), ContactType.LINE, second, ACTOR_ID))
+      assertThatThrownBy(() -> service.prefer(STORE_ID, customer.getId(), second, 0L, ACTOR_ID))
           .isInstanceOf(RuntimeException.class);
       assertThat(
               jdbc.queryForList(
@@ -279,6 +284,7 @@ class CustomerContactAuditIntegrationTest {
         STORE_ID,
         customer.getId(),
         source,
+        0L,
         ContactPurpose.BUSINESS,
         new PermissionChange(ContactPermissionStatus.DENIED, "private-source", "private-reason"),
         ACTOR_ID);
@@ -286,7 +292,7 @@ class CustomerContactAuditIntegrationTest {
     long historiesBefore = count("t_customer_contact_history");
     reject("action <> 'CUSTOMER_CONTACT_DELETED'");
     try {
-      assertThatThrownBy(() -> service.delete(STORE_ID, customer.getId(), source, ACTOR_ID))
+      assertThatThrownBy(() -> service.delete(STORE_ID, customer.getId(), source, 1L, ACTOR_ID))
           .isInstanceOf(RuntimeException.class);
       assertThat(
               jdbc.queryForObject(
@@ -324,6 +330,7 @@ class CustomerContactAuditIntegrationTest {
         STORE_ID,
         customer.getId(),
         source,
+        0L,
         ContactPurpose.BUSINESS,
         new PermissionChange(ContactPermissionStatus.DENIED, "private-source", "private-reason"),
         ACTOR_ID);
@@ -331,6 +338,7 @@ class CustomerContactAuditIntegrationTest {
         STORE_ID,
         customer.getId(),
         source,
+        1L,
         new ContactValue(ContactType.EMAIL, "private@example.test"),
         ACTOR_ID);
     var sourceAudit =

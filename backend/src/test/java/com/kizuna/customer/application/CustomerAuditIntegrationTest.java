@@ -52,10 +52,10 @@ class CustomerAuditIntegrationTest {
     var id = customers.create(STORE_ID, request(false).command(), ACTOR_ID).customer().getId();
     var patch = new CustomerUpdateRequest();
     patch.setAddress("監査へ残さない住所");
-    customers.update(STORE_ID, id, patch.patch(), ACTOR_ID);
-    customers.update(STORE_ID, id, patch.patch(), ACTOR_ID);
-    customers.update(STORE_ID, id, new CustomerUpdateRequest().patch(), ACTOR_ID);
-    customers.delete(STORE_ID, id, ACTOR_ID);
+    customers.update(STORE_ID, id, 0L, patch.patch(), ACTOR_ID);
+    customers.update(STORE_ID, id, 1L, patch.patch(), ACTOR_ID);
+    customers.update(STORE_ID, id, 1L, new CustomerUpdateRequest().patch(), ACTOR_ID);
+    customers.delete(STORE_ID, id, 1L, ACTOR_ID);
     assertThat(jdbc.queryForObject("select count(*) from t_customers where id = ?", Long.class, id))
         .isZero();
     var events =
@@ -139,7 +139,7 @@ class CustomerAuditIntegrationTest {
     patch.setName("確定しない秘密名");
     reject("CUSTOMER_UPDATED");
     try {
-      assertThatThrownBy(() -> customers.update(STORE_ID, id, patch.patch(), ACTOR_ID))
+      assertThatThrownBy(() -> customers.update(STORE_ID, id, 0L, patch.patch(), ACTOR_ID))
           .isInstanceOf(RuntimeException.class);
       assertThat(jdbc.queryForMap("select name, version from t_customers where id = ?", id))
           .containsEntry("name", request.getName())
@@ -156,7 +156,7 @@ class CustomerAuditIntegrationTest {
     long audits = count("t_audit_events");
     reject("CUSTOMER_DELETED");
     try {
-      assertThatThrownBy(() -> customers.delete(STORE_ID, id, ACTOR_ID))
+      assertThatThrownBy(() -> customers.delete(STORE_ID, id, 0L, ACTOR_ID))
           .isInstanceOf(RuntimeException.class);
       assertThat(
               jdbc.queryForObject("select version from t_customers where id = ?", Long.class, id))
@@ -171,7 +171,7 @@ class CustomerAuditIntegrationTest {
   void existingContactHistoryProtectsItsParentWithoutASuccessfulDeletionAudit() {
     var id = customers.create(STORE_ID, request(true).command(), ACTOR_ID).customer().getId();
     long audits = count("t_audit_events");
-    assertThatThrownBy(() -> customers.delete(STORE_ID, id, ACTOR_ID))
+    assertThatThrownBy(() -> customers.delete(STORE_ID, id, 0L, ACTOR_ID))
         .isInstanceOf(ConflictException.class);
     assertThat(jdbc.queryForObject("select count(*) from t_customers where id = ?", Long.class, id))
         .isEqualTo(1);
@@ -187,14 +187,14 @@ class CustomerAuditIntegrationTest {
             + " t_customers(id))");
     try {
       jdbc.update("insert into customer_audit_test_reference(customer_id) values (?)", id);
-      assertThatThrownBy(() -> customers.delete(STORE_ID, id, ACTOR_ID))
+      assertThatThrownBy(() -> customers.delete(STORE_ID, id, 0L, ACTOR_ID))
           .isInstanceOf(RuntimeException.class);
       assertThat(
               jdbc.queryForObject("select count(*) from t_customers where id = ?", Long.class, id))
           .isEqualTo(1);
       assertThat(count("t_audit_events")).isEqualTo(audits);
       jdbc.update("delete from customer_audit_test_reference where customer_id = ?", id);
-      customers.delete(STORE_ID, id, ACTOR_ID);
+      customers.delete(STORE_ID, id, 0L, ACTOR_ID);
       assertThat(
               jdbc.queryForObject("select count(*) from t_customers where id = ?", Long.class, id))
           .isZero();

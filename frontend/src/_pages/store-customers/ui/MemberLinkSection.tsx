@@ -1,12 +1,11 @@
 'use client';
 
 import { useState } from 'react';
-import { isAxiosError } from 'axios';
 import { useForm, useWatch } from 'react-hook-form';
 import { customerApi } from '@/entities/customer';
 import { PointAdjustmentDialog } from './PointAdjustmentDialog';
 import { hasPermission, useMe } from '@/entities/user';
-import { useListPage, useResource, useWrite } from '@/shared/lib';
+import { useListPage, useResource, useVersionedWrite, type WriteOutcome } from '@/shared/lib';
 import {
   Badge,
   Button,
@@ -81,53 +80,64 @@ function MemberLinkContent({ customerId }: MemberLinkSectionProps) {
   const operationReason = useWatch({ control: form.control, name: 'operation_reason' });
   const [isConfirmingLink, setIsConfirmingLink] = useState(false);
   const [needsReconfirmation, setNeedsReconfirmation] = useState(false);
-  const { busy, write } = useWrite();
   const [isConfirmingUnlink, setIsConfirmingUnlink] = useState(false);
   const [isAdjusting, setIsAdjusting] = useState(false);
   // 権限による UI 出し分け（強制はサーバ側 @PreAuthorize — ここは導線の表示制御のみ）。
   // /me の取得前・失敗時は導線を出さない（fail-closed）。
   const canAdjust = hasPermission(useMe().me, 'POINT_ADJUST');
 
+  // 紐づく先が変われば残高の指す台帳も変わる。履歴と一緒に取り直す
+  const reloadAll = async () => {
+    void reload();
+    await Promise.all([reloadLink(), reloadBalance()]);
+  };
+  // 紐づけと解除は同じ現況を相手にするので、送信中と競合を共有する
+  const writer = useVersionedWrite(reloadAll);
+
   // 現況と履歴の理由を確認できるまで書き込みを止める。現況の 404 は未紐づけを表す。
   const isLinkReady = !isLinkLoading && (linkFailure === null || linkFailure === 'notFound');
-  const canWriteLink = isLinkReady && !isLoading && !failed && !busy;
+  const canWriteLink = isLinkReady && !isLoading && !failed && !writer.busy && !writer.conflict;
 
-  // 紐づく先が変われば残高の指す台帳も変わる。履歴と一緒に取り直す
-  const reloadAll = () => {
-    void reload();
-    return Promise.all([reloadLink(), reloadBalance()]);
+  // 入力は区画のフォームが持ち、現況の取り直しでは消えない。競合ではその場で取り直し、
+  // 入力を残したまま現況を確かめ直す案内を出す
+  const reconfirm = async (outcome: WriteOutcome) => {
+    if (outcome !== 'conflict') return;
+    setNeedsReconfirmation(true);
+    await writer.reload();
   };
 
-  const handleLink = () =>
-    write(
-      () =>
-        customerApi.linkMember(customerId, {
-          member_code: memberCode,
-          expected_link_id: activeLink?.id,
-          operation_reason: operationReason.trim() || undefined,
-        }),
-      {
-        success: '会員を紐づけました',
-        failure: '会員の紐づけに失敗しました',
-        onSuccess: () => {
-          form.reset();
-          setNeedsReconfirmation(false);
-          return reloadAll();
-        },
-        onFailure: refreshAfterConflict,
-      }
+  const handleLink = async () =>
+    reconfirm(
+      await writer.write(
+        () =>
+          customerApi.linkMember(customerId, {
+            member_code: memberCode,
+            expected_link_id: activeLink?.id,
+            operation_reason: operationReason.trim() || undefined,
+          }),
+        {
+          success: '会員を紐づけました',
+          failure: '会員の紐づけに失敗しました',
+          onSuccess: () => {
+            form.reset();
+            setNeedsReconfirmation(false);
+            return reloadAll();
+          },
+        }
+      )
     );
 
-  const handleUnlink = () => {
+  const handleUnlink = async () => {
     setIsConfirmingUnlink(false);
     if (!activeLink) return;
-    const linkId = activeLink.id;
-    return write(
+    const link = activeLink;
+    const outcome = await writer.write(
       () =>
-        customerApi.unlinkMember(customerId, {
-          expected_link_id: linkId,
-          operation_reason: operationReason.trim(),
-        }),
+        customerApi.unlinkMember(
+          customerId,
+          { id: link.id, version: link.version },
+          { operation_reason: operationReason.trim() }
+        ),
       {
         success: '会員の紐づけを解除しました',
         failure: '会員の紐づけ解除に失敗しました',
@@ -136,17 +146,12 @@ function MemberLinkContent({ customerId }: MemberLinkSectionProps) {
           setNeedsReconfirmation(false);
           return reloadAll();
         },
-        onFailure: refreshAfterConflict,
       }
     );
+    // 確認した紐づけがもう有効でない 404 は、writer が取り直した現況を確かめ直させる
+    if (outcome === 'notFound') setNeedsReconfirmation(true);
+    await reconfirm(outcome);
   };
-
-  function refreshAfterConflict(error: unknown) {
-    if (isAxiosError(error) && error.response?.status === 409) {
-      setNeedsReconfirmation(true);
-      return reloadAll();
-    }
-  }
 
   return (
     <Form {...form}>
@@ -228,7 +233,12 @@ function MemberLinkContent({ customerId }: MemberLinkSectionProps) {
               <FormItem>
                 <FormLabel>操作理由</FormLabel>
                 <FormControl>
-                  <Textarea {...field} required={!!activeLink} maxLength={500} disabled={busy} />
+                  <Textarea
+                    {...field}
+                    required={!!activeLink}
+                    maxLength={500}
+                    disabled={writer.busy}
+                  />
                 </FormControl>
                 <FormMessage />
                 <p className="text-sm text-muted-foreground">
@@ -253,7 +263,7 @@ function MemberLinkContent({ customerId }: MemberLinkSectionProps) {
                       {...field}
                       required
                       maxLength={MEMBER_CODE_LENGTH}
-                      disabled={busy}
+                      disabled={writer.busy}
                       placeholder="数字12桁"
                     />
                   </FormControl>

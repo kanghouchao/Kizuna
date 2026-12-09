@@ -7,8 +7,8 @@ import { useState } from 'react';
 import { validateContactValue } from '../lib/contactValidation';
 import { useForm, useWatch } from 'react-hook-form';
 import { customerApi, ContactInput, ContactResponse, ContactState } from '@/entities/customer';
-import { useListPage, getApiErrorMessage, isNotFound, useWrite } from '@/shared/lib';
-import { notify } from '@/shared/notify';
+import { useListPage, useVersionedWrite, type WriteOutcome } from '@/shared/lib';
+import { contactFailure } from '../lib/contactFailure';
 import {
   Button,
   Card,
@@ -52,6 +52,16 @@ const stateLabel = (state?: ContactState) =>
 export function CustomerContactsSection({ customerId }: { customerId: string }) {
   const contacts = useListPage(page => customerApi.contacts(customerId, page));
   const history = useListPage(page => customerApi.contactHistory(customerId, page));
+  // 連絡先の版は一覧の行が持つ。優先の付け替えは名指さない行の版も進めるので、どの書き込みの後も
+  // 一覧ごと取り直す。書き込みは 1 つにまとめ、競合はその場で取り直して、送る版を行から引き直す
+  const refresh = async () => {
+    await Promise.all([contacts.reload(), history.reload()]);
+  };
+  const writer = useVersionedWrite(refresh);
+  const locked = writer.busy || writer.conflict;
+  const resync = async (outcome: WriteOutcome) => {
+    if (outcome === 'conflict') await writer.reload();
+  };
   const [permission, setPermission] = useState<{
     contact: ContactResponse;
     purpose: ContactPurpose;
@@ -59,63 +69,52 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
   } | null>(null);
   const [permissionOpen, setPermissionOpen] = useState(false);
   const [open, setOpen] = useState(false);
-  const [gone, setGone] = useState(false);
   const [editing, setEditing] = useState<ContactResponse | null>(null);
+  const editingNow = editing && contacts.rows.find(row => row.id === editing.id);
+  // 取り直した一覧に行が無ければ、編集中の連絡先は他の操作で消えている
+  const gone = editing !== null && !contacts.isLoading && !contacts.failed && !editingNow;
   const [deleting, setDeleting] = useState<ContactResponse | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const { busy, write } = useWrite();
   const form = useForm<ContactInput>({ defaultValues: { type: 'PHONE', value: '' } });
   const type = useWatch({
     control: form.control,
     name: 'type',
   });
-  const refresh = () => {
-    void contacts.reload();
-    void history.reload();
-  };
   const beginEdit = (contact: ContactResponse | null) => {
-    setGone(false);
     setEditing(contact);
     form.reset(
       contact ? { type: contact.type, value: contact.value } : { type: 'PHONE', value: '' }
     );
     setOpen(true);
   };
-  const mutate = (operation: () => Promise<unknown>) =>
-    write(operation, {
-      success: '連絡先を更新しました',
-      failure: error => {
-        if (isNotFound(error))
-          notify.warning(getApiErrorMessage(error, '連絡先が見つからないため一覧を更新しました'));
-        else notify.error(getApiErrorMessage(error, '連絡先を更新できませんでした'));
-      },
-      onSuccess: refresh,
-      onFailure: error => {
-        if (isNotFound(error)) refresh();
-      },
-    });
-  const save = form.handleSubmit(data =>
-    write(
-      () =>
-        editing
-          ? customerApi.updateContact(customerId, editing.id, data)
-          : customerApi.addContact(customerId, data),
-      {
-        success: '連絡先を保存しました',
-        failure: error => {
-          if (!isNotFound(error))
-            notify.error(getApiErrorMessage(error, '連絡先を保存できませんでした'));
-        },
-        onSuccess: () => {
-          setOpen(false);
-          refresh();
-        },
-        onFailure: error => {
-          if (isNotFound(error)) setGone(true);
-        },
-      }
-    )
-  );
+  const mutate = async (operation: () => Promise<unknown>) =>
+    resync(
+      await writer.write(operation, {
+        success: '連絡先を更新しました',
+        failure: contactFailure('連絡先を更新できませんでした'),
+        onSuccess: refresh,
+      })
+    );
+  // 入力はダイアログが持ち、一覧の取り直しでは消えない。競合ではその場で取り直し、入力を残す
+  const save = form.handleSubmit(async data => {
+    if (editing && !editingNow) return;
+    await resync(
+      await writer.write(
+        () =>
+          editingNow
+            ? customerApi.updateContact(customerId, editingNow.id, data, editingNow.version)
+            : customerApi.addContact(customerId, data),
+        {
+          success: '連絡先を保存しました',
+          failure: contactFailure('連絡先を保存できませんでした'),
+          onSuccess: () => {
+            setOpen(false);
+            void refresh();
+          },
+        }
+      )
+    );
+  });
   return (
     <>
       <Card>
@@ -123,7 +122,7 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
           <CardTitle role="heading" aria-level={2}>
             連絡先
           </CardTitle>
-          <Button type="button" onClick={() => beginEdit(null)}>
+          <Button type="button" disabled={locked} onClick={() => beginEdit(null)}>
             連絡先を追加
           </Button>
         </CardHeader>
@@ -170,7 +169,7 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
                     <Button
                       key={purpose}
                       variant="outline"
-                      disabled={busy}
+                      disabled={locked}
                       onClick={() => {
                         setPermission({ contact, purpose, key: Date.now() });
                         setPermissionOpen(true);
@@ -181,25 +180,23 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
                   ))}
                   <Button
                     variant="outline"
-                    disabled={busy}
+                    disabled={locked}
                     onClick={() =>
                       void mutate(() =>
-                        customerApi.setContactPreference(
-                          customerId,
-                          contact.type,
-                          contact.preferred ? null : contact.id
-                        )
+                        contact.preferred
+                          ? customerApi.unpreferContact(customerId, contact.id, contact.version)
+                          : customerApi.preferContact(customerId, contact.id, contact.version)
                       )
                     }
                   >
                     {contact.preferred ? '優先を解除' : '優先にする'}
                   </Button>
-                  <Button variant="outline" disabled={busy} onClick={() => beginEdit(contact)}>
+                  <Button variant="outline" disabled={locked} onClick={() => beginEdit(contact)}>
                     編集
                   </Button>
                   <Button
                     variant="destructive"
-                    disabled={busy}
+                    disabled={locked}
                     onClick={() => {
                       setDeleting(contact);
                       setConfirmOpen(true);
@@ -271,13 +268,7 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
           />
         </CardContent>
       </Card>
-      <Dialog
-        open={open}
-        onOpenChange={next => {
-          setOpen(next);
-          if (!next && gone) refresh();
-        }}
-      >
+      <Dialog open={open} onOpenChange={setOpen}>
         <Form {...form}>
           <DialogFrame
             size="sm"
@@ -285,16 +276,10 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
             form={gone ? undefined : { onSubmit: save, noValidate: true }}
             footer={
               gone ? (
-                <Button
-                  onClick={() => {
-                    setOpen(false);
-                    refresh();
-                  }}
-                >
-                  閉じる
-                </Button>
+                <Button onClick={() => setOpen(false)}>閉じる</Button>
               ) : (
-                <Button type="submit" disabled={busy}>
+                // 版は一覧の行から引くので、行が取れるまでと競合後の取り直しが終わるまでは送らせない
+                <Button type="submit" disabled={locked || (editing !== null && !editingNow)}>
                   保存する
                 </Button>
               )
@@ -360,10 +345,13 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
           key={permission.key}
           customerId={customerId}
           contact={permission.contact}
+          current={contacts.rows.find(row => row.id === permission.contact.id)}
+          listSettled={!contacts.isLoading && !contacts.failed}
           purpose={permission.purpose}
           open={permissionOpen}
           onClose={() => setPermissionOpen(false)}
-          onSaved={refresh}
+          onSaved={() => void refresh()}
+          writer={writer}
         />
       )}
       <ConfirmDialog
@@ -376,7 +364,8 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
         }
         onClose={() => setConfirmOpen(false)}
         onConfirm={() => {
-          if (deleting) void mutate(() => customerApi.deleteContact(customerId, deleting.id));
+          if (deleting)
+            void mutate(() => customerApi.deleteContact(customerId, deleting.id, deleting.version));
         }}
       />
     </>

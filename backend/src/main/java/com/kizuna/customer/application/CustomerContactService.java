@@ -19,7 +19,6 @@ import com.kizuna.customer.domain.CustomerRepository;
 import com.kizuna.customer.domain.MergePreferences;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.user.application.BusinessAudit;
 import java.util.Collection;
 import java.util.List;
@@ -76,9 +75,9 @@ public class CustomerContactService {
 
   @Transactional
   public ContactView update(
-      Long storeId, String customerId, String id, ContactValue input, long actorId) {
+      Long storeId, String customerId, String id, long version, ContactValue input, long actorId) {
     lock(storeId, customerId);
-    var contact = active(storeId, customerId, id);
+    var contact = active(storeId, customerId, id, version);
     var before = contact.state();
     var auditBefore = ContactAuditSnapshot.of(contact);
     if (contact.isPreferred()) {
@@ -105,11 +104,12 @@ public class CustomerContactService {
       Long storeId,
       String customerId,
       String id,
+      long version,
       ContactPurpose purpose,
       PermissionChange input,
       long actorId) {
     lock(storeId, customerId);
-    var contact = active(storeId, customerId, id);
+    var contact = active(storeId, customerId, id, version);
     var before = contact.state();
     var auditBefore = ContactAuditSnapshot.of(contact);
     contact.changePermission(purpose, input.status());
@@ -129,9 +129,9 @@ public class CustomerContactService {
   }
 
   @Transactional
-  public void delete(Long storeId, String customerId, String id, long actorId) {
+  public void delete(Long storeId, String customerId, String id, long version, long actorId) {
     lock(storeId, customerId);
-    var contact = active(storeId, customerId, id);
+    var contact = active(storeId, customerId, id, version);
     var before = contact.state();
     var auditBefore = ContactAuditSnapshot.of(contact);
     String operationId = UUID.randomUUID().toString();
@@ -141,30 +141,42 @@ public class CustomerContactService {
     audit(contact, auditBefore, history);
   }
 
+  /**
+   * 連絡先を同じ種類の優先にする。既に優先なら何もしない。
+   *
+   * <p>前の優先は同じ取引で外す。名指されない行の書き換えは、連絡先行への書き込みすべてが先に取る顧客行のロックで直列化される。
+   */
   @Transactional
-  public void prefer(Long storeId, String customerId, ContactType type, String id, long actorId) {
+  public void prefer(Long storeId, String customerId, String id, long version, long actorId) {
     lock(storeId, customerId);
-    CustomerContact chosen = id == null ? null : active(storeId, customerId, id);
-    if (chosen != null && chosen.getType() != type) throw new ServiceException("連絡先の種類が一致しません");
-    var previous = contacts.findPreferred(storeId, customerId, type).orElse(null);
-    if (previous == chosen) return;
+    var chosen = active(storeId, customerId, id, version);
+    if (chosen.isPreferred()) return;
     String operationId = UUID.randomUUID().toString();
+    var previous = contacts.findPreferred(storeId, customerId, chosen.getType()).orElse(null);
     if (previous != null) {
-      var before = previous.state();
-      var auditBefore = ContactAuditSnapshot.of(previous);
-      previous.prefer(false);
-      var history = record(previous, ContactAction.PREFERENCE, before, actorId, operationId);
-      audit(previous, auditBefore, history);
+      changePreference(previous, false, actorId, operationId);
       // 部分一意索引を満たしたまま指定先を切り替えるため、解除を先に確定させる。
       contacts.flush();
     }
-    if (chosen != null) {
-      var before = chosen.state();
-      var auditBefore = ContactAuditSnapshot.of(chosen);
-      chosen.prefer(true);
-      var history = record(chosen, ContactAction.PREFERENCE, before, actorId, operationId);
-      audit(chosen, auditBefore, history);
-    }
+    changePreference(chosen, true, actorId, operationId);
+  }
+
+  /** 連絡先の優先を外す。既に優先でなければ何もしない。 */
+  @Transactional
+  public void unprefer(Long storeId, String customerId, String id, long version, long actorId) {
+    lock(storeId, customerId);
+    var chosen = active(storeId, customerId, id, version);
+    if (!chosen.isPreferred()) return;
+    changePreference(chosen, false, actorId, UUID.randomUUID().toString());
+  }
+
+  private void changePreference(
+      CustomerContact contact, boolean preferred, long actorId, String operationId) {
+    var before = contact.state();
+    var auditBefore = ContactAuditSnapshot.of(contact);
+    contact.prefer(preferred);
+    var history = record(contact, ContactAction.PREFERENCE, before, actorId, operationId);
+    audit(contact, auditBefore, history);
   }
 
   @Transactional(readOnly = true)
@@ -301,10 +313,13 @@ public class CustomerContactService {
     }
   }
 
-  private CustomerContact active(Long storeId, String customerId, String id) {
-    return contacts
-        .findByIdAndStoreIdAndCustomerIdAndDeletedFalse(id, storeId, customerId)
-        .orElseThrow(() -> new NotFoundException("連絡先が見つかりません"));
+  private CustomerContact active(Long storeId, String customerId, String id, long version) {
+    var contact =
+        contacts
+            .findByIdAndStoreIdAndCustomerIdAndDeletedFalse(id, storeId, customerId)
+            .orElseThrow(() -> new NotFoundException("連絡先が見つかりません"));
+    contact.requireVersion(version);
+    return contact;
   }
 
   private String resolve(Long storeId, String customerId) {

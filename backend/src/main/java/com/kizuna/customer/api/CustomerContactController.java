@@ -2,13 +2,12 @@ package com.kizuna.customer.api;
 
 import com.kizuna.customer.api.dto.ContactHistoryResponse;
 import com.kizuna.customer.api.dto.ContactPermissionRequest;
-import com.kizuna.customer.api.dto.ContactPreferenceRequest;
 import com.kizuna.customer.api.dto.ContactRequest;
 import com.kizuna.customer.api.dto.ContactResponse;
 import com.kizuna.customer.application.CustomerContactService;
 import com.kizuna.customer.domain.ContactPurpose;
-import com.kizuna.customer.domain.ContactType;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.validation.Valid;
 import java.security.Principal;
@@ -64,11 +63,17 @@ public class CustomerContactController {
       @CurrentStore Long storeId,
       @PathVariable String customerId,
       @PathVariable String contactId,
+      @IfMatchVersion long version,
       @Valid @RequestBody ContactRequest request,
       Principal principal) {
     return ContactResponse.of(
         service.update(
-            storeId, customerId, contactId, request.command(), JwtClaims.userIdOf(principal)));
+            storeId,
+            customerId,
+            contactId,
+            version,
+            request.command(),
+            JwtClaims.userIdOf(principal)));
   }
 
   @PutMapping("/contacts/{contactId}/permissions/{purpose}")
@@ -78,6 +83,7 @@ public class CustomerContactController {
       @PathVariable String customerId,
       @PathVariable String contactId,
       @PathVariable ContactPurpose purpose,
+      @IfMatchVersion long version,
       @Valid @RequestBody ContactPermissionRequest request,
       Principal principal) {
     return ContactResponse.of(
@@ -85,6 +91,7 @@ public class CustomerContactController {
             storeId,
             customerId,
             contactId,
+            version,
             purpose,
             request.command(),
             JwtClaims.userIdOf(principal)));
@@ -96,21 +103,35 @@ public class CustomerContactController {
       @CurrentStore Long storeId,
       @PathVariable String customerId,
       @PathVariable String contactId,
+      @IfMatchVersion long version,
       Principal principal) {
-    service.delete(storeId, customerId, contactId, JwtClaims.userIdOf(principal));
+    service.delete(storeId, customerId, contactId, version, JwtClaims.userIdOf(principal));
     return ResponseEntity.noContent().build();
   }
 
-  @PutMapping("/contact-preferences/{type}")
+  /** 同じ種類の優先をこの連絡先へ移す。要求は状態だけを運ぶので、既に優先でも 204 を返す。 */
+  @PutMapping("/contacts/{contactId}/preference")
   @PreAuthorize("hasAuthority('PERM_CUSTOMER_MANAGE')")
   public ResponseEntity<Void> prefer(
       @CurrentStore Long storeId,
       @PathVariable String customerId,
-      @PathVariable ContactType type,
-      @Valid @RequestBody ContactPreferenceRequest request,
+      @PathVariable String contactId,
+      @IfMatchVersion long version,
       Principal principal) {
-    service.prefer(
-        storeId, customerId, type, request.getContactId(), JwtClaims.userIdOf(principal));
+    service.prefer(storeId, customerId, contactId, version, JwtClaims.userIdOf(principal));
+    return ResponseEntity.noContent().build();
+  }
+
+  /** 優先を外す。既に外れていても 204 を返す。 */
+  @DeleteMapping("/contacts/{contactId}/preference")
+  @PreAuthorize("hasAuthority('PERM_CUSTOMER_MANAGE')")
+  public ResponseEntity<Void> unprefer(
+      @CurrentStore Long storeId,
+      @PathVariable String customerId,
+      @PathVariable String contactId,
+      @IfMatchVersion long version,
+      Principal principal) {
+    service.unprefer(storeId, customerId, contactId, version, JwtClaims.userIdOf(principal));
     return ResponseEntity.noContent().build();
   }
 

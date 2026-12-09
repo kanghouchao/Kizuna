@@ -668,7 +668,7 @@ class MemberWithdrawalIntegrationTest {
     String blocked =
         blockedStatementWhileUncommitted(
             () -> {
-              links.unlink(store, customer, storeLink, "店舗からの解除", staff);
+              links.unlink(store, customer, storeLink, 0L, "店舗からの解除", staff);
               storeReleasedAt.set(
                   jdbc.queryForObject(
                       "select released_at from t_customer_member_links where id=?",

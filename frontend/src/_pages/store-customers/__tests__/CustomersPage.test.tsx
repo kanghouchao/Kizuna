@@ -15,6 +15,7 @@ jest.mock('@/entities/customer', () => ({
   customerApi: {
     list: jest.fn(),
     create: jest.fn(),
+    delete: jest.fn(),
     linkMember: jest.fn(),
     unlinkMember: jest.fn(),
     memberLinkHistory: jest.fn(),
@@ -95,11 +96,37 @@ describe('店側顧客画面と API JSON（snake_case）の整合', () => {
     expect(screen.getByText('注意')).toBeInTheDocument();
   });
 
+  it('行の削除は、その行が読んだ版を送ること', async () => {
+    mockedCustomerApi.list.mockResolvedValue({
+      rows: [
+        {
+          id: 'c1',
+          version: 3,
+          name: '削除対象',
+          matched_contacts: [],
+          preferred_contacts: [],
+        },
+      ],
+      page: 0,
+      pageCount: 1,
+      total: 1,
+    });
+    mockedCustomerApi.delete.mockResolvedValue(undefined);
+
+    render(<CustomersPage />);
+    const row = (await screen.findByText('削除対象')).closest('tr') as HTMLElement;
+    fireEvent.click(within(row).getAllByRole('button').at(-1) as HTMLElement);
+    fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
+
+    await waitFor(() => expect(mockedCustomerApi.delete).toHaveBeenCalledWith('c1', 3));
+  });
+
   it('来店なし・未関連・零残高を区別し、来店日の並び替えを送信すること', async () => {
     mockedCustomerApi.list.mockResolvedValue({
       rows: [
         {
           id: '1',
+          version: 0,
           name: '来店済み',
           preferred_contacts: [],
           matched_contacts: [],
@@ -109,6 +136,7 @@ describe('店側顧客画面と API JSON（snake_case）の整合', () => {
         },
         {
           id: '2',
+          version: 0,
           name: '来店前',
           preferred_contacts: [],
           matched_contacts: [],
@@ -141,7 +169,9 @@ describe('店側顧客画面と API JSON（snake_case）の整合', () => {
     ['会員ポイント（少ない順）', 'pointBalance,asc'],
   ])('%s の切替で先頭に戻りページ送りと再試行にも並び順を保つこと', async (label, sort) => {
     mockedCustomerApi.list.mockImplementation(async params => ({
-      rows: [{ id: '1', name: '並び替え対象', preferred_contacts: [], matched_contacts: [] }],
+      rows: [
+        { id: '1', version: 0, name: '並び替え対象', preferred_contacts: [], matched_contacts: [] },
+      ],
       page: params?.page ?? 0,
       pageCount: 2,
       total: 21,

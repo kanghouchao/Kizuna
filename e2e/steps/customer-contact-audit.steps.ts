@@ -6,12 +6,14 @@ import {
   mergeCustomers,
   addCustomerContact,
   changeCustomerContactPermission,
+  contactVersion,
   createCustomer,
   createPermissionRole,
   createStaffFixture,
   authorizedStoreIds,
   deleteCustomerContact,
   getAuthorizedStores,
+  ifMatch,
   loginAsStoreAdmin,
   loginUser,
   preferCustomerContact,
@@ -139,14 +141,14 @@ When(
           { business_status: "DENIED", purpose: "BUSINESS" },
         );
       }
-      await preferCustomerContact(request, token, customer, "EMAIL", source);
+      await preferCustomerContact(request, token, customer, source);
       mark(
         source,
         "PREFERENCE_CHANGED",
         { preferred: "false" },
         { preferred: "true" },
       );
-      await preferCustomerContact(request, token, customer, "EMAIL", duplicate);
+      await preferCustomerContact(request, token, customer, duplicate);
       mark(
         source,
         "PREFERENCE_CHANGED",
@@ -161,22 +163,33 @@ When(
         { preferred: "true" },
         "switch",
       );
-      await preferCustomerContact(request, token, customer, "EMAIL", duplicate);
+      await preferCustomerContact(request, token, customer, duplicate);
       const path = `/api/customers/${customer}/contacts/${source}`;
+      const sourceVersion = ifMatch(
+        await contactVersion(request, token, customer, source),
+      );
       expect(
-        (await request.delete(path, { headers: headers(auditor) })).status(),
+        (
+          await request.delete(path, {
+            headers: { ...headers(auditor), ...sourceVersion },
+          })
+        ).status(),
       ).toBe(403);
       expect(
         (
           await request.delete(path, {
-            headers: { ...headers(token), "X-Store-ID": otherStore },
+            headers: {
+              ...headers(token),
+              "X-Store-ID": otherStore,
+              ...sourceVersion,
+            },
           })
         ).status(),
       ).toBe(404);
       expect(
         (
           await request.put(`${path}/permissions/BUSINESS`, {
-            headers: headers(token),
+            headers: { ...headers(token), ...sourceVersion },
             data: {
               status: "UNKNOWN",
               source: privateEvidence,
@@ -228,6 +241,9 @@ When(
         business_status: "UNKNOWN",
         version: "0",
       });
+      const duplicateVersion = ifMatch(
+        await contactVersion(request, token, customer, duplicate),
+      );
       await deleteCustomerContact(request, token, customer, duplicate);
       mark(
         remaining,
@@ -247,7 +263,7 @@ When(
         (
           await request.delete(
             `/api/customers/${customer}/contacts/${duplicate}`,
-            { headers: headers(token) },
+            { headers: { ...headers(token), ...duplicateVersion } },
           )
         ).status(),
       ).toBe(404);
@@ -258,6 +274,9 @@ When(
       expect(history.status()).toBe(200);
       for (const row of (await history.json()).content)
         existingHistoryIds.add(row.id);
+      const lastSourceVersion = ifMatch(
+        await contactVersion(request, token, customer, source),
+      );
       const destination = await createCustomer(request, token, "統合先");
       await mergeCustomers(
         request,
@@ -269,7 +288,7 @@ When(
       expect(
         (
           await request.put(path, {
-            headers: headers(token),
+            headers: { ...headers(token), ...lastSourceVersion },
             data: { type: "EMAIL", value: changedValue },
           })
         ).status(),

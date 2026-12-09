@@ -80,6 +80,7 @@ beforeEach(() => meWith([]));
 const customer = {
   preferred_contacts: [],
   id: 'cus-1',
+  version: 4,
   name: '山田太郎',
   created_at: '2026-07-01T00:00:00Z',
   updated_at: '2026-07-01T00:00:00Z',
@@ -113,8 +114,38 @@ describe('顧客編集ページの取得失敗', () => {
     await waitFor(() =>
       expect(mockedCustomerApi.update).toHaveBeenCalledWith(
         'cus-1',
-        expect.objectContaining({ landmark: '' })
+        expect.objectContaining({ landmark: '' }),
+        4
       )
+    );
+  });
+
+  it('版の競合では入力を残して保存を止め、案内から読み込むまで送らないこと', async () => {
+    mockedCustomerApi.get.mockResolvedValue(customer);
+    mockedCustomerApi.update.mockRejectedValue({ response: { status: 412, data: {} } });
+    render(<CustomerEditPage />);
+    const input = await screen.findByRole('textbox', { name: '目印' });
+    fireEvent.change(input, { target: { value: '入力中の目印' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+
+    const notice = await screen.findByText(/他の操作で更新されたため、操作を止めています/);
+    expect(screen.getByRole('textbox', { name: '目印' })).toHaveValue('入力中の目印');
+    expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
+    expect(notify.warning).toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
+
+    mockedCustomerApi.get.mockResolvedValue({ ...customer, version: 5, landmark: '他者の目印' });
+    fireEvent.click(
+      within(notice.closest('[role="alert"]') as HTMLElement).getByRole('button', {
+        name: '入力を破棄して最新の内容を読み込む',
+      })
+    );
+    expect(await screen.findByDisplayValue('他者の目印')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存する' })).toBeEnabled();
+    mockedCustomerApi.update.mockResolvedValue({ ...customer, version: 6 });
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+    await waitFor(() =>
+      expect(mockedCustomerApi.update).toHaveBeenLastCalledWith('cus-1', expect.anything(), 5)
     );
   });
 
@@ -240,6 +271,7 @@ describe('顧客編集ページを統合済みの旧 ID で開いたとき', () 
   const surviving = {
     ...customer,
     id: 'cus-2',
+    version: 7,
     name: '山田花子',
     merged: true,
     merged_from_id: 'cus-1',
@@ -279,7 +311,7 @@ describe('顧客編集ページを統合済みの旧 ID で開いたとき', () 
     fireEvent.click(screen.getByRole('button', { name: '保存する' }));
 
     await waitFor(() =>
-      expect(mockedCustomerApi.update).toHaveBeenCalledWith('cus-2', expect.anything())
+      expect(mockedCustomerApi.update).toHaveBeenCalledWith('cus-2', expect.anything(), 7)
     );
   });
 });

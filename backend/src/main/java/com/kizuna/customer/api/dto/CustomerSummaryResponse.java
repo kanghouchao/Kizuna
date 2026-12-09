@@ -19,6 +19,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class CustomerSummaryResponse {
   private String id;
+  private Long version;
   private String name;
   private List<ContactSummary> preferredContacts;
   private List<ContactSummary> matchedContacts;

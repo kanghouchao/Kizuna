@@ -10,6 +10,7 @@ import com.kizuna.customer.api.dto.CustomerUpdateRequest;
 import com.kizuna.customer.application.CustomerService;
 import com.kizuna.customer.domain.ContactType;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.validation.Valid;
 import java.security.Principal;
@@ -123,18 +124,23 @@ public class CustomerController {
   public ResponseEntity<CustomerResponse> update(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody CustomerUpdateRequest request,
       Principal principal) {
     return ResponseEntity.ok(
         customerMapper.toResponse(
-            customerService.update(storeId, id, request.patch(), JwtClaims.userIdOf(principal))));
+            customerService.update(
+                storeId, id, version, request.patch(), JwtClaims.userIdOf(principal))));
   }
 
   @DeleteMapping("/{id}")
   @PreAuthorize("hasAuthority('PERM_CUSTOMER_MANAGE')")
   public ResponseEntity<Void> delete(
-      @CurrentStore Long storeId, @PathVariable String id, Principal principal) {
-    customerService.delete(storeId, id, JwtClaims.userIdOf(principal));
+      @CurrentStore Long storeId,
+      @PathVariable String id,
+      @IfMatchVersion long version,
+      Principal principal) {
+    customerService.delete(storeId, id, version, JwtClaims.userIdOf(principal));
     return ResponseEntity.noContent().build();
   }
 }

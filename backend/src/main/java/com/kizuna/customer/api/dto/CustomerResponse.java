@@ -13,6 +13,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class CustomerResponse {
   private String id;
+  private Long version;
   private String name;
   private List<ContactSummary> preferredContacts;
   private String address;

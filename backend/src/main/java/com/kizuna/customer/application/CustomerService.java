@@ -340,12 +340,15 @@ public class CustomerService {
     return new CustomerDetail(customer, List.of(), null, null);
   }
 
+  /** 版の照合は統合済みの判定より先に行う。統合は墓標の版を進めるので、統合前に読んだ画面の書き込みは 412 で止まる。 */
   @Transactional
-  public CustomerDetail update(Long storeId, String id, CustomerPatch patch, long actorId) {
+  public CustomerDetail update(
+      Long storeId, String id, long version, CustomerPatch patch, long actorId) {
     Customer customer =
         customerRepository
             .findByIdAndStoreId(id, storeId)
             .orElseThrow(() -> new NotFoundException("顧客が見つかりません"));
+    customer.requireVersion(version);
     if (customerRepository.isMerged(storeId, id)) {
       throw new ConflictException(MERGED_CUSTOMER_NOT_EDITABLE);
     }
@@ -379,11 +382,12 @@ public class CustomerService {
    * 墓標が残っていて初めて届くため、誤削除で消えるほうが重い（ADR 0010）。
    */
   @Transactional
-  public void delete(Long storeId, String id, long actorId) {
+  public void delete(Long storeId, String id, long version, long actorId) {
     var customer =
         customerRepository
             .findByIdAndStoreIdForUpdate(id, storeId)
             .orElseThrow(() -> new NotFoundException("顧客が見つかりません"));
+    customer.requireVersion(version);
     // 墓標も「統合に関与した行」なので下の判定でも撥ねられるが、次の一手が違う — 墓標を消したい人が
     // 求めているのは統合先の編集である。先に判定して案内を分ける。
     if (customerRepository.isMerged(storeId, id)) {

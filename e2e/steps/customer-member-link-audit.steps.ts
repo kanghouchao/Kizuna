@@ -13,6 +13,7 @@ import {
   customerMemberLinkHistory,
   getAuditEvent,
   getAuthorizedStores,
+  ifMatch,
   linkMemberToCustomer,
   listAuditEvents,
   listShifts,
@@ -122,8 +123,8 @@ When(
         );
       const path = `/api/customers/${customer}/member-link`;
       await linkMemberToCustomer(request, token, customer, codes[0]);
-      const first = (await currentCustomerMemberLink(request, token, customer))
-        .id;
+      const firstLink = await currentCustomerMemberLink(request, token, customer);
+      const first = firstLink.id as string;
       const change = {
         member_code: codes[1],
         expected_link_id: first,
@@ -139,9 +140,9 @@ When(
       ).toBe(403);
       expect(
         (
-          await request.post(`${path}/releases`, {
-            headers: headers(limitedStaff),
-            data: { expected_link_id: first, operation_reason: secret },
+          await request.post(`${path}/${first}/releases`, {
+            headers: { ...headers(limitedStaff), ...ifMatch(firstLink.version) },
+            data: { operation_reason: secret },
           })
         ).status(),
       ).toBe(403);
@@ -181,33 +182,23 @@ When(
         expected_link_id: first,
         operation_reason: secret,
       });
-      const second = (await currentCustomerMemberLink(request, token, customer))
-        .id;
+      const secondLink = await currentCustomerMemberLink(request, token, customer);
+      const second = secondLink.id as string;
+      const release = (linkId: string, version: number, store = STORE1_ID) =>
+        request.post(`${path}/${linkId}/releases`, {
+          headers: { ...headers(token), "X-Store-ID": store, ...ifMatch(version) },
+          data: { operation_reason: secret },
+        });
+      // 有効でなくなった紐づけは 404、有効な紐づけでも見た版が違えば 412
+      expect((await release(first, firstLink.version)).status()).toBe(404);
       expect(
-        (
-          await request.post(`${path}/releases`, {
-            headers: headers(token),
-            data: { expected_link_id: first, operation_reason: secret },
-          })
-        ).status(),
-      ).toBe(409);
+        (await release(second, secondLink.version + 1)).status(),
+      ).toBe(412);
       expect(
-        (
-          await request.post(`${path}/releases`, {
-            headers: { ...headers(token), "X-Store-ID": otherStore },
-            data: { expected_link_id: second, operation_reason: secret },
-          })
-        ).status(),
+        (await release(second, secondLink.version, otherStore)).status(),
       ).toBe(404);
-      await releaseCustomerMemberLink(request, token, customer, second, secret);
-      expect(
-        (
-          await request.post(`${path}/releases`, {
-            headers: headers(token),
-            data: { expected_link_id: second, operation_reason: secret },
-          })
-        ).status(),
-      ).toBe(409);
+      await releaseCustomerMemberLink(request, token, customer, secondLink, secret);
+      expect((await release(second, secondLink.version)).status()).toBe(404);
       const history = await customerMemberLinkHistory(request, token, customer);
       expect(history.content).toHaveLength(2);
       expect(

@@ -4,6 +4,8 @@ import {
   listAuditEvents,
   getAuditEvent,
   createCustomer,
+  customerVersion,
+  ifMatch,
   updateCustomer,
   deleteCustomer,
   createCast,
@@ -94,6 +96,8 @@ When(
           {},
           { exists: "true", version: "0", redacted_fields_changed: "name" },
         );
+      const current = async (id: string) =>
+        ifMatch(await customerVersion(request, token, id));
       const customer = await createCustomer(request, token, secret);
       created(customer);
       const path = `/api/customers/${customer}`;
@@ -122,10 +126,12 @@ When(
       );
       await updateCustomer(request, token, customer, patch);
       await updateCustomer(request, token, customer, {});
+      // 権限・店舗の拒否より先に If-Match の欠落（428）が答えるので、拒否の確認にも版を付ける
+      const version = await current(customer);
       expect(
         (
           await request.put(path, {
-            headers: headers(token),
+            headers: { ...headers(token), ...version },
             data: { name: null },
           })
         ).status(),
@@ -136,13 +142,17 @@ When(
       expect(
         (
           await request.put(path, {
-            headers: headers(auditor),
+            headers: { ...headers(auditor), ...version },
             data: { name: secret },
           })
         ).status(),
       ).toBe(403);
       expect(
-        (await request.delete(path, { headers: headers(auditor) })).status(),
+        (
+          await request.delete(path, {
+            headers: { ...headers(auditor), ...version },
+          })
+        ).status(),
       ).toBe(403);
       expect(
         (
@@ -163,7 +173,7 @@ When(
       expect(
         (
           await request.put(path, {
-            headers: { ...headers(token), "X-Store-ID": otherStore },
+            headers: { ...headers(token), "X-Store-ID": otherStore, ...version },
             data: { name: secret },
           })
         ).status(),
@@ -171,7 +181,7 @@ When(
       expect(
         (
           await request.delete(path, {
-            headers: { ...headers(token), "X-Store-ID": otherStore },
+            headers: { ...headers(token), "X-Store-ID": otherStore, ...version },
           })
         ).status(),
       ).toBe(404);
@@ -186,12 +196,16 @@ When(
         (await request.get(path, { headers: headers(token) })).status(),
       ).toBe(404);
       expect(
-        (await request.delete(path, { headers: headers(token) })).status(),
+        (
+          await request.delete(path, {
+            headers: { ...headers(token), ...version },
+          })
+        ).status(),
       ).toBe(404);
       expect(
         (
           await request.put(path, {
-            headers: headers(token),
+            headers: { ...headers(token), ...version },
             data: { name: secret },
           })
         ).status(),
@@ -205,7 +219,7 @@ When(
       expect(
         (
           await request.delete(`/api/customers/${contactParent}`, {
-            headers: headers(token),
+            headers: { ...headers(token), ...(await current(contactParent)) },
           })
         ).status(),
       ).toBe(409);
@@ -230,7 +244,7 @@ When(
       expect(
         (
           await request.delete(`/api/customers/${ordered}`, {
-            headers: headers(token),
+            headers: { ...headers(token), ...(await current(ordered)) },
           })
         ).status(),
       ).toBe(409);
@@ -239,6 +253,8 @@ When(
       const merged = await createCustomer(request, token, secret);
       created(surviving);
       created(merged);
+      // 統合後の詳細は存続側へ解決されるので、被統合側の版は統合の前に読む
+      const mergedVersion = await customerVersion(request, token, merged);
       await mergeCustomers(
         request,
         token,
@@ -246,22 +262,34 @@ When(
         merged,
         "顧客監査拒否の検証",
       );
+      // 統合は被統合側の版を 1 つ進める。統合前に読んだ版は 412、進んだ版なら統合済みの 409
+      for (const [stale, status] of [
+        [mergedVersion, 412],
+        [mergedVersion + 1, 409],
+      ] as const) {
+        expect(
+          (
+            await request.put(`/api/customers/${merged}`, {
+              headers: { ...headers(token), ...ifMatch(stale) },
+              data: { name: secret },
+            })
+          ).status(),
+        ).toBe(status);
+        expect(
+          (
+            await request.delete(`/api/customers/${merged}`, {
+              headers: { ...headers(token), ...ifMatch(stale) },
+            })
+          ).status(),
+        ).toBe(status);
+      }
       expect(
         (
-          await request.put(`/api/customers/${merged}`, {
-            headers: headers(token),
-            data: { name: secret },
+          await request.delete(`/api/customers/${surviving}`, {
+            headers: { ...headers(token), ...(await current(surviving)) },
           })
         ).status(),
       ).toBe(409);
-      for (const id of [surviving, merged])
-        expect(
-          (
-            await request.delete(`/api/customers/${id}`, {
-              headers: headers(token),
-            })
-          ).status(),
-        ).toBe(409);
     }
   },
 );

@@ -17,6 +17,7 @@ import com.kizuna.member.application.MemberLookupService;
 import com.kizuna.member.application.MemberLookupService.MemberLookup;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.user.application.BusinessAudit;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -34,6 +35,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class CustomerMemberLinkServiceTest {
@@ -74,6 +76,21 @@ class CustomerMemberLinkServiceTest {
         .linkedBy(1L)
         .linkedAt(OffsetDateTime.parse("2026-07-01T10:00:00+09:00"))
         .build();
+  }
+
+  /** 解除で名指す、保存済みの有効な紐づけ（id "l1"、版 0）。 */
+  private static CustomerMemberLink releasable() {
+    CustomerMemberLink link = activeLink(7L, MEMBER_CODE);
+    link.setId("l1");
+    ReflectionTestUtils.setField(link, "version", 0L);
+    return link;
+  }
+
+  private void givenActive(CustomerMemberLink link) {
+    Mockito.when(
+            customerMemberLinkRepository.findByStoreIdAndCustomerIdAndStatus(
+                STORE_ID, CUSTOMER_ID, LinkStatus.ACTIVE))
+        .thenReturn(Optional.ofNullable(link));
   }
 
   private void givenSaveReturnsArgument() {
@@ -272,13 +289,10 @@ class CustomerMemberLinkServiceTest {
   @DisplayName("解除は行を消さず RELEASED にし、解除の実行者を記録すること")
   void unlinkReleasesActiveLink() {
     givenCustomerLocked();
-    CustomerMemberLink current = activeLink(7L, MEMBER_CODE);
-    Mockito.when(
-            customerMemberLinkRepository.findByStoreIdAndCustomerIdAndStatus(
-                STORE_ID, CUSTOMER_ID, LinkStatus.ACTIVE))
-        .thenReturn(Optional.of(current));
+    CustomerMemberLink current = releasable();
+    givenActive(current);
 
-    service.unlink(STORE_ID, CUSTOMER_ID, null, "本人依頼", ACTOR_ID);
+    service.unlink(STORE_ID, CUSTOMER_ID, "l1", 0L, "本人依頼", ACTOR_ID);
 
     assertThat(current.getStatus()).isEqualTo(LinkStatus.RELEASED);
     assertThat(current.getReleasedBy()).isEqualTo(ACTOR_ID);
@@ -287,32 +301,32 @@ class CustomerMemberLinkServiceTest {
   }
 
   @Test
-  @DisplayName("紐づけが無い顧客の解除は 409")
-  void unlinkFailsWhenNoActiveLink() {
+  @DisplayName("名指した紐づけが顧客の現に有効な紐づけでなければ 404")
+  void unlinkOfALinkThatIsNotTheActiveOneIsNotFound() {
     givenCustomerLocked();
-    Mockito.when(
-            customerMemberLinkRepository.findByStoreIdAndCustomerIdAndStatus(
-                STORE_ID, CUSTOMER_ID, LinkStatus.ACTIVE))
-        .thenReturn(Optional.empty());
+    givenActive(null);
+    assertThatThrownBy(() -> service.unlink(STORE_ID, CUSTOMER_ID, "l1", 0L, "本人依頼", ACTOR_ID))
+        .isInstanceOf(NotFoundException.class);
 
-    assertThatThrownBy(() -> service.unlink(STORE_ID, CUSTOMER_ID, null, "本人依頼", ACTOR_ID))
-        .isInstanceOf(ConflictException.class)
-        .hasMessageContaining("関連状態が変わりました");
+    givenActive(releasable());
+    assertThatThrownBy(
+            () -> service.unlink(STORE_ID, CUSTOMER_ID, "released", 0L, "本人依頼", ACTOR_ID))
+        .isInstanceOf(NotFoundException.class);
+    Mockito.verify(customerMemberLinkRepository, Mockito.never()).save(any());
   }
 
   @Test
-  @DisplayName("墓標の解除は、関連の照会より先に統合済みとして撥ねられること")
-  void unlinkRejectsTombstonesBeforeReadingTheLink() {
-    // 解除は名指された行そのものを対象にするので統合先へ向け直さない。統合で関連は存続行へ
-    // 移っているため、後ろに置くと「紐づけられている会員がいません」に落ちて理由が伝わらない
+  @DisplayName("見た版より紐づけが新しければ、統合済みの判定より先に 412")
+  void unlinkWithAStaleVersionIsPreconditionFailedBeforeTheTombstoneCheck() {
     givenCustomerLocked();
-    Mockito.when(customerRepository.isMerged(STORE_ID, CUSTOMER_ID)).thenReturn(true);
+    givenActive(releasable());
+    Mockito.lenient().when(customerRepository.isMerged(STORE_ID, CUSTOMER_ID)).thenReturn(true);
 
-    assertThatThrownBy(() -> service.unlink(STORE_ID, CUSTOMER_ID, null, "本人依頼", ACTOR_ID))
+    assertThatThrownBy(() -> service.unlink(STORE_ID, CUSTOMER_ID, "l1", 1L, "本人依頼", ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(() -> service.unlink(STORE_ID, CUSTOMER_ID, "l1", 0L, "本人依頼", ACTOR_ID))
         .isInstanceOf(ConflictException.class)
         .hasMessageContaining("統合済みの顧客です。統合先の顧客を編集してください");
-    Mockito.verify(customerMemberLinkRepository, Mockito.never())
-        .findByStoreIdAndCustomerIdAndStatus(any(), any(), any());
     Mockito.verify(customerMemberLinkRepository, Mockito.never()).save(any());
   }
 
@@ -347,12 +361,9 @@ class CustomerMemberLinkServiceTest {
   @DisplayName("解除は顧客行を排他ロックしてから現在の紐づけを読むこと")
   void unlinkTakesTheCustomerRowLockBeforeResolving() {
     givenCustomerLocked();
-    Mockito.when(
-            customerMemberLinkRepository.findByStoreIdAndCustomerIdAndStatus(
-                STORE_ID, CUSTOMER_ID, LinkStatus.ACTIVE))
-        .thenReturn(Optional.of(activeLink(7L, MEMBER_CODE)));
+    givenActive(releasable());
 
-    service.unlink(STORE_ID, CUSTOMER_ID, null, "本人依頼", ACTOR_ID);
+    service.unlink(STORE_ID, CUSTOMER_ID, "l1", 0L, "本人依頼", ACTOR_ID);
 
     InOrder inOrder = Mockito.inOrder(customerRepository, customerMemberLinkRepository);
     inOrder.verify(customerRepository).findByIdAndStoreIdForUpdate(CUSTOMER_ID, STORE_ID);
