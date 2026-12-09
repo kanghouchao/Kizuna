@@ -1,12 +1,12 @@
 package com.kizuna.point.api;
 
 import com.kizuna.point.api.dto.BenefitRuleCreateRequest;
-import com.kizuna.point.api.dto.BenefitRuleDeactivationRequest;
 import com.kizuna.point.api.dto.BenefitRuleMapper;
 import com.kizuna.point.api.dto.BenefitRuleResponse;
 import com.kizuna.point.api.dto.BenefitRuleSummaryResponse;
 import com.kizuna.point.api.dto.BenefitRuleUpdateRequest;
 import com.kizuna.point.application.BenefitRuleService;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.validation.Valid;
 import java.security.Principal;
@@ -62,25 +62,21 @@ public class BenefitRuleController {
   @PreAuthorize("hasAuthority('PERM_BENEFIT_MANAGE')")
   public ResponseEntity<BenefitRuleResponse> update(
       @PathVariable Long id,
+      @IfMatchVersion long version,
       @Valid @RequestBody BenefitRuleUpdateRequest request,
       Principal principal) {
     var rule =
         benefitRuleService.update(
-            id,
-            request.getVersion(),
-            benefitRuleMapper.toDefinition(request),
-            JwtClaims.userIdOf(principal));
+            id, version, benefitRuleMapper.toDefinition(request), JwtClaims.userIdOf(principal));
     return ResponseEntity.ok(benefitRuleMapper.toResponse(rule));
   }
 
-  /** 停用（退場）。再開の口は無く、二度目は 400 で撥ねる。確認した版と現物がずれていれば 409。 */
+  /** 停用（退場）。再開の口は無く、二度目は 409 で撥ねる。 */
   @PostMapping("/{id}/deactivation")
   @PreAuthorize("hasAuthority('PERM_BENEFIT_MANAGE')")
   public ResponseEntity<Void> deactivate(
-      @PathVariable Long id,
-      @Valid @RequestBody BenefitRuleDeactivationRequest request,
-      Principal principal) {
-    benefitRuleService.deactivate(id, request.getVersion(), JwtClaims.userIdOf(principal));
+      @PathVariable Long id, @IfMatchVersion long version, Principal principal) {
+    benefitRuleService.deactivate(id, version, JwtClaims.userIdOf(principal));
     return ResponseEntity.noContent().build();
   }
 }

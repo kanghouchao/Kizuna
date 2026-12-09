@@ -3,10 +3,13 @@ package com.kizuna.point.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import java.time.LocalDate;
 import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class BenefitRuleTest {
 
@@ -325,7 +328,7 @@ class BenefitRuleTest {
   }
 
   @Test
-  @DisplayName("停用した規則は enabled が falseになり、二度目の停用は拒まれること")
+  @DisplayName("停用した規則は enabled が falseになり、二度目の停用は 409 で拒まれること")
   void deactivationIsOneWayAndNotIdempotent() {
     BenefitRule rule = BenefitRule.define(BenefitRuleType.VISIT, definition().points(100).build());
 
@@ -333,8 +336,19 @@ class BenefitRuleTest {
 
     assertThat(rule.getEnabled()).isFalse();
     assertThatThrownBy(rule::deactivate)
-        .isInstanceOf(InvalidBenefitRuleException.class)
-        .hasMessageContaining("停用済み");
+        .isInstanceOf(ConflictException.class)
+        .hasMessage("停用済みの規則です");
+  }
+
+  @Test
+  @DisplayName("見た版と規則の版が違えば 412 の例外で拒まれること")
+  void requireVersionRejectsAStaleVersion() {
+    BenefitRule rule = BenefitRule.define(BenefitRuleType.VISIT, definition().points(100).build());
+    ReflectionTestUtils.setField(rule, "version", 2L);
+
+    rule.requireVersion(2L);
+    assertThatThrownBy(() -> rule.requireVersion(1L))
+        .isInstanceOf(PreconditionFailedException.class);
   }
 
   @Test

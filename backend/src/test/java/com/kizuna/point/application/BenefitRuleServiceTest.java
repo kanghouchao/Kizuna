@@ -11,9 +11,9 @@ import com.kizuna.point.domain.BenefitRuleRepeatPolicy;
 import com.kizuna.point.domain.BenefitRuleRepository;
 import com.kizuna.point.domain.BenefitRuleStoreScopeType;
 import com.kizuna.point.domain.BenefitRuleType;
-import com.kizuna.point.domain.InvalidBenefitRuleException;
-import com.kizuna.point.domain.StaleBenefitRuleUpdateException;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.user.application.BusinessAudit;
 import java.util.List;
 import java.util.Optional;
@@ -132,7 +132,7 @@ class BenefitRuleServiceTest {
   }
 
   @Test
-  @DisplayName("陳腐化した編集フォームの提出は 409 で撥ねられること")
+  @DisplayName("陳腐化した編集フォームの提出は 412 で撥ねられること")
   void staleUpdateIsRejected() {
     var definition =
         BenefitRuleDefinition.builder()
@@ -144,12 +144,12 @@ class BenefitRuleServiceTest {
     when(benefitRuleRepository.findById(1L)).thenReturn(Optional.of(visitRule));
 
     assertThatThrownBy(() -> benefitRuleService.update(1L, 1L, definition, ACTOR_ID))
-        .isInstanceOf(StaleBenefitRuleUpdateException.class);
+        .isInstanceOf(PreconditionFailedException.class);
     assertThat(visitRule.getName()).isEqualTo("来店ボーナス");
   }
 
   @Test
-  @DisplayName("停用は集約の標識を倒し、二度目は撥ねられること")
+  @DisplayName("停用は集約の標識を倒し、版が合っていても二度目は 409 で撥ねられること")
   void deactivationIsOneWay() {
     when(benefitRuleRepository.findById(1L)).thenReturn(Optional.of(visitRule));
 
@@ -157,7 +157,8 @@ class BenefitRuleServiceTest {
 
     assertThat(visitRule.getEnabled()).isFalse();
     assertThatThrownBy(() -> benefitRuleService.deactivate(1L, 0L, ACTOR_ID))
-        .isInstanceOf(InvalidBenefitRuleException.class);
+        .isInstanceOf(ConflictException.class)
+        .hasMessage("停用済みの規則です");
   }
 
   @Test
@@ -166,7 +167,28 @@ class BenefitRuleServiceTest {
     when(benefitRuleRepository.findById(1L)).thenReturn(Optional.of(visitRule));
 
     assertThatThrownBy(() -> benefitRuleService.deactivate(1L, 1L, ACTOR_ID))
-        .isInstanceOf(StaleBenefitRuleUpdateException.class);
+        .isInstanceOf(PreconditionFailedException.class);
     assertThat(visitRule.getEnabled()).isTrue();
+  }
+
+  @Test
+  @DisplayName("停用済みの規則でも、古い版の停用は 409 より先に 412 で撥ねられること")
+  void staleVersionIsCheckedBeforeDeactivatedState() {
+    visitRule.deactivate();
+    when(benefitRuleRepository.findById(1L)).thenReturn(Optional.of(visitRule));
+
+    assertThatThrownBy(() -> benefitRuleService.deactivate(1L, 1L, ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
+  }
+
+  @Test
+  @DisplayName("存在しない規則の更新・停用は 404 になること")
+  void updateAndDeactivationOfMissingRuleAreNotFound() {
+    when(benefitRuleRepository.findById(99L)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> benefitRuleService.update(99L, 0L, null, ACTOR_ID))
+        .isInstanceOf(NotFoundException.class);
+    assertThatThrownBy(() -> benefitRuleService.deactivate(99L, 0L, ACTOR_ID))
+        .isInstanceOf(NotFoundException.class);
   }
 }

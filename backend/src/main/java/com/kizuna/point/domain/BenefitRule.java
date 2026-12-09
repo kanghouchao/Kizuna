@@ -1,5 +1,7 @@
 package com.kizuna.point.domain;
 
+import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.BaseEntity;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
@@ -102,6 +104,16 @@ public class BenefitRule extends BaseEntity {
     return new BenefitRule(type, definition);
   }
 
+  /**
+   * 操作者が見た版との照合。全量置換も一方通行の停用も、見ていない内容を押し戻し・退場させないために要る。陳腐化した提出は再読込後の正当な更新に見えるので JPA の
+   * {@code @Version} では捕まらない。
+   */
+  public void requireVersion(long expected) {
+    if (!getVersion().equals(expected)) {
+      throw new PreconditionFailedException("他の管理者が更新しました。最新の内容を確認してください");
+    }
+  }
+
   /** 種別以外の五要素を全量で置き換える。停用済みの規則は退場済みなので受け付けない。 */
   public void redefine(BenefitRuleDefinition definition) {
     if (!this.enabled) {
@@ -110,10 +122,10 @@ public class BenefitRule extends BaseEntity {
     assign(definition);
   }
 
-  /** 停用して退場させる。再開の口は無く、二度目は明示的に撥ねる。 */
+  /** 停用して退場させる。取り消せない操作なので、二度目を成功とみなさず保存済みの状態との衝突（409）として撥ねる。 */
   public void deactivate() {
     if (!this.enabled) {
-      throw new InvalidBenefitRuleException("停用済みの規則です");
+      throw new ConflictException("停用済みの規則です");
     }
     this.enabled = false;
   }

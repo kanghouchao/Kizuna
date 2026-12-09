@@ -192,7 +192,7 @@ export function BenefitRuleFormModal({
     const outcome = await writer.write(
       (): Promise<BenefitRuleResponse> =>
         editingId !== null && version !== undefined
-          ? benefitRuleApi.update(editingId, { ...payload, version })
+          ? benefitRuleApi.update(editingId, payload, version)
           : benefitRuleApi.create({ ...payload, type: values.type }),
       {
         success: editingId !== null ? '特典規則を更新しました' : '特典規則を作成しました',
