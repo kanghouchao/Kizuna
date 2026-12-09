@@ -34,15 +34,16 @@ public class MemberWithdrawalService {
 
   /** 本人による退会。会員行のロックが先頭にあり、以後の台帳・関連・申請の書き込みはその直列化の下で進む。 */
   @Transactional
-  public void withdrawSelf(long userId, String reason) {
-    WithdrawnMember withdrawn = memberWithdrawal.withdrawSelf(userId, reason);
+  public void withdrawSelf(long userId, long version, String reason) {
+    WithdrawnMember withdrawn = memberWithdrawal.withdrawSelf(userId, version, reason);
     completeWithdrawal(withdrawn, withdrawn.userId());
   }
 
   /** 職員による代行退会。効果は本人退会と同じで、消去仕訳・関連解除・申請取り下げの操作者を職員の利用者 ID で記録する。 */
   @Transactional
-  public void withdrawByStaff(long memberId, long actorUserId, String reason) {
-    WithdrawnMember withdrawn = memberWithdrawal.withdrawByStaff(memberId, actorUserId, reason);
+  public void withdrawByStaff(long memberId, long version, long actorUserId, String reason) {
+    WithdrawnMember withdrawn =
+        memberWithdrawal.withdrawByStaff(memberId, version, actorUserId, reason);
     completeWithdrawal(withdrawn, actorUserId);
   }
 

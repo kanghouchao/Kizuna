@@ -9,11 +9,14 @@ import {
   createStaffFixture,
   authorizedStoreIds,
   getAuditEvent,
+  ifMatch,
   linkMemberToCustomer,
   listAuditEvents,
   loginAsStoreAdmin,
   loginUser,
   memberIdOf,
+  memberVersionOf,
+  ownMemberVersion,
   registerMember,
 } from "./store-api";
 
@@ -85,15 +88,19 @@ When(
       selfMember.password,
     );
     const self = await request.post("/api/me/member/withdrawal", {
-      headers: { Authorization: `Bearer ${memberToken}` },
+      headers: {
+        Authorization: `Bearer ${memberToken}`,
+        ...ifMatch(await ownMemberVersion(request, memberToken)),
+      },
       data: { reason: secret },
     });
     expect(self.status(), await self.text()).toBe(204);
 
+    const read = await memberVersionOf(request, owner, staffMember.id);
     const denied = await request.post(
       `/api/members/${staffMember.id}/withdrawal`,
       {
-        headers: { Authorization: `Bearer ${staff}` },
+        headers: { Authorization: `Bearer ${staff}`, ...ifMatch(read) },
         data: { reason: secret },
       },
     );
@@ -102,22 +109,34 @@ When(
     const byStaff = await request.post(
       `/api/members/${staffMember.id}/withdrawal`,
       {
-        headers: { Authorization: `Bearer ${owner}` },
+        headers: { Authorization: `Bearer ${owner}`, ...ifMatch(read) },
         data: { reason: secret },
       },
     );
     expect(byStaff.status(), await byStaff.text()).toBe(204);
 
+    // 退会は会員行の版を進める。退会前に読んだ版の再送は 412、読み直した版なら退会済みの 409
+    const stale = await request.post(
+      `/api/members/${staffMember.id}/withdrawal`,
+      {
+        headers: { Authorization: `Bearer ${owner}`, ...ifMatch(read) },
+        data: { reason: secret },
+      },
+    );
+    expect(stale.status()).toBe(412);
     const again = await request.post(
       `/api/members/${staffMember.id}/withdrawal`,
       {
-        headers: { Authorization: `Bearer ${owner}` },
+        headers: {
+          Authorization: `Bearer ${owner}`,
+          ...ifMatch(await memberVersionOf(request, owner, staffMember.id)),
+        },
         data: { reason: secret },
       },
     );
     expect(again.status()).toBe(409);
     const unknown = await request.post("/api/members/999999999/withdrawal", {
-      headers: { Authorization: `Bearer ${owner}` },
+      headers: { Authorization: `Bearer ${owner}`, ...ifMatch(0) },
       data: { reason: secret },
     });
     expect(unknown.status()).toBe(404);

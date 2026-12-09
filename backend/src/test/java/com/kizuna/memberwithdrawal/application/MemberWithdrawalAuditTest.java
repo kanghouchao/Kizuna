@@ -75,12 +75,12 @@ class MemberWithdrawalAuditTest {
   @Test
   @DisplayName("本人退会は 1 行を残す: 主体は本人、店舗なし、消去仕訳が source、件数と版だけが after に入る")
   void selfWithdrawalRecordsOneRowWithClearanceAsSource() {
-    when(memberWithdrawal.withdrawSelf(MEMBER_USER_ID, REASON)).thenReturn(withdrawn());
+    when(memberWithdrawal.withdrawSelf(MEMBER_USER_ID, 3L, REASON)).thenReturn(withdrawn());
     when(ledger.clearForWithdrawal(MEMBER_ID, MEMBER_USER_ID, "会員退会"))
         .thenReturn(new WithdrawalClearance(500, Optional.of(901L)));
     when(applications.withdrawPending(anyLong(), anyLong(), any())).thenReturn(2);
 
-    service.withdrawSelf(MEMBER_USER_ID, REASON);
+    service.withdrawSelf(MEMBER_USER_ID, 3L, REASON);
 
     assertThat(events).hasSize(1);
     AuditEvent event = events.getFirst();
@@ -108,11 +108,11 @@ class MemberWithdrawalAuditTest {
   @Test
   @DisplayName("代行退会の主体は職員で、残高 0 で仕訳が無ければ source なし・消去 0")
   void staffWithdrawalWithZeroBalanceHasNoSource() {
-    when(memberWithdrawal.withdrawByStaff(MEMBER_ID, STAFF_ID, REASON)).thenReturn(withdrawn());
+    when(memberWithdrawal.withdrawByStaff(MEMBER_ID, 3L, STAFF_ID, REASON)).thenReturn(withdrawn());
     when(ledger.clearForWithdrawal(MEMBER_ID, STAFF_ID, "会員退会"))
         .thenReturn(new WithdrawalClearance(0, Optional.empty()));
 
-    service.withdrawByStaff(MEMBER_ID, STAFF_ID, REASON);
+    service.withdrawByStaff(MEMBER_ID, 3L, STAFF_ID, REASON);
 
     AuditEvent event = events.getFirst();
     assertThat(event.getActorId()).isEqualTo(STAFF_ID);
@@ -126,16 +126,16 @@ class MemberWithdrawalAuditTest {
   @Test
   @DisplayName("退会済み（409）や途中の失敗では成功監査を作らない")
   void failuresRecordNothing() {
-    when(memberWithdrawal.withdrawSelf(MEMBER_USER_ID, REASON))
+    when(memberWithdrawal.withdrawSelf(MEMBER_USER_ID, 3L, REASON))
         .thenThrow(new MemberAlreadyWithdrawnException());
-    assertThatThrownBy(() -> service.withdrawSelf(MEMBER_USER_ID, REASON))
+    assertThatThrownBy(() -> service.withdrawSelf(MEMBER_USER_ID, 3L, REASON))
         .isInstanceOf(MemberAlreadyWithdrawnException.class);
 
-    when(memberWithdrawal.withdrawByStaff(MEMBER_ID, STAFF_ID, REASON)).thenReturn(withdrawn());
+    when(memberWithdrawal.withdrawByStaff(MEMBER_ID, 3L, STAFF_ID, REASON)).thenReturn(withdrawn());
     when(ledger.clearForWithdrawal(MEMBER_ID, STAFF_ID, "会員退会"))
         .thenReturn(new WithdrawalClearance(0, Optional.empty()));
     doThrow(new IllegalStateException("関連の解除に失敗")).when(links).releaseAll(MEMBER_ID, STAFF_ID, AT);
-    assertThatThrownBy(() -> service.withdrawByStaff(MEMBER_ID, STAFF_ID, REASON))
+    assertThatThrownBy(() -> service.withdrawByStaff(MEMBER_ID, 3L, STAFF_ID, REASON))
         .isInstanceOf(IllegalStateException.class);
 
     assertThat(events).isEmpty();

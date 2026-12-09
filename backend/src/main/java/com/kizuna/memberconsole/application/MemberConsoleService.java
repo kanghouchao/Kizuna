@@ -57,7 +57,7 @@ public class MemberConsoleService {
   }
 
   /** 職員による代行退会。本人退会と同じ編排を操作者 = 職員で呼ぶ。 */
-  public void withdraw(long memberId, long actorUserId, String reason) {
-    memberWithdrawalService.withdrawByStaff(memberId, actorUserId, reason);
+  public void withdraw(long memberId, long version, long actorUserId, String reason) {
+    memberWithdrawalService.withdrawByStaff(memberId, version, actorUserId, reason);
   }
 }

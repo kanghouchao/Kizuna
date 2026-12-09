@@ -28,6 +28,7 @@ import com.kizuna.point.domain.PointEntry;
 import com.kizuna.settings.application.SystemConfigService;
 import com.kizuna.shared.exception.CommonExceptionHandler;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.shared.storescope.StoreScopeHolder;
@@ -115,6 +116,18 @@ class MemberConsoleControllerTest {
         .andExpect(jsonPath("$.content[0].email_verified").value(false))
         .andExpect(jsonPath("$.content[1].email_verified").value(true))
         .andExpect(jsonPath("$.content[1].email_verified_at").doesNotExist());
+  }
+
+  @Test
+  @DisplayName("詳細は代行退会の If-Match に送る会員行の版を返すこと")
+  void detailCarriesMemberVersion() throws Exception {
+    when(storeScopeResolver.resolve(any())).thenReturn(new StoreScope(Set.of(1L)));
+    when(memberConsoleService.detail(eq(7L), any())).thenReturn(detail(null));
+
+    mockMvc
+        .perform(get("/members/7").with(staff("PERM_MEMBER_VIEW")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.version").value(4));
   }
 
   @Test
@@ -221,13 +234,39 @@ class MemberConsoleControllerTest {
   }
 
   @Test
-  @DisplayName("MEMBER_WITHDRAW を持つ職員は理由を添えて代行退会でき、操作者はトークンの利用者 ID であること")
+  @DisplayName("MEMBER_WITHDRAW を持つ職員は If-Match の版と理由を添えて代行退会でき、操作者はトークンの利用者 ID であること")
   void staffWithMemberWithdrawCanWithdraw() throws Exception {
     mockMvc
         .perform(withdrawal("{\"reason\":\"本人からの電話依頼\"}").with(staff("PERM_MEMBER_WITHDRAW")))
         .andExpect(status().isNoContent());
 
-    verify(memberConsoleService).withdraw(7L, STAFF_USER_ID, "本人からの電話依頼");
+    verify(memberConsoleService).withdraw(7L, 5L, STAFF_USER_ID, "本人からの電話依頼");
+  }
+
+  @Test
+  @DisplayName("If-Match の無い代行退会は 428 で、service に到達しないこと")
+  void missingIfMatchIsPreconditionRequired() throws Exception {
+    mockMvc
+        .perform(
+            post("/members/7/withdrawal")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"理由\"}")
+                .with(staff("PERM_MEMBER_WITHDRAW")))
+        .andExpect(status().isPreconditionRequired());
+
+    verify(memberConsoleService, never()).withdraw(anyLong(), anyLong(), anyLong(), anyString());
+  }
+
+  @Test
+  @DisplayName("見た版より会員行が新しければ代行退会は 412 で返ること")
+  void staleVersionIsPreconditionFailed() throws Exception {
+    doThrow(new PreconditionFailedException("会員が他の操作で更新されています"))
+        .when(memberConsoleService)
+        .withdraw(anyLong(), anyLong(), anyLong(), anyString());
+
+    mockMvc
+        .perform(withdrawal("{\"reason\":\"再度\"}").with(staff("PERM_MEMBER_WITHDRAW")))
+        .andExpect(status().isPreconditionFailed());
   }
 
   @Test
@@ -237,7 +276,7 @@ class MemberConsoleControllerTest {
         .perform(withdrawal("{\"reason\":\"理由\"}").with(staff("PERM_MEMBER_VIEW")))
         .andExpect(status().isForbidden());
 
-    verify(memberConsoleService, never()).withdraw(anyLong(), anyLong(), anyString());
+    verify(memberConsoleService, never()).withdraw(anyLong(), anyLong(), anyLong(), anyString());
   }
 
   @Test
@@ -247,7 +286,7 @@ class MemberConsoleControllerTest {
         .perform(withdrawal("{\"reason\":\"  \"}").with(staff("PERM_MEMBER_WITHDRAW")))
         .andExpect(status().isBadRequest());
 
-    verify(memberConsoleService, never()).withdraw(anyLong(), anyLong(), anyString());
+    verify(memberConsoleService, never()).withdraw(anyLong(), anyLong(), anyLong(), anyString());
   }
 
   @Test
@@ -255,7 +294,7 @@ class MemberConsoleControllerTest {
   void secondWithdrawalConflicts() throws Exception {
     doThrow(new MemberAlreadyWithdrawnException())
         .when(memberConsoleService)
-        .withdraw(anyLong(), anyLong(), anyString());
+        .withdraw(anyLong(), anyLong(), anyLong(), anyString());
 
     mockMvc
         .perform(withdrawal("{\"reason\":\"再度\"}").with(staff("PERM_MEMBER_WITHDRAW")))
@@ -264,7 +303,10 @@ class MemberConsoleControllerTest {
 
   private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
       withdrawal(String body) {
-    return post("/members/7/withdrawal").contentType(MediaType.APPLICATION_JSON).content(body);
+    return post("/members/7/withdrawal")
+        .contentType(MediaType.APPLICATION_JSON)
+        .header("If-Match", "\"5\"")
+        .content(body);
   }
 
   private static RequestPostProcessor staff(String... authorities) {
@@ -287,6 +329,7 @@ class MemberConsoleControllerTest {
     return new MemberDetail(
         new MemberProfile(
             7L,
+            4L,
             "123456789012",
             10L,
             "会員 花子",

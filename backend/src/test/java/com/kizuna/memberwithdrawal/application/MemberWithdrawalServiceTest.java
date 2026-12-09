@@ -52,14 +52,14 @@ class MemberWithdrawalServiceTest {
   @Test
   @DisplayName("会員身分の終端化 → ポイント退会消去 → 関連解除 → 申請取り下げ の順で、同じ会員・操作者・日時を渡す")
   void orchestratesInContractOrder() {
-    when(memberWithdrawal.withdrawSelf(10L, "理由"))
+    when(memberWithdrawal.withdrawSelf(10L, 5L, "理由"))
         .thenReturn(new WithdrawnMember(77L, 10L, AT, 1L, 2L, true));
 
-    service.withdrawSelf(10L, "理由");
+    service.withdrawSelf(10L, 5L, "理由");
 
     var order =
         inOrder(memberWithdrawal, pointLedgerService, linkWithdrawal, applicationWithdrawal);
-    order.verify(memberWithdrawal).withdrawSelf(10L, "理由");
+    order.verify(memberWithdrawal).withdrawSelf(10L, 5L, "理由");
     order.verify(pointLedgerService).clearForWithdrawal(77L, 10L, "会員退会");
     order.verify(linkWithdrawal).releaseAll(77L, 10L, AT);
     order.verify(applicationWithdrawal).withdrawPending(77L, 10L, AT);
@@ -68,17 +68,17 @@ class MemberWithdrawalServiceTest {
   @Test
   @DisplayName("途中の失敗は握らず伝播させ、以後の段へ進まない（巻き戻しは取引境界が担う）")
   void failurePropagatesAndStopsLaterSteps() throws Exception {
-    when(memberWithdrawal.withdrawSelf(10L, "理由"))
+    when(memberWithdrawal.withdrawSelf(10L, 5L, "理由"))
         .thenReturn(new WithdrawnMember(77L, 10L, AT, 1L, 2L, true));
     doThrow(new IllegalStateException("関連の解除に失敗")).when(linkWithdrawal).releaseAll(77L, 10L, AT);
 
-    assertThatThrownBy(() -> service.withdrawSelf(10L, "理由"))
+    assertThatThrownBy(() -> service.withdrawSelf(10L, 5L, "理由"))
         .isInstanceOf(IllegalStateException.class);
 
     verify(applicationWithdrawal, never()).withdrawPending(anyLong(), anyLong(), any());
     assertThat(
             MemberWithdrawalService.class
-                .getMethod("withdrawSelf", long.class, String.class)
+                .getMethod("withdrawSelf", long.class, long.class, String.class)
                 .isAnnotationPresent(Transactional.class))
         .as("全段が一つの取引で確定・巻き戻しされる")
         .isTrue();
@@ -87,14 +87,14 @@ class MemberWithdrawalServiceTest {
   @Test
   @DisplayName("代行退会は会員 ID で終端化し、消去仕訳・関連解除・申請取り下げの操作者を職員の利用者 ID にする")
   void staffWithdrawalRecordsStaffAsActorEverywhere() {
-    when(memberWithdrawal.withdrawByStaff(77L, 42L, "電話依頼"))
+    when(memberWithdrawal.withdrawByStaff(77L, 5L, 42L, "電話依頼"))
         .thenReturn(new WithdrawnMember(77L, 10L, AT, 1L, 2L, true));
 
-    service.withdrawByStaff(77L, 42L, "電話依頼");
+    service.withdrawByStaff(77L, 5L, 42L, "電話依頼");
 
     var order =
         inOrder(memberWithdrawal, pointLedgerService, linkWithdrawal, applicationWithdrawal);
-    order.verify(memberWithdrawal).withdrawByStaff(77L, 42L, "電話依頼");
+    order.verify(memberWithdrawal).withdrawByStaff(77L, 5L, 42L, "電話依頼");
     order.verify(pointLedgerService).clearForWithdrawal(77L, 42L, "会員退会");
     order.verify(linkWithdrawal).releaseAll(77L, 42L, AT);
     order.verify(applicationWithdrawal).withdrawPending(77L, 42L, AT);

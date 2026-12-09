@@ -3,10 +3,12 @@ package com.kizuna.member.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.kizuna.shared.exception.PreconditionFailedException;
 import java.time.OffsetDateTime;
 import java.util.Random;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class MemberTest {
 
@@ -101,6 +103,17 @@ class MemberTest {
 
     assertThatThrownBy(() -> member.withdraw("再度", 7L, OffsetDateTime.now()))
         .isInstanceOf(MemberAlreadyWithdrawnException.class);
+  }
+
+  @Test
+  @DisplayName("操作者が見た版と現物の版が食い違えば 412、一致すれば通る")
+  void requireVersionComparesTheReadVersion() {
+    Member member = fresh();
+    ReflectionTestUtils.setField(member, "version", 3L);
+
+    member.requireVersion(3L);
+    assertThatThrownBy(() -> member.requireVersion(2L))
+        .isInstanceOf(PreconditionFailedException.class);
   }
 
   private static Member fresh() {

@@ -121,16 +121,17 @@ class MemberConsoleServiceTest {
   }
 
   @Test
-  @DisplayName("代行退会は退会の編排を会員 ID・職員の利用者 ID・理由で呼ぶ")
+  @DisplayName("代行退会は退会の編排を会員 ID・If-Match の版・職員の利用者 ID・理由で呼ぶ")
   void withdrawDelegatesToOrchestration() {
-    service.withdraw(7L, 42L, "理由");
+    service.withdraw(7L, 5L, 42L, "理由");
 
-    verify(memberWithdrawalService).withdrawByStaff(7L, 42L, "理由");
+    verify(memberWithdrawalService).withdrawByStaff(7L, 5L, 42L, "理由");
   }
 
   private static MemberProfile profile(OffsetDateTime withdrawnAt) {
     return new MemberProfile(
         7L,
+        4L,
         "123456789012",
         10L,
         "会員 花子",

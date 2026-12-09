@@ -8,6 +8,7 @@ import com.kizuna.memberconsole.api.dto.StaffWithdrawalRequest;
 import com.kizuna.memberconsole.application.MemberConsoleService;
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.shared.storescope.StoreScopeHolder;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.validation.Valid;
 import java.security.Principal;
@@ -72,14 +73,15 @@ public class MemberConsoleController {
         memberConsoleService.entries(id, pageable).map(MemberLedgerEntryResponse::of));
   }
 
-  /** 代行退会。操作者は検証済みトークンの利用者 ID。二度目は 409、存在しない会員は 404。 */
+  /** 代行退会。操作者は検証済みトークンの利用者 ID。存在しない会員は 404、会員行の版の食い違いは 412、退会済みは 409。 */
   @PostMapping("/{id}/withdrawal")
   @PreAuthorize("hasAuthority('PERM_MEMBER_WITHDRAW')")
   public ResponseEntity<Void> withdraw(
       @PathVariable Long id,
+      @IfMatchVersion long version,
       Principal principal,
       @Valid @RequestBody StaffWithdrawalRequest request) {
-    memberConsoleService.withdraw(id, JwtClaims.userIdOf(principal), request.getReason());
+    memberConsoleService.withdraw(id, version, JwtClaims.userIdOf(principal), request.getReason());
     return ResponseEntity.noContent().build();
   }
 }

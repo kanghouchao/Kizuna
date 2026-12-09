@@ -657,6 +657,28 @@ export async function memberIdOf(
   return String(rows[0].id);
 }
 
+/** 職員が読む会員行の版（GET /api/members/{id}, MEMBER_VIEW）。代行退会の If-Match に送る。 */
+export async function memberVersionOf(
+  request: APIRequestContext,
+  token: string,
+  memberId: string,
+) {
+  const response = await request.get(`/api/members/${memberId}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  expect(response.status(), await response.text()).toBe(200);
+  return (await response.json()).version as number;
+}
+
+/** 会員本人が読む自分の会員行の版（GET /api/me/member）。本人退会の If-Match に送る。 */
+export async function ownMemberVersion(request: APIRequestContext, memberToken: string) {
+  const response = await request.get("/api/me/member", {
+    headers: { Authorization: `Bearer ${memberToken}` },
+  });
+  expect(response.status(), await response.text()).toBe(200);
+  return (await response.json()).version as number;
+}
+
 /** 顧客を作成し id を返す（POST /api/customers, hasAuthority('CUSTOMER_MANAGE')）。 */
 export async function createCustomer(
   request: APIRequestContext,

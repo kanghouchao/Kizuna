@@ -24,10 +24,14 @@ describe('member api', () => {
     expect(res).toEqual({ ok: true, url: '/me/member' });
   });
 
-  it('withdraw POSTs /me/member/withdrawal with the reason and returns nothing', async () => {
+  it('withdraw POSTs /me/member/withdrawal with the reason and the member version in If-Match', async () => {
     const client = jest.requireMock('@/shared/api/client').default;
-    await expect(memberApi.withdraw({ reason: '引っ越し' })).resolves.toBeUndefined();
-    expect(client.post).toHaveBeenCalledWith('/me/member/withdrawal', { reason: '引っ越し' });
+    await expect(memberApi.withdraw({ reason: '引っ越し' }, 3)).resolves.toBeUndefined();
+    expect(client.post).toHaveBeenCalledWith(
+      '/me/member/withdrawal',
+      { reason: '引っ越し' },
+      { headers: { 'If-Match': '"3"' } }
+    );
   });
 
   it('notificationSettings GETs /me/member/notification-settings', async () => {
@@ -60,7 +64,7 @@ describe('admin member api', () => {
     expect(page).toEqual({ rows: [{ id: 1 }], page: 0, pageCount: 1, total: 1 });
   });
 
-  it('pointEntries GETs the paged sub-resource and withdraw POSTs the reason', async () => {
+  it('pointEntries GETs the paged sub-resource and withdraw POSTs the reason with the member version in If-Match', async () => {
     client().get.mockResolvedValueOnce({
       data: { content: [], page: { number: 1, total_pages: 2, total_elements: 21 } },
     });
@@ -70,9 +74,11 @@ describe('admin member api', () => {
       params: { page: 1, size: 20 },
     });
     expect(page).toEqual({ rows: [], page: 1, pageCount: 2, total: 21 });
-    await adminMemberApi.withdraw(7, { reason: '電話依頼' });
-    expect(client().post).toHaveBeenLastCalledWith('/members/7/withdrawal', {
-      reason: '電話依頼',
-    });
+    await adminMemberApi.withdraw(7, { reason: '電話依頼' }, 4);
+    expect(client().post).toHaveBeenLastCalledWith(
+      '/members/7/withdrawal',
+      { reason: '電話依頼' },
+      { headers: { 'If-Match': '"4"' } }
+    );
   });
 });

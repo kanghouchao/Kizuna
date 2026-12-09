@@ -14,6 +14,8 @@ export interface MemberRegisterResponse {
 export interface MemberHomeResponse {
   member_code?: string;
   display_name?: string;
+  /** 会員行の版。本人退会の If-Match に送る。 */
+  version: number;
 }
 
 /** 本人による退会の要求（POST /me/member/withdrawal）。memberwithdrawal/api/dto/MemberWithdrawalRequest.java に対応。 */
@@ -99,6 +101,8 @@ export interface AdminMemberLink {
 /** 職員が見る会員の詳細。memberconsole/api/dto/MemberDetailResponse.java に対応。 */
 export interface AdminMemberDetail {
   id: number;
+  /** 会員行の版。代行退会の If-Match に送る。 */
+  version: number;
   member_code?: string;
   display_name?: string;
   email?: string;

@@ -8,7 +8,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 本人（会員）ポータルのホーム解決ユースケース。認証主体の利用者 ID から本人の会員コードのみを返す（他人のデータへの到達経路を持たない）。 */
+/** 本人（会員）ポータルのホーム解決ユースケース。認証主体の利用者 ID から本人の会員コード・表示名・会員行の版だけを返す（他人のデータへの到達経路を持たない）。 */
 @Service
 @RequiredArgsConstructor
 public class MemberSelfService {
@@ -24,7 +24,9 @@ public class MemberSelfService {
             .orElseThrow(() -> new StaleSessionException("認証セッションの主体が存在しません"));
     return memberRepository
         .findByUserId(user.getId())
-        .map(member -> new MemberHome(member.getMemberCode(), user.getDisplayName()))
+        .map(
+            member ->
+                new MemberHome(member.getMemberCode(), user.getDisplayName(), member.getVersion()))
         .orElseThrow(() -> new StaleSessionException("会員情報が存在しません"));
   }
 }

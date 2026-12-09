@@ -11,6 +11,7 @@ import com.kizuna.member.domain.Member;
 import com.kizuna.member.domain.MemberAlreadyWithdrawnException;
 import com.kizuna.member.domain.MemberRepository;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.StaleSessionException;
 import com.kizuna.user.application.CredentialOperations;
 import com.kizuna.user.domain.User;
@@ -76,7 +77,7 @@ class MemberWithdrawalTest {
 
     givenFlushBumpsVersion(member);
 
-    var withdrawn = withdrawal.withdrawSelf(10L, "引っ越し");
+    var withdrawn = withdrawal.withdrawSelf(10L, 3L, "引っ越し");
 
     assertThat(withdrawn.memberId()).isEqualTo(77L);
     assertThat(withdrawn.userId()).isEqualTo(10L);
@@ -100,7 +101,7 @@ class MemberWithdrawalTest {
     when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(memberUser()));
     when(memberRepository.findByUserIdForUpdate(10L)).thenReturn(Optional.of(member));
 
-    assertThatThrownBy(() -> withdrawal.withdrawSelf(10L, "二度目"))
+    assertThatThrownBy(() -> withdrawal.withdrawSelf(10L, 3L, "二度目"))
         .isInstanceOf(MemberAlreadyWithdrawnException.class);
     verify(credentialOperations, never()).withdraw(any(), any());
   }
@@ -109,12 +110,12 @@ class MemberWithdrawalTest {
   @DisplayName("主体や会員が無い（退会済みの旧トークン等）はセッション無効として 401")
   void missingPrincipalOrMemberIsStaleSession() {
     when(userRepository.findByIdForUpdate(99L)).thenReturn(Optional.empty());
-    assertThatThrownBy(() -> withdrawal.withdrawSelf(99L, "理由"))
+    assertThatThrownBy(() -> withdrawal.withdrawSelf(99L, 3L, "理由"))
         .isInstanceOf(StaleSessionException.class);
 
     when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(memberUser()));
     when(memberRepository.findByUserIdForUpdate(10L)).thenReturn(Optional.empty());
-    assertThatThrownBy(() -> withdrawal.withdrawSelf(10L, "理由"))
+    assertThatThrownBy(() -> withdrawal.withdrawSelf(10L, 3L, "理由"))
         .isInstanceOf(StaleSessionException.class);
   }
 
@@ -128,7 +129,7 @@ class MemberWithdrawalTest {
 
     givenFlushBumpsVersion(member);
 
-    var withdrawn = withdrawal.withdrawByStaff(77L, 42L, "電話依頼");
+    var withdrawn = withdrawal.withdrawByStaff(77L, 3L, 42L, "電話依頼");
 
     assertThat(withdrawn.memberId()).isEqualTo(77L);
     assertThat(withdrawn.userId()).isEqualTo(10L);
@@ -146,15 +147,48 @@ class MemberWithdrawalTest {
   @DisplayName("代行退会の対象が無ければ 404、退会済みなら 409 で、利用者には触れない")
   void withdrawByStaffMissingOrAlreadyWithdrawn() {
     when(memberRepository.findByIdForUpdate(99L)).thenReturn(Optional.empty());
-    assertThatThrownBy(() -> withdrawal.withdrawByStaff(99L, 42L, "理由"))
+    assertThatThrownBy(() -> withdrawal.withdrawByStaff(99L, 3L, 42L, "理由"))
         .isInstanceOf(NotFoundException.class);
 
     Member member = member();
     member.withdraw("一度目", 10L, OffsetDateTime.now());
     when(memberRepository.findByIdForUpdate(77L)).thenReturn(Optional.of(member));
     when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(memberUser()));
-    assertThatThrownBy(() -> withdrawal.withdrawByStaff(77L, 42L, "二度目"))
+    assertThatThrownBy(() -> withdrawal.withdrawByStaff(77L, 3L, 42L, "二度目"))
         .isInstanceOf(MemberAlreadyWithdrawnException.class);
     verify(credentialOperations, never()).withdraw(any(), any());
+  }
+
+  @Test
+  @DisplayName("見た版より会員行が新しければ本人退会も代行退会も 412 で、会員にも利用者にも触れない")
+  void staleVersionIsPreconditionFailed() {
+    Member member = member();
+    when(memberRepository.findByUserIdForUpdate(10L)).thenReturn(Optional.of(member));
+    when(memberRepository.findByIdForUpdate(77L)).thenReturn(Optional.of(member));
+    when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(memberUser()));
+
+    assertThatThrownBy(() -> withdrawal.withdrawSelf(10L, 2L, "理由"))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(() -> withdrawal.withdrawByStaff(77L, 2L, 42L, "理由"))
+        .isInstanceOf(PreconditionFailedException.class);
+
+    assertThat(member.isWithdrawn()).isFalse();
+    verify(credentialOperations, never()).withdraw(any(), any());
+    verify(memberRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  @DisplayName("退会済みの会員へ古い版で送れば、退会済みの 409 より先に版の 412 が返る")
+  void staleVersionIsCheckedBeforeAlreadyWithdrawn() {
+    Member member = member();
+    member.withdraw("一度目", 10L, OffsetDateTime.now());
+    when(memberRepository.findByUserIdForUpdate(10L)).thenReturn(Optional.of(member));
+    when(memberRepository.findByIdForUpdate(77L)).thenReturn(Optional.of(member));
+    when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(memberUser()));
+
+    assertThatThrownBy(() -> withdrawal.withdrawSelf(10L, 2L, "二度目"))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(() -> withdrawal.withdrawByStaff(77L, 2L, 42L, "二度目"))
+        .isInstanceOf(PreconditionFailedException.class);
   }
 }

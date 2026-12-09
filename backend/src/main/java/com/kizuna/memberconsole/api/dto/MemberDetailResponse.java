@@ -8,6 +8,7 @@ import java.util.List;
 /**
  * 会員 1 人の照会結果。明細は件数が伸びるので別の端点（{@code /point-entries}）でページ付きに読む。
  *
+ * @param version 会員行の版。代行退会は If-Match でこれを送る
  * @param emailVerifiedAt メールアドレスの検証日時。未検証なら null で応答から消える
  * @param withdrawal 退会情報。未退会なら null で応答から消える
  * @param balances 期限別の利用可能残高（合計は {@code balance}）
@@ -17,6 +18,7 @@ import java.util.List;
  */
 public record MemberDetailResponse(
     long id,
+    long version,
     String memberCode,
     String displayName,
     String email,
@@ -35,6 +37,7 @@ public record MemberDetailResponse(
     var profile = detail.profile();
     return new MemberDetailResponse(
         profile.id(),
+        profile.version(),
         profile.memberCode(),
         profile.displayName(),
         profile.email(),

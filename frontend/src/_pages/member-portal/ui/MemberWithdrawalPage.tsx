@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { memberApi } from '@/entities/member';
 import { useAuth } from '@/entities/user';
-import { useResource, useWrite } from '@/shared/lib';
+import { getApiErrorMessage, useResource, useVersionedWrite } from '@/shared/lib';
+import { notify } from '@/shared/notify';
 import {
   Button,
   Card,
@@ -19,7 +20,9 @@ import {
   FormLabel,
   FormMessage,
   Label,
+  RegionError,
   Textarea,
+  VersionConflictNotice,
 } from '@/shared/ui';
 
 interface WithdrawalFormValues {
@@ -38,27 +41,37 @@ interface WithdrawalFormValues {
 export function MemberWithdrawalPage() {
   const { logout } = useAuth();
   // 開いた時点の GET は、未ログインを 401 の経路でログインへ送る唯一の入口（退会の POST は未ログインだと
-  // CSRF の 403 で止まり、そこへ届かない）。応答は表示しない — 退会の対象は送信時のトークンの本人で、
-  // 開いた時点の本人を名乗るとタブ間で食い違いうる。
-  useResource(() => memberApi.home());
+  // CSRF の 403 で止まり、そこへ届かない）で、退会の If-Match に送る会員行の版の出どころでもある。
+  // 名前は表示しない — 退会の対象は送信時のトークンの本人で、開いた時点の本人を名乗るとタブ間で食い違いうる。
+  const home = useResource(() => memberApi.home());
   const form = useForm<WithdrawalFormValues>({
     defaultValues: { reason: '', understood: false },
   });
   const { control, handleSubmit } = form;
-  const { busy, write } = useWrite();
+  const writer = useVersionedWrite(home.reload);
+  const busy = writer.busy;
   // 退会は成立すると取り消せない。ログアウトに失敗して画面が残っても、同じ手続きを送り直させない
   const [withdrawn, setWithdrawn] = useState(false);
   const understood = useWatch({ control, name: 'understood' });
   const pending = busy || withdrawn;
 
-  const submit = (values: WithdrawalFormValues) =>
-    write(() => memberApi.withdraw({ reason: values.reason }), {
-      failure: '退会の手続きに失敗しました',
+  const submit = (values: WithdrawalFormValues) => {
+    if (!home.data) return;
+    const version = home.data.version;
+    return writer.write(() => memberApi.withdraw({ reason: values.reason }, version), {
+      failure: (error, kind) => {
+        if (kind === 'conflict') {
+          notify.warning(getApiErrorMessage(error, '会員情報が更新されたため退会できませんでした'));
+        } else {
+          notify.error(getApiErrorMessage(error, '退会の手続きに失敗しました'));
+        }
+      },
       onSuccess: () => {
         setWithdrawn(true);
         return logout('member-withdrawn');
       },
     });
+  };
 
   return (
     <div>
@@ -79,59 +92,70 @@ export function MemberWithdrawalPage() {
           </ul>
         </CardContent>
       </Card>
-      <Form {...form}>
-        {/* noValidate: 原生制約が生きている限りブラウザが submit の手前で止め、我々の文言が描かれない。執行は rules が担う */}
-        <form onSubmit={handleSubmit(submit)} noValidate>
-          <Card className="mt-4">
-            <CardHeader>
-              <CardTitle role="heading" aria-level={2}>
-                退会の手続き
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <FormField
-                control={control}
-                name="reason"
-                rules={{
-                  required: '退会理由を入力してください',
-                  maxLength: { value: 500, message: '退会理由は500文字以内で入力してください' },
-                }}
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="text-lg">退会理由</FormLabel>
-                    <FormControl>
-                      <Textarea rows={3} required className="text-lg md:text-lg" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
+      {home.failure !== null ? (
+        <RegionError
+          className="mt-4"
+          message="会員情報を取得できませんでした"
+          onRetry={() => void writer.reload()}
+        />
+      ) : (
+        <Form {...form}>
+          {/* noValidate: 原生制約が生きている限りブラウザが submit の手前で止め、我々の文言が描かれない。執行は rules が担う */}
+          <form onSubmit={handleSubmit(submit)} noValidate>
+            <Card className="mt-4">
+              <CardHeader>
+                <CardTitle role="heading" aria-level={2}>
+                  退会の手続き
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-6">
+                <FormField
+                  control={control}
+                  name="reason"
+                  rules={{
+                    required: '退会理由を入力してください',
+                    maxLength: { value: 500, message: '退会理由は500文字以内で入力してください' },
+                  }}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="text-lg">退会理由</FormLabel>
+                      <FormControl>
+                        <Textarea rows={3} required className="text-lg md:text-lg" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={control}
+                  name="understood"
+                  render={({ field }) => (
+                    <Label className="flex min-h-12 items-center gap-3 text-lg font-normal">
+                      <Checkbox
+                        className="size-6"
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                      上記の内容を理解しました
+                    </Label>
+                  )}
+                />
+                <Button
+                  type="submit"
+                  variant="destructive"
+                  className="h-12 w-full text-lg"
+                  disabled={!understood || pending || !home.data || writer.conflict}
+                >
+                  {pending ? '手続き中...' : '退会する'}
+                </Button>
+                {writer.conflict && (
+                  <VersionConflictNotice busy={busy} onLoad={() => void writer.reload()} />
                 )}
-              />
-              <FormField
-                control={control}
-                name="understood"
-                render={({ field }) => (
-                  <Label className="flex min-h-12 items-center gap-3 text-lg font-normal">
-                    <Checkbox
-                      className="size-6"
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                    />
-                    上記の内容を理解しました
-                  </Label>
-                )}
-              />
-              <Button
-                type="submit"
-                variant="destructive"
-                className="h-12 w-full text-lg"
-                disabled={!understood || pending}
-              >
-                {pending ? '手続き中...' : '退会する'}
-              </Button>
-            </CardContent>
-          </Card>
-        </form>
-      </Form>
+              </CardContent>
+            </Card>
+          </form>
+        </Form>
+      )}
     </div>
   );
 }

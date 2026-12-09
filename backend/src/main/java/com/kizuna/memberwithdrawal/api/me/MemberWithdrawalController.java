@@ -2,6 +2,7 @@ package com.kizuna.memberwithdrawal.api.me;
 
 import com.kizuna.memberwithdrawal.api.dto.MemberWithdrawalRequest;
 import com.kizuna.memberwithdrawal.application.MemberWithdrawalService;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.validation.Valid;
 import java.security.Principal;
@@ -29,8 +30,11 @@ public class MemberWithdrawalController {
   @PostMapping
   @PreAuthorize("hasRole('MEMBER')")
   public ResponseEntity<Void> withdraw(
-      Principal principal, @Valid @RequestBody MemberWithdrawalRequest request) {
-    memberWithdrawalService.withdrawSelf(JwtClaims.userIdOf(principal), request.getReason());
+      @IfMatchVersion long version,
+      Principal principal,
+      @Valid @RequestBody MemberWithdrawalRequest request) {
+    memberWithdrawalService.withdrawSelf(
+        JwtClaims.userIdOf(principal), version, request.getReason());
     return ResponseEntity.noContent().build();
   }
 }

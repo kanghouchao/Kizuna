@@ -37,6 +37,7 @@ import com.kizuna.shared.config.AppProperties;
 import com.kizuna.shared.exception.CommonExceptionHandler;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
 import com.kizuna.shared.persistence.RowLockProbe;
@@ -157,7 +158,7 @@ class MemberWithdrawalIntegrationTest {
     String pending = application(member, "PENDING");
     String confirmed = application(member, "CONFIRMED");
 
-    service.withdrawSelf(member.userId, "引っ越しのため");
+    service.withdrawSelf(member.userId, version(member), "引っ越しのため");
 
     assertThat(
             jdbc.queryForMap(
@@ -252,7 +253,7 @@ class MemberWithdrawalIntegrationTest {
     jdbc.execute(
         "create trigger withdrawal_audit_reject before insert on t_audit_events for each row execute function withdrawal_audit_reject()");
     try {
-      assertThatThrownBy(() -> service.withdrawSelf(member.userId, "やめる"))
+      assertThatThrownBy(() -> service.withdrawSelf(member.userId, version(member), "やめる"))
           .isInstanceOf(DataAccessException.class);
     } finally {
       jdbc.execute("drop trigger withdrawal_audit_reject on t_audit_events");
@@ -293,7 +294,7 @@ class MemberWithdrawalIntegrationTest {
   void withdrawnMemberCannotBeLinkedByCodeAnyMore() {
     var member = member();
     String customer = customer(store);
-    service.withdrawSelf(member.userId, "やめる");
+    service.withdrawSelf(member.userId, version(member), "やめる");
 
     assertThatThrownBy(
             () ->
@@ -314,7 +315,8 @@ class MemberWithdrawalIntegrationTest {
   void zeroBalanceMemberGetsNoEntryAndSecondWithdrawalConflicts() {
     var member = member();
 
-    service.withdrawSelf(member.userId, "利用しなくなった");
+    long read = version(member);
+    service.withdrawSelf(member.userId, read, "利用しなくなった");
 
     assertThat(
             jdbc.queryForObject(
@@ -322,8 +324,12 @@ class MemberWithdrawalIntegrationTest {
                 Long.class,
                 member.memberId))
         .isZero();
-    assertThatThrownBy(() -> service.withdrawSelf(member.userId, "二度目"))
-        .as("対象は利用者 ID で固定され、退会済みの会員行は 409 で撥ねる")
+    assertThat(version(member)).as("退会は会員行の版を進める").isEqualTo(read + 1);
+    assertThatThrownBy(() -> service.withdrawSelf(member.userId, read, "二度目"))
+        .as("退会前に読んだ版の再送は、退会済みの 409 より先に版の 412 で撥ねる")
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(() -> service.withdrawSelf(member.userId, version(member), "二度目"))
+        .as("対象は利用者 ID で固定され、退会後の版で送った退会済みの会員行は 409 で撥ねる")
         .isInstanceOf(MemberAlreadyWithdrawnException.class);
   }
 
@@ -333,7 +339,7 @@ class MemberWithdrawalIntegrationTest {
     jdbc.update(
         "update t_users set line_user_id=? where id=?", "line-" + member.userId, member.userId);
     credit(member.memberId, 100, null);
-    service.withdrawSelf(member.userId, "やめる");
+    service.withdrawSelf(member.userId, version(member), "やめる");
 
     var command = new MemberRegistrationCommand(member.email, "pass12345", "再登録");
     String newCode =
@@ -378,7 +384,7 @@ class MemberWithdrawalIntegrationTest {
     String order = order(store);
     tx.executeWithoutResult(
         status -> ledger.useForOrder(member.memberId, order, store, 200, staff));
-    service.withdrawSelf(member.userId, "やめる");
+    service.withdrawSelf(member.userId, version(member), "やめる");
     assertThat(ledger.balance(member.memberId)).isZero();
 
     var result = tx.execute(status -> ledger.rollbackForOrder(order, "誤完了", staff, 10000));
@@ -410,7 +416,7 @@ class MemberWithdrawalIntegrationTest {
     jdbc.execute(
         "create trigger withdrawal_test_reject before update on t_customer_member_links for each row execute function withdrawal_test_reject()");
     try {
-      assertThatThrownBy(() -> service.withdrawSelf(member.userId, "やめる"))
+      assertThatThrownBy(() -> service.withdrawSelf(member.userId, version(member), "やめる"))
           .isInstanceOf(DataAccessException.class);
     } finally {
       jdbc.execute("drop trigger withdrawal_test_reject on t_customer_member_links");
@@ -463,7 +469,8 @@ class MemberWithdrawalIntegrationTest {
         staff);
     String pending = application(member, "PENDING");
 
-    service.withdrawByStaff(member.memberId, staff, "本人からの電話依頼");
+    long read = version(member);
+    service.withdrawByStaff(member.memberId, read, staff, "本人からの電話依頼");
 
     assertThat(
             jdbc.queryForMap(
@@ -508,7 +515,13 @@ class MemberWithdrawalIntegrationTest {
                 assertThat(row)
                     .containsEntry("actor_id", staff)
                     .containsEntry("originating_store_id", null));
-    assertThatThrownBy(() -> service.withdrawByStaff(member.memberId, staff, "二度目"))
+    assertThat(version(member)).as("代行退会も会員行の版を進める").isEqualTo(read + 1);
+    assertThatThrownBy(() -> service.withdrawByStaff(member.memberId, read, staff, "二度目"))
+        .as("退会前に読んだ版の再送は 412")
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(
+            () -> service.withdrawByStaff(member.memberId, version(member), staff, "二度目"))
+        .as("退会後の版での再送は 409")
         .isInstanceOf(MemberAlreadyWithdrawnException.class);
     assertThat(
             jdbc.queryForObject(
@@ -517,7 +530,7 @@ class MemberWithdrawalIntegrationTest {
                 String.valueOf(member.memberId)))
         .as("再退会の 409 は成功監査を作らない")
         .isEqualTo(1);
-    assertThatThrownBy(() -> service.withdrawByStaff(-1L, staff, "居ない"))
+    assertThatThrownBy(() -> service.withdrawByStaff(-1L, 0L, staff, "居ない"))
         .isInstanceOf(NotFoundException.class);
 
     // 退会済みでも当時の電子メールで引け、既定の有効一覧には出ない。
@@ -595,7 +608,7 @@ class MemberWithdrawalIntegrationTest {
     var console = context.getBean(MemberConsoleService.class);
 
     withdrawWhileAPasswordChangeIsUncommitted(
-        member, () -> console.withdraw(member.memberId, staff, "本人からの電話依頼"));
+        member, () -> console.withdraw(member.memberId, version(member), staff, "本人からの電話依頼"));
   }
 
   @Test
@@ -603,7 +616,7 @@ class MemberWithdrawalIntegrationTest {
     var member = member();
 
     withdrawWhileAPasswordChangeIsUncommitted(
-        member, () -> service.withdrawSelf(member.userId, "利用しなくなった"));
+        member, () -> service.withdrawSelf(member.userId, version(member), "利用しなくなった"));
   }
 
   /**
@@ -643,7 +656,9 @@ class MemberWithdrawalIntegrationTest {
     var console = context.getBean(MemberConsoleService.class);
 
     withdrawWhileAStoreLinkReleaseIsUncommitted(
-        member, staff, () -> console.withdraw(member.memberId, staff, "本人からの電話依頼"));
+        member,
+        staff,
+        () -> console.withdraw(member.memberId, version(member), staff, "本人からの電話依頼"));
   }
 
   @Test
@@ -651,7 +666,9 @@ class MemberWithdrawalIntegrationTest {
     var member = member();
 
     withdrawWhileAStoreLinkReleaseIsUncommitted(
-        member, member.userId, () -> service.withdrawSelf(member.userId, "利用しなくなった"));
+        member,
+        member.userId,
+        () -> service.withdrawSelf(member.userId, version(member), "利用しなくなった"));
   }
 
   /**
@@ -756,6 +773,11 @@ class MemberWithdrawalIntegrationTest {
       Thread.currentThread().interrupt();
       throw new AssertionError(ex);
     }
+  }
+
+  private long version(MemberFixture member) {
+    return jdbc.queryForObject(
+        "select version from t_members where id=?", Long.class, member.memberId);
   }
 
   private record MemberFixture(long memberId, long userId, String email, String memberCode) {}

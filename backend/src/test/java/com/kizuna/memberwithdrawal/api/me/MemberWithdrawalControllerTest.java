@@ -13,6 +13,7 @@ import com.kizuna.member.domain.MemberAlreadyWithdrawnException;
 import com.kizuna.memberwithdrawal.application.MemberWithdrawalService;
 import com.kizuna.settings.application.SystemConfigService;
 import com.kizuna.shared.exception.CommonExceptionHandler;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
 import com.kizuna.shared.storescope.StoreScopeHolder;
 import com.kizuna.user.application.StoreScopeResolver;
@@ -29,7 +30,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
-/** 退会の入口が会員本人にだけ開き、理由の無い要求を 400、再退会を 409 で返すことの単体テスト。 */
+/** 退会の入口が会員本人にだけ開き、会員行の版を If-Match で受け、理由の無い要求を 400、再退会を 409 で返すことの単体テスト。 */
 @WebMvcTest(MemberWithdrawalController.class)
 @Import({
   MemberWithdrawalControllerTest.MethodSecurityConfig.class,
@@ -52,13 +53,39 @@ class MemberWithdrawalControllerTest {
   @MockitoBean private StoreScopeResolver storeScopeResolver;
 
   @Test
-  @DisplayName("会員は理由を添えて退会でき、本文の無い 204 が返ること")
+  @DisplayName("会員は If-Match の版と理由を添えて退会でき、本文の無い 204 が返ること")
   void memberCanWithdraw() throws Exception {
     mockMvc
         .perform(request("{\"reason\":\"引っ越しのため\"}").with(member()))
         .andExpect(status().isNoContent());
 
-    verify(memberWithdrawalService).withdrawSelf(10L, "引っ越しのため");
+    verify(memberWithdrawalService).withdrawSelf(10L, 5L, "引っ越しのため");
+  }
+
+  @Test
+  @DisplayName("If-Match の無い退会は 428 で、退会処理には到達しないこと")
+  void missingIfMatchIsPreconditionRequired() throws Exception {
+    mockMvc
+        .perform(
+            post(PATH)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"理由\"}")
+                .with(member()))
+        .andExpect(status().isPreconditionRequired());
+
+    verify(memberWithdrawalService, never()).withdrawSelf(anyLong(), anyLong(), anyString());
+  }
+
+  @Test
+  @DisplayName("見た版より会員行が新しければ 412 で返ること")
+  void staleVersionIsPreconditionFailed() throws Exception {
+    doThrow(new PreconditionFailedException("会員が他の操作で更新されています"))
+        .when(memberWithdrawalService)
+        .withdrawSelf(anyLong(), anyLong(), anyString());
+
+    mockMvc
+        .perform(request("{\"reason\":\"理由\"}").with(member()))
+        .andExpect(status().isPreconditionFailed());
   }
 
   @Test
@@ -68,7 +95,7 @@ class MemberWithdrawalControllerTest {
         .perform(request("{\"reason\":\"  \"}").with(member()))
         .andExpect(status().isBadRequest());
 
-    verify(memberWithdrawalService, never()).withdrawSelf(anyLong(), anyString());
+    verify(memberWithdrawalService, never()).withdrawSelf(anyLong(), anyLong(), anyString());
   }
 
   @Test
@@ -76,7 +103,7 @@ class MemberWithdrawalControllerTest {
   void secondWithdrawalConflicts() throws Exception {
     doThrow(new MemberAlreadyWithdrawnException())
         .when(memberWithdrawalService)
-        .withdrawSelf(anyLong(), anyString());
+        .withdrawSelf(anyLong(), anyLong(), anyString());
 
     mockMvc.perform(request("{\"reason\":\"再度\"}").with(member())).andExpect(status().isConflict());
   }
@@ -94,6 +121,9 @@ class MemberWithdrawalControllerTest {
   }
 
   private static MockHttpServletRequestBuilder request(String body) {
-    return post(PATH).contentType(MediaType.APPLICATION_JSON).content(body);
+    return post(PATH)
+        .contentType(MediaType.APPLICATION_JSON)
+        .header("If-Match", "\"5\"")
+        .content(body);
   }
 }

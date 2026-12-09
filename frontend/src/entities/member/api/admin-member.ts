@@ -1,4 +1,4 @@
-import { apiClient, PageResult, fromSpringPage, toSpringPageParams } from '@/shared/api';
+import { apiClient, PageResult, fromSpringPage, ifMatch, toSpringPageParams } from '@/shared/api';
 import {
   AdminMemberDetail,
   AdminMemberLedgerEntry,
@@ -41,8 +41,8 @@ export const adminMemberApi = {
     });
     return fromSpringPage(response.data);
   },
-  /** 代行退会（204）。二度目は 409。 */
-  withdraw: async (id: number, data: StaffWithdrawalRequest): Promise<void> => {
-    await apiClient.post(`${BASE_URL}/${id}/withdrawal`, data);
+  /** 代行退会（204）。version は詳細で読んだ会員行の版。 */
+  withdraw: async (id: number, data: StaffWithdrawalRequest, version: number): Promise<void> => {
+    await apiClient.post(`${BASE_URL}/${id}/withdrawal`, data, ifMatch(version));
   },
 };

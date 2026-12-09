@@ -1,4 +1,4 @@
-import { apiClient } from '@/shared/api';
+import { apiClient, ifMatch } from '@/shared/api';
 import {
   MemberHomeResponse,
   MemberNotificationPurpose,
@@ -19,9 +19,9 @@ export const memberApi = {
     const response = await apiClient.get('/me/member');
     return response.data;
   },
-  /** 本人が退会する（204）。成功後は旧トークンが失効しているので呼び出し側がログアウトする。 */
-  withdraw: async (data: MemberWithdrawalRequest): Promise<void> => {
-    await apiClient.post('/me/member/withdrawal', data);
+  /** 本人が退会する（204）。version は home で読んだ会員行の版。成功後は旧トークンが失効しているので呼び出し側がログアウトする。 */
+  withdraw: async (data: MemberWithdrawalRequest, version: number): Promise<void> => {
+    await apiClient.post('/me/member/withdrawal', data, ifMatch(version));
   },
   /** 本人の宛先へ検証メールを再送する（202）。間隔・回数の上限は 429、検証済みは 400。 */
   resendEmailVerification: async (): Promise<void> => {
