@@ -35,6 +35,7 @@ import com.kizuna.receipt.once.OperationReceipts;
 import com.kizuna.receipt.once.Receipt;
 import com.kizuna.receipt.once.ReceiptKey;
 import com.kizuna.shared.config.AppProperties;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import com.kizuna.user.application.BusinessAudit;
@@ -251,6 +252,20 @@ class AdvertisingServiceTest {
     assertThat(persisted.getAllValues().getFirst())
         .isInstanceOfSatisfying(
             AdvertisingCost.class, c -> assertThat(c.getMediumId()).isEqualTo("m1"));
+  }
+
+  @Test
+  void aStaleSourceVersionNamesTheSourceVersionField() {
+    assertThatThrownBy(
+            () ->
+                service.copy(
+                    STORE_ID,
+                    new CopyRequest(1L, "引継ぎ", UUID.randomUUID()).command("2026-10", 0L),
+                    42L))
+        .isInstanceOfSatisfying(
+            ConflictException.class,
+            e -> assertThat(e.details()).containsOnlyKeys("source_version"));
+    verify(records, never()).persist(any());
   }
 
   @Test

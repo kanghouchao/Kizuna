@@ -450,3 +450,41 @@ test('再試行の応答の前に詳細を閉じても、履歴を取り直す�
   await waitFor(() => expect(tasks.list).toHaveBeenCalledTimes(listed + 1));
   expect(notify.success).toHaveBeenCalledWith('再試行の結果を記録しました');
 });
+test('最新の状態の取得中は中断を送れず、取得前の状態で中断の結果を戻さないこと', async () => {
+  const running = { ...row, status: 'RUNNING' as const };
+  const interrupted = { ...running, status: 'INTERRUPTED' as const, version: 4 };
+  const detail = (execution: ExecutionSummary) => ({
+    execution,
+    logical_key: 'daily',
+    retry_of: null,
+    initiated_by: null,
+    reason: '初回実行',
+  });
+  tasks.list.mockResolvedValue({ rows: [running], page: 0, pageCount: 1, total: 1 });
+  let release!: (value: ReturnType<typeof detail>) => void;
+  tasks.get
+    .mockResolvedValueOnce(detail(running))
+    .mockImplementationOnce(() => new Promise(resolve => (release = resolve)))
+    .mockResolvedValue(detail(interrupted));
+  tasks.interrupt.mockResolvedValue(detail(interrupted));
+  render(<TaskExecutionsPage />);
+  fireEvent.click(await screen.findByRole('button', { name: '詳細' }));
+  const modal = screen.getByRole('dialog');
+  fireEvent.change(await within(modal).findByLabelText('操作の理由'), {
+    target: { value: '停止を確認' },
+  });
+  fireEvent.click(within(modal).getByRole('button', { name: '最新の状態を取得' }));
+  await waitFor(() => expect(tasks.get).toHaveBeenCalledTimes(2));
+  const submit = within(modal).getByRole('button', { name: '中断を確認して記録' });
+  expect(submit).toBeDisabled();
+  expect(within(modal).getByLabelText('操作の理由')).toHaveValue('停止を確認');
+  fireEvent.click(submit);
+  await act(async () => release(detail(running)));
+  expect(tasks.interrupt).not.toHaveBeenCalled();
+
+  await waitFor(() => expect(submit).toBeEnabled());
+  fireEvent.click(submit);
+  expect(await within(modal).findByText('中断確認済み', { exact: true })).toBeVisible();
+  expect(tasks.interrupt).toHaveBeenCalledWith(1, 3, '停止を確認');
+  expect(within(modal).queryByText('実行中', { exact: true })).not.toBeInTheDocument();
+});

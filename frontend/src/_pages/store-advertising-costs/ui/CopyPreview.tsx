@@ -29,15 +29,21 @@ export function CopyPreview({
   onSubmit: (m: Mutation) => void;
 }) {
   const source = previousMonth(month);
-  const [page, setPage] = useState(0);
+  // 確認のやり直し（親の読み直し・再試行）ごとに先頭のページから。ページはやり直しの回に紐づけて持ち、
+  // 回が替わった描画で 0 に戻すので、古いページで取りに行く描画を挟まない。
+  const [retry, setRetry] = useState(0);
+  const round = `${refresh}:${retry}`;
+  const [paging, setPaging] = useState({ round, page: 0 });
+  const page = paging.round === round ? paging.page : 0;
+  const setPage = (next: number) => setPaging({ round, page: next });
   const expected = useRef<number | null>(null);
-  const read = useRef(refresh);
+  const read = useRef(round);
   const preview = useResource(
     source
       ? async () => {
-          // 読み直しは前月の版が進んだ後にも来るので、前に見た版との突き合わせを最初からやり直す
-          if (read.current !== refresh) {
-            read.current = refresh;
+          // やり直しは前月の版が進んだ後にも来るので、前に見た版との突き合わせを最初からやり直す
+          if (read.current !== round) {
+            read.current = round;
             expected.current = null;
           }
           const before = await advertisingApi.month(source);
@@ -46,16 +52,18 @@ export function CopyPreview({
             advertisingApi.month(month),
           ]);
           const after = await advertisingApi.month(source);
+          // 件数があるのに行の無いページは、確認できる金額を一行も見せずに送らせることになる
           if (
             before.version !== after.version ||
-            (expected.current !== null && expected.current !== after.version)
+            (expected.current !== null && expected.current !== after.version) ||
+            (after.entry_count > 0 && rows.content.length === 0)
           )
             throw new Error('前月が更新されています。再確認してください。');
           expected.current = after.version;
           return { source: after, target, rows };
         }
       : null,
-    [source, month, page, refresh]
+    [source, month, page, round]
   );
   const form = useForm<{ reason: string }>({ defaultValues: { reason: '' } });
   const formId = useId();
@@ -72,11 +80,7 @@ export function CopyPreview({
       ) : preview.failure ? (
         <RegionError
           message="前月が更新されたか、取得に失敗しました。先頭から再確認してください。"
-          onRetry={() => {
-            expected.current = null;
-            if (page === 0) void preview.reload();
-            else setPage(0);
-          }}
+          onRetry={() => setRetry(v => v + 1)}
         />
       ) : (
         data && (
@@ -89,7 +93,7 @@ export function CopyPreview({
               <CostTable rows={data.rows.content} />
             </TableCard>
             <div className="flex items-center gap-3">
-              <Button variant="outline" disabled={page === 0} onClick={() => setPage(p => p - 1)}>
+              <Button variant="outline" disabled={page === 0} onClick={() => setPage(page - 1)}>
                 前のページ
               </Button>
               <span>
@@ -98,7 +102,7 @@ export function CopyPreview({
               <Button
                 variant="outline"
                 disabled={page + 1 >= data.rows.page.total_pages}
-                onClick={() => setPage(p => p + 1)}
+                onClick={() => setPage(page + 1)}
               >
                 次のページ
               </Button>

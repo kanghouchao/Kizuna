@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react';
 import { advertisingApi, validMonth, type Cost, type Mutation } from '../api/advertising';
 import Link from 'next/link';
 import {
-  getApiErrorMessage,
   isConflict,
   isNotFound,
   isPreconditionFailed,
@@ -12,7 +11,6 @@ import {
   useListPage,
   useResource,
 } from '@/shared/lib';
-import { notify } from '@/shared/notify';
 import { fromSpringPage, getSessionUserId } from '@/shared/api';
 import {
   Button,
@@ -168,14 +166,14 @@ function MonthPage({
     [editorKey, setEditorKey] = useState(0),
     [copyRevision, setCopyRevision] = useState(0),
     [conflict, setConflict] = useState(false),
-    [loadingLatest, setLoadingLatest] = useState(false);
-  // 開いている対象の世代。読み込みの応答が届く前に対象が替わったら、その応答は捨てる。
-  const generation = useRef(0);
+    // 案内から読み込む行。対象を替えるか閉じると外し、在途の応答を捨てさせる。
+    [latestOf, setLatestOf] = useState<{ id: string } | null>(null);
   const list = useListPage<Cost, void>(
     async page => fromSpringPage(await advertisingApi.list(month, page)),
     undefined
   );
   const totals = useResource(() => advertisingApi.month(month), [month, revision]);
+  const latest = useResource(latestOf ? () => advertisingApi.get(latestOf.id) : null, [latestOf]);
   function refresh() {
     list.reload();
     setRevision(v => v + 1);
@@ -186,7 +184,7 @@ function MonthPage({
   });
   useReloadAfterOperation(store, month, () => reload.current());
   function show(t: Target) {
-    generation.current += 1;
+    setLatestOf(null);
     setMissing(false);
     setConflict(false);
     setTarget(t);
@@ -197,7 +195,7 @@ function MonthPage({
     setOpen(true);
   }
   function close() {
-    generation.current += 1;
+    setLatestOf(null);
     setConflict(false);
     setOpen(false);
   }
@@ -228,23 +226,21 @@ function MonthPage({
       ...outcome(pending.payload.kind),
     });
   }
-  async function loadLatest() {
-    if (!target || !('cost' in target)) return;
-    const opened = generation.current;
-    setLoadingLatest(true);
-    try {
-      const current = await advertisingApi.get(target.cost.id);
-      if (generation.current === opened) show({ kind: target.kind, cost: current });
-    } catch (error) {
-      if (generation.current !== opened) return;
-      if (isNotFound(error)) {
-        setConflict(false);
-        setMissing(true);
-      } else notify.error(getApiErrorMessage(error, LOAD_FAILURE));
-    } finally {
-      setLoadingLatest(false);
-    }
-  }
+  // 新しく読み込めた行でだけ入力を置き換える。読み込みを外しても前の値は残るが、値が替わらないので再び適用しない。
+  const loaded = latest.data;
+  useEffect(() => {
+    if (loaded && target && 'cost' in target) show({ kind: target.kind, cost: loaded });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded]);
+  // 読み込む間に行が消えていたら、見つからない案内の文言どおり一覧と月合計を読み直す
+  const latestMissing = latest.failure === 'notFound';
+  useEffect(() => {
+    if (!latestMissing) return;
+    setLatestOf(null);
+    setConflict(false);
+    setMissing(true);
+    reload.current();
+  }, [latestMissing]);
   const unknown = pending?.phase === 'unknown';
   const noticeRef = useRef<HTMLElement>(null);
   // 本文を下まで送ってから送信すると、先頭に出た案内は表示範囲の外にある。結果不明になったときに一度だけ見える位置へ送る。
@@ -396,7 +392,15 @@ function MonthPage({
             )
           )}
           {conflict && !missing && (
-            <VersionConflictNotice busy={loadingLatest} onLoad={() => void loadLatest()} />
+            <>
+              <VersionConflictNotice
+                busy={latest.isLoading}
+                onLoad={() => target && 'cost' in target && setLatestOf({ id: target.cost.id })}
+              />
+              {latest.failure === 'error' && (
+                <RegionError message={LOAD_FAILURE} onRetry={() => void latest.reload()} />
+              )}
+            </>
           )}
         </DialogFrame>
       </Dialog>
@@ -404,5 +408,4 @@ function MonthPage({
   );
 }
 const FAILURE = '保存できませんでした。通信状態と対象店舗を確認してください。';
-const LOAD_FAILURE =
-  '最新の広告費を読み込めませんでした。通信状態を確認してもう一度お試しください。';
+const LOAD_FAILURE = '最新の広告費を読み込めませんでした。';
