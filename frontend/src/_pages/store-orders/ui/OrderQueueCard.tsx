@@ -12,8 +12,7 @@ import {
   isWebApplicationRoute,
   orderApi,
 } from '@/entities/order';
-import { getApiErrorMessage, requireId, storePath, useVersionedWrite } from '@/shared/lib';
-import { notify } from '@/shared/notify';
+import { requireId, storePath, useVersionedWrite } from '@/shared/lib';
 import { UNLINKED_NOTE, customerLabel } from '../lib/customerLabel';
 import {
   Badge,
@@ -27,6 +26,7 @@ import {
   Textarea,
 } from '@/shared/ui';
 import { useCurrentStoreId } from '@/entities/user';
+import { writeFromCard } from './orderCardWrite';
 
 /** 取消の理由の上限。サーバ側の列長（500）と揃える。 */
 const CANCEL_REASON_MAX_LENGTH = 500;
@@ -86,9 +86,9 @@ export function OrderQueueCard({
 
   // 取消した受注はもう「対応が要る」群の対象ではないので、手元から取り除く。群から外す行を名指すのに
   // 確かな識別子が要るので、名指せないなら送る前に止める
-  // 版の競合ではすぐに取り直す。取り直しはカードを外さず理由の欄も播き直さないので、書いた理由は残る
-  const cancel = async (reason: string) => {
-    const outcome = await writer.write(
+  const cancel = (reason: string) =>
+    writeFromCard(
+      writer,
       async () => {
         const id = requireId(order.id, '受注');
         await orderApi.cancel(id, order.version, { reason });
@@ -97,17 +97,10 @@ export function OrderQueueCard({
       },
       {
         success: '受注を取消しました',
-        failure: (error, kind) =>
-          kind === 'conflict'
-            ? notify.warning(
-                '受注が他の操作で更新されていたため、取消していません。最新の内容を読み込みます'
-              )
-            : // 指名の再検証や終端の凍結など、サーバは対処方法を含む文言を返す。汎用文言に潰さない
-              notify.error(getApiErrorMessage(error, '取消に失敗しました')),
+        conflict: '受注が他の操作で更新されていたため、取消していません。最新の内容を読み込みます',
+        failure: '取消に失敗しました',
       }
     );
-    if (outcome === 'conflict') await writer.reload();
-  };
 
   return (
     <li className="bg-card space-y-3 rounded-lg border p-4 shadow-sm">

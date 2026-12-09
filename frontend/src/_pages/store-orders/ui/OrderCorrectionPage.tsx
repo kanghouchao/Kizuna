@@ -1,7 +1,7 @@
 'use client';
 
-import { StaleOrderError, useOrderConfirmation } from './useOrderConfirmation';
-import { INPUT_KEPT_MESSAGE, LATEST_LOADED_MESSAGE, STALE_MESSAGE } from './orderStaleMessages';
+import { useOrderConfirmation } from './useOrderConfirmation';
+import { useStaleOrderInput } from './useStaleOrderInput';
 
 import { OrderCourseField } from './OrderCourseField';
 import { OrderSpecialServicesField } from './OrderSpecialServicesField';
@@ -23,7 +23,6 @@ import {
 import { ExternalLinkIcon } from 'lucide-react';
 import {
   getApiErrorMessage,
-  isPreconditionFailed,
   storePath,
   useKeyedResource,
   useResourceInitialization,
@@ -137,22 +136,12 @@ function CorrectionEditor() {
     orderApi.get(orderId)
   );
   const { data: current, isLoading, failure, reload } = resource;
-  const scope = `${storeId}:${orderId}`;
+  // 入力を残す取り直しの間はフォームを外さない。外すと、欄が自分で持つ選択中の表示名が元に戻る。
+  // 版が食い違った受注は、操作者が読み込みを選ぶまで入力を残し、その間は訂正を塞ぐ
   const writer = useVersionedWrite(reload);
+  const order = useStaleOrderInput(`${storeId}:${orderId}`, writer);
+  const { keepingInput, stale, loadLatest } = order;
   const { busy } = writer;
-  // 次の播種で操作者の入力を残す対象。播種で必ず消し、対象を名乗らせるので別の受注へは漏れない。
-  // 残す取り直しの間はフォームを外さない。外すと、欄が自分で持つ選択中の表示名が元に戻る
-  const [keepInputFor, setKeepInputFor] = useState<string | null>(null);
-  const keepingInput = keepInputFor === scope;
-  // 版が食い違った受注。入力は操作者が読み込みを選ぶまで残し、その間は訂正を塞ぐ
-  const [staleFor, setStaleFor] = useState<string | null>(null);
-  const stale = staleFor === scope;
-  // 取り直しを始める操作はここを通し、入力を残すか置き換えるかを決める。
-  // 取得失敗の再試行は直前の決定を引き継ぐ（入力を残す取り直しの失敗で入力を失わない）
-  const reloadOrder = (keep: boolean) => {
-    setKeepInputFor(keep ? scope : null);
-    return writer.reload();
-  };
 
   const form = useForm<OrderCorrectionFormValues>({ defaultValues: EMPTY_VALUES });
   const { handleSubmit, control } = form;
@@ -182,8 +171,7 @@ function CorrectionEditor() {
       },
       keepingInput
     );
-    setKeepInputFor(null);
-    if (!keepingInput) setStaleFor(null);
+    order.seeded();
   });
   const seeded = current !== null && (keepingInput || (initialized && !isLoading));
   const completed = current?.status === 'COMPLETED' && !current.completion_invalidated;
@@ -202,16 +190,6 @@ function CorrectionEditor() {
     } catch {
       return '不明';
     }
-  };
-
-  // 通知は消えるので、画面にも止めている理由を残す（押せなくなった操作のそばの案内）
-  const markStale = () => {
-    setStaleFor(scope);
-    notify.warning(STALE_MESSAGE);
-  };
-  const loadLatest = async () => {
-    const result = await reloadOrder(false);
-    if (result.status === 'success' && result.isCurrent()) notify.success(LATEST_LOADED_MESSAGE);
   };
 
   const submit = async (values: OrderCorrectionFormValues) => {
@@ -237,25 +215,22 @@ function CorrectionEditor() {
       );
     } catch (error) {
       // 試算が版の食い違いで止まったときだけここへ来る
-      if (error instanceof StaleOrderError && error.reloadNow) await loadLatest();
-      else markStale();
+      await order.settleStalePreview(error);
       return;
     }
     if (!token) return;
-    let stale = false;
-    const outcome = await writer.write(
+    await order.write(
       () => orderApi.correct(orderId, version, { ...request, confirmation_token: token }),
       {
         failure: error => {
-          stale = isPreconditionFailed(error);
-          if (!operation.isCurrent() || stale) return;
+          if (!operation.isCurrent()) return;
           notify.error(getApiErrorMessage(error, '受注の訂正に失敗しました'));
         },
         onSuccess: corrected => {
           if (!operation.isCurrent()) return;
           notify.success('受注を訂正しました');
           setOutcome({ result: corrected, memberCode: '不明', orderId, storeId });
-          void reloadOrder(false);
+          void order.reloadOrder(false);
           // 補助情報の遅延で訂正結果を隠さない。詳細再取得後の世代に結び付け、旧対象へは反映しない。
           const enrichment = resource.capture();
           void attributedMemberCode().then(memberCode => {
@@ -267,14 +242,6 @@ function CorrectionEditor() {
         },
       }
     );
-    if (outcome !== 'conflict') return;
-    // 版の食い違い（412）は操作者の読み込みを待つ。業務の競合（409）は入力を残したまま版を取り直す
-    if (stale) {
-      markStale();
-      return;
-    }
-    const result = await reloadOrder(true);
-    if (result.status === 'success' && result.isCurrent()) notify.success(INPUT_KEPT_MESSAGE);
   };
 
   return (

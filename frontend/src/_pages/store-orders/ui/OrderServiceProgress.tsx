@@ -5,12 +5,12 @@ import { useStoreContext } from '@/entities/user';
 import { Order, orderApi, ORDER_STATUS_LABELS } from '@/entities/order';
 import {
   getApiErrorMessage,
-  isPreconditionFailed,
   KeyedResource,
   useKeyedResource,
   useVersionedWrite,
 } from '@/shared/lib';
 import { Button, Input, Label, Pager, RegionError, VersionConflictNotice } from '@/shared/ui';
+import { writeOrder } from './useStaleOrderInput';
 
 /** 編集画面と同じ受注の版を送るので、書き込みは編集画面のものを共有する。競合はどちらの送信も塞ぐ。 */
 type OrderWriter = Pick<ReturnType<typeof useVersionedWrite>, 'busy' | 'conflict' | 'write'>;
@@ -46,26 +46,19 @@ export function OrderServiceProgress({
     order.id ? () => orderApi.specialServiceEvents(order.id!, page) : null
   );
   const start = async () => {
-    let versionConflict = false;
-    const outcome = await writer.write(
+    // 版の食い違いは操作者の読み込みに任せ、未保存の編集を別の操作者の内容と黙って混ぜない
+    await writeOrder(
+      writer,
       () => orderApi.start(order.id!, order.version!, reason.trim()),
       {
         // 失敗は toast ではなく、この節の中に出す
-        failure: e => {
-          versionConflict = isPreconditionFailed(e);
-        },
+        failure: () => {},
         onSuccess: onOrderUpdated,
-        onFailure: e => {
-          if (!versionConflict) {
-            setError(getApiErrorMessage(e, '開始できませんでした。最新の受注を確認してください。'));
-          }
-        },
-      }
+        onFailure: e =>
+          setError(getApiErrorMessage(e, '開始できませんでした。最新の受注を確認してください。')),
+      },
+      { onStale, onReload }
     );
-    if (outcome !== 'conflict') return;
-    // 版の食い違いは操作者の読み込みに任せ、未保存の編集を別の操作者の内容と黙って混ぜない
-    if (versionConflict) onStale();
-    else await onReload();
   };
   return (
     <section
