@@ -5,8 +5,7 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { CircleCheckIcon } from 'lucide-react';
 import { OrderApplicationRow, orderApplicationApi } from '@/entities/order';
-import { getApiErrorMessage, requireId, useVersionedWrite } from '@/shared/lib';
-import { notify } from '@/shared/notify';
+import { requireId, useVersionedWrite } from '@/shared/lib';
 import {
   Badge,
   Button,
@@ -18,6 +17,7 @@ import {
   FormMessage,
   Textarea,
 } from '@/shared/ui';
+import { writeFromCard } from './orderCardWrite';
 
 /** 謝絶の理由の上限。サーバ側の列長（500）と揃える。 */
 const DECLINE_REASON_MAX_LENGTH = 500;
@@ -60,9 +60,9 @@ export function OrderApplicationCard({
   const [declining, setDeclining] = useState(false);
   const declineForm = useForm<{ reason: string }>({ defaultValues: { reason: '' } });
 
-  // 版の競合ではすぐに取り直す。取り直しはカードを外さず理由の欄も播き直さないので、書いた理由は残る
-  const decline = async (reason: string) => {
-    const outcome = await writer.write(
+  const decline = (reason: string) =>
+    writeFromCard(
+      writer,
       async () => {
         const id = requireId(application.id, '予約申請');
         await orderApplicationApi.decline(id, application.version, { reason });
@@ -71,17 +71,11 @@ export function OrderApplicationCard({
       },
       {
         success: '予約申請を謝絶しました',
-        failure: (error, kind) =>
-          kind === 'conflict'
-            ? notify.warning(
-                '予約申請が他の操作で更新されていたため、謝絶していません。最新の内容を読み込みます'
-              )
-            : // 失効や処理済みなど、サーバは対処方法を含む文言を返す。汎用文言に潰さない
-              notify.error(getApiErrorMessage(error, '謝絶に失敗しました')),
+        conflict:
+          '予約申請が他の操作で更新されていたため、謝絶していません。最新の内容を読み込みます',
+        failure: '謝絶に失敗しました',
       }
     );
-    if (outcome === 'conflict') await writer.reload();
-  };
 
   return (
     <li className="bg-card space-y-3 rounded-lg border p-4 shadow-sm">

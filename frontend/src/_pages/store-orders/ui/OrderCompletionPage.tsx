@@ -19,8 +19,6 @@ import {
 import {
   getApiErrorMessage,
   integerRule,
-  isConflict,
-  isPreconditionFailed,
   useKeyedResource,
   useResourceInitialization,
   useVersionedWrite,
@@ -45,8 +43,8 @@ import { reseedForm } from '../lib/reseedForm';
 import { OrderEditorSection } from './OrderEditorSection';
 import { OrderFeeLinesField } from './OrderFeeLinesField';
 import { ReceiptTokenDialog } from './ReceiptTokenDialog';
-import { StaleOrderError, useOrderConfirmation } from './useOrderConfirmation';
-import { INPUT_KEPT_MESSAGE, LATEST_LOADED_MESSAGE, STALE_MESSAGE } from './orderStaleMessages';
+import { useOrderConfirmation } from './useOrderConfirmation';
+import { useStaleOrderInput } from './useStaleOrderInput';
 
 interface OrderCompletionFormValues {
   /** 会計の内訳。合計はこの総和としてサーバが導出するので、画面に会計金額の欄は無い。 */
@@ -88,27 +86,20 @@ function Completion({ id }: { id: string }) {
 
   const resource = useKeyedResource<Order>(['order', storeId, id], () => orderApi.get(id));
   const { data: detail, failure: detailFailure, reload: reloadDetail } = resource;
+  // 入力を残す取り直しの間はフォームを外さない（外すと入力中の欄の状態を失う）。
+  // 版が食い違った受注は、操作者が読み込みを選ぶまで入力を残し、その間は完了を塞ぐ。
+  // 取り直した受注が終端なら、播き直さずに画面が終端を名乗る（案内は重ねない）
   const writer = useVersionedWrite(reloadDetail);
+  const order = useStaleOrderInput(`${storeId}:${id}`, writer, latest => !isTerminal(latest));
+  const { keepingInput, stale, loadLatest } = order;
   const { busy } = writer;
-  // 次の播種で操作者の入力を残すか。画面は対象ごとに作り直すので、真偽で足りる。播種で必ず消す。
-  // 残す取り直しの間はフォームを外さない（外すと入力中の欄の状態を失う）
-  const [keepingInput, setKeepingInput] = useState(false);
-  // 版が食い違った受注。入力は操作者が読み込みを選ぶまで残し、その間は完了を塞ぐ
-  const [stale, setStale] = useState(false);
-  // 取り直しを始める操作はここを通し、入力を残すか置き換えるかを決める。
-  // 取得失敗の再試行は直前の決定を引き継ぐ（入力を残す取り直しの失敗で入力を失わない）
-  const reloadOrder = (keep: boolean) => {
-    setKeepingInput(keep);
-    return writer.reload();
-  };
   const usePoints = useWatch({ control, name: 'use_points' });
   const chargeAmount =
     feeLinesTotal(useWatch({ control, name: 'fee_lines' }) ?? []) +
     (detail?.course.price ?? 0) +
     (detail?.special_services ?? []).reduce((sum, item) => sum + item.price, 0);
   const initialized = useResourceInitialization(resource.success, detail => {
-    setKeepingInput(false);
-    if (!keepingInput) setStale(false);
+    order.seeded();
     if (isTerminal(detail)) return;
     reseedForm(
       form,
@@ -141,25 +132,6 @@ function Completion({ id }: { id: string }) {
   // 会員へ帰属しなかった完了でだけ返る伝票トークン。生値はこの応答にしか現れないので、メモリにだけ持つ
   const [receiptToken, setReceiptToken] = useState<string | null>(null);
 
-  // 通知は消えるので、画面にも止めている理由を残す（押せなくなった操作のそばの案内）
-  const markStale = () => {
-    setStale(true);
-    notify.warning(STALE_MESSAGE);
-  };
-  const loadLatest = async () => {
-    // 取り直した受注が終端なら、播き直さずに画面が終端を名乗る（案内は重ねない）
-    const result = await reloadOrder(false);
-    if (result.status === 'success' && result.isCurrent() && !isTerminal(result.data)) {
-      notify.success(LATEST_LOADED_MESSAGE);
-    }
-  };
-  const reloadKeepingInput = async () => {
-    const result = await reloadOrder(true);
-    if (result.status === 'success' && result.isCurrent() && !isTerminal(result.data)) {
-      notify.success(INPUT_KEPT_MESSAGE);
-    }
-  };
-
   const submit = async (values: OrderCompletionFormValues) => {
     // 版は完了の必須項目。詳細が無い／版を運んでいない姿では送る先が決まらないので、送らない
     if (!seeded || detail === null || detail.version === undefined) return;
@@ -177,24 +149,19 @@ function Completion({ id }: { id: string }) {
       token = await confirmation.confirm(() => orderApi.completionPreview(id, version, request));
     } catch (error) {
       // 試算が版の食い違いで止まったときだけここへ来る
-      if (error instanceof StaleOrderError && error.reloadNow) await loadLatest();
-      else markStale();
+      await order.settleStalePreview(error);
       return;
     }
     if (!token) return;
-    let failed: unknown;
-    await writer.write(
+    // 業務の競合（409）は、利用ポイントの欄に出たときも含め、入力を残したまま版と見込みを取り直す
+    await order.write(
       () => orderApi.complete(id, version, { ...request, confirmation_token: token }),
       {
-        // 利用ポイントの 409 は欄に出る。そのときは failure が呼ばれず、onFailure だけが届く
         form,
         failure: error => {
-          if (!operation.isCurrent() || isPreconditionFailed(error)) return;
+          if (!operation.isCurrent()) return;
           // 試算の後の条件の変化・残高不足・単位違反は、サーバが対処できる文言を返す。汎用文言に潰さない
           notify.error(getApiErrorMessage(error, 'オーダーの完了に失敗しました'));
-        },
-        onFailure: error => {
-          failed = error;
         },
         onSuccess: completed => {
           if (!operation.isCurrent()) return;
@@ -205,9 +172,6 @@ function Completion({ id }: { id: string }) {
         },
       }
     );
-    // 版の食い違い（412）は操作者の読み込みを待つ。業務の競合（409）は入力を残したまま版と見込みを取り直す
-    if (isPreconditionFailed(failed)) markStale();
-    else if (isConflict(failed)) await reloadKeepingInput();
   };
 
   const fallback = { href: backHref, label: 'オーダー一覧へ' };

@@ -4,19 +4,15 @@ import { useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { orderApplicationApi } from '@/entities/order';
 import { useCurrentStoreId, useStoreContext } from '@/entities/user';
-import {
-  getApiErrorMessage,
-  isPreconditionFailed,
-  useResource,
-  useVersionedWrite,
-} from '@/shared/lib';
+import { getApiErrorMessage, useResource, useVersionedWrite } from '@/shared/lib';
 import { notify } from '@/shared/notify';
 import { RegionError } from '@/shared/ui';
 import { toApplicationConfirmationBody } from '../lib/orderFormAssembly';
 import { orderListHref } from '../lib/orderListHref';
 import { OrderForm, type OrderFormData } from './OrderForm';
 import { INPUT_KEPT_MESSAGE, LATEST_LOADED_MESSAGE } from './orderStaleMessages';
-import { StaleOrderError, useOrderConfirmation } from './useOrderConfirmation';
+import { useOrderConfirmation } from './useOrderConfirmation';
+import { settleStalePreview, writeOrder } from './useStaleOrderInput';
 
 export default function OrderApplicationConfirmPage() {
   const id = useParams().id as string;
@@ -78,29 +74,22 @@ function ApplicationConfirm({ id }: { id: string }) {
       );
     } catch (error) {
       // 試算が版の食い違いで止まったときだけここへ来る
-      if (error instanceof StaleOrderError && error.reloadNow) await loadLatest();
-      else markStale();
+      await settleStalePreview(error, { onStale: markStale, onLoadLatest: loadLatest });
       return;
     }
     if (!token) return;
-    let lost = false;
-    const outcome = await writer.write(
+    await writeOrder(
+      writer,
       () => orderApplicationApi.confirm(id, version, { ...request, confirmation_token: token }),
       {
         success: '予約を確定しました',
-        failure: error => {
-          lost = isPreconditionFailed(error);
-          // 指名の再検証や失効など、サーバは対処方法を含む文言を返す。汎用文言に潰さない
-          if (!lost) notify.error(getApiErrorMessage(error, '予約の確定に失敗しました'));
-        },
+        // 指名の再検証や失効など、サーバは対処方法を含む文言を返す。汎用文言に潰さない
+        failure: error => notify.error(getApiErrorMessage(error, '予約の確定に失敗しました')),
         // 履歴を置き換え、戻るで処理済みの申請の画面へ帰らないようにする
         onSuccess: () => router.replace(backHref),
-      }
+      },
+      { onStale: markStale, onReload: reloadKeepingInput }
     );
-    if (outcome !== 'conflict') return;
-    // 版の食い違い（412）は操作者の読み込みを待つ。業務の競合（409）は入力を残したまま申請を取り直す
-    if (lost) markStale();
-    else await reloadKeepingInput();
   };
 
   const fallback = { href: backHref, label: 'オーダー一覧へ' };
