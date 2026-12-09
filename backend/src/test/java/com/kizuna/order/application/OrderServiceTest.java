@@ -2691,7 +2691,9 @@ class OrderServiceTest {
     stubQuote(new PointQuote(100L, 100, 120, "ポイント残高が不足しています（残高: 100）"));
     var request = new OrderCompletionCommand(completion(12000, 300).feeLines(), 300, "confirmed");
     when(confirmation.wasPreviewed(
-            STORE_ID, "COMPLETE", "o1", CURRENT_VERSION, ACTOR_ID, request, "confirmed"))
+            new OrderConfirmationTarget(
+                STORE_ID, "COMPLETE", "o1", CURRENT_VERSION, ACTOR_ID, request),
+            "confirmed"))
         .thenReturn(true);
 
     assertThatThrownBy(() -> service.complete(STORE_ID, "o1", CURRENT_VERSION, request, ACTOR_ID))
@@ -2749,7 +2751,9 @@ class OrderServiceTest {
     stubActiveLink(MEMBER_ID);
     var request = new OrderCompletionCommand(completion(12000, null).feeLines(), null, "confirmed");
     when(confirmation.wasPreviewed(
-            STORE_ID, "COMPLETE", "o1", CURRENT_VERSION, ACTOR_ID, request, "confirmed"))
+            new OrderConfirmationTarget(
+                STORE_ID, "COMPLETE", "o1", CURRENT_VERSION, ACTOR_ID, request),
+            "confirmed"))
         .thenReturn(true);
     var failure = new ServiceException("付与ポイントが扱える上限を超えています。付与設定か会計金額を確認してください");
     if (duringMaterialization) {

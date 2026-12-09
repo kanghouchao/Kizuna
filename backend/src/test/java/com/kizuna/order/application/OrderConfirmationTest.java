@@ -82,13 +82,20 @@ class OrderConfirmationTest {
   void tokenSignedAtPreviewProvesTheSameCommandAtCompletion() {
     // 試算は確認値なし、完了は確認値つきで同じ型を送る。確認値が署名の入力から外れないと両者は一致しない
     var consent = consent(calculatedAt(OffsetDateTime.now()), 130, 800L);
-    String token = confirmation.sign(7L, "COMPLETE", "o1", 4L, ACTOR, command(300, null), consent);
+    String token =
+        confirmation.sign(
+            new OrderConfirmationTarget(7L, "COMPLETE", "o1", 4L, ACTOR, command(300, null)),
+            consent);
 
     assertThat(
-            confirmation.wasPreviewed(7L, "COMPLETE", "o1", 4L, ACTOR, command(300, token), token))
+            confirmation.wasPreviewed(
+                new OrderConfirmationTarget(7L, "COMPLETE", "o1", 4L, ACTOR, command(300, token)),
+                token))
         .isTrue();
     assertThat(
-            confirmation.wasPreviewed(7L, "COMPLETE", "o1", 4L, ACTOR, command(400, token), token))
+            confirmation.wasPreviewed(
+                new OrderConfirmationTarget(7L, "COMPLETE", "o1", 4L, ACTOR, command(400, token)),
+                token))
         .isFalse();
   }
 
@@ -96,19 +103,29 @@ class OrderConfirmationTest {
   void aTokenSignedAtOneVersionDoesNotConfirmAnother() {
     // 版は本文から外れて If-Match で届く。署名に含めないと、別の版の受注へ同じ内容の試算を流用して確定できる
     var consent = consent(calculatedAt(OffsetDateTime.now()), 130, 800L);
-    String token = confirmation.sign(7L, "COMPLETE", "o1", 4L, ACTOR, command(300, null), consent);
+    String token =
+        confirmation.sign(
+            new OrderConfirmationTarget(7L, "COMPLETE", "o1", 4L, ACTOR, command(300, null)),
+            consent);
 
     assertThat(
-            confirmation.wasPreviewed(7L, "COMPLETE", "o1", 5L, ACTOR, command(300, token), token))
+            confirmation.wasPreviewed(
+                new OrderConfirmationTarget(7L, "COMPLETE", "o1", 5L, ACTOR, command(300, token)),
+                token))
         .isFalse();
     assertThatThrownBy(
             () ->
                 confirmation.verify(
                     token,
                     confirmation.sign(
-                        7L, "COMPLETE", "o1", 5L, ACTOR, command(300, token), consent)))
+                        new OrderConfirmationTarget(
+                            7L, "COMPLETE", "o1", 5L, ACTOR, command(300, token)),
+                        consent)))
         .isInstanceOf(OrderConfirmationConflict.class);
-    assertThat(confirmation.wasPreviewed(7L, "CREATE", "", null, ACTOR, command(300, null), token))
+    assertThat(
+            confirmation.wasPreviewed(
+                new OrderConfirmationTarget(7L, "CREATE", "", null, ACTOR, command(300, null)),
+                token))
         .isFalse();
   }
 
@@ -116,13 +133,21 @@ class OrderConfirmationTest {
   private void assertTokenBindsInput(
       String operation, Function<String, Object> input, Function<String, Object> changedInput) {
     var consent = consent(calculatedAt(OffsetDateTime.now()), 130, 800L);
-    String token = confirmation.sign(7L, operation, "id", 4L, ACTOR, input.apply(null), consent);
+    String token =
+        confirmation.sign(
+            new OrderConfirmationTarget(7L, operation, "id", 4L, ACTOR, input.apply(null)),
+            consent);
 
-    assertThat(confirmation.wasPreviewed(7L, operation, "id", 4L, ACTOR, input.apply(token), token))
+    assertThat(
+            confirmation.wasPreviewed(
+                new OrderConfirmationTarget(7L, operation, "id", 4L, ACTOR, input.apply(token)),
+                token))
         .isTrue();
     assertThat(
             confirmation.wasPreviewed(
-                7L, operation, "id", 4L, ACTOR, changedInput.apply(token), token))
+                new OrderConfirmationTarget(
+                    7L, operation, "id", 4L, ACTOR, changedInput.apply(token)),
+                token))
         .isFalse();
   }
 
@@ -197,15 +222,24 @@ class OrderConfirmationTest {
   @Test
   void anotherOperatorCannotCommitThePreview() {
     var consent = consent(calculatedAt(OffsetDateTime.now()), 130, 800L);
-    String token = confirmation.sign(7L, "COMPLETE", "o1", 4L, ACTOR, command(300, null), consent);
+    String token =
+        confirmation.sign(
+            new OrderConfirmationTarget(7L, "COMPLETE", "o1", 4L, ACTOR, command(300, null)),
+            consent);
 
-    assertThat(confirmation.wasPreviewed(7L, "COMPLETE", "o1", 4L, 8L, command(300, token), token))
+    assertThat(
+            confirmation.wasPreviewed(
+                new OrderConfirmationTarget(7L, "COMPLETE", "o1", 4L, 8L, command(300, token)),
+                token))
         .isFalse();
     assertThatThrownBy(
             () ->
                 confirmation.verify(
                     token,
-                    confirmation.sign(7L, "COMPLETE", "o1", 4L, 8L, command(300, token), consent)))
+                    confirmation.sign(
+                        new OrderConfirmationTarget(
+                            7L, "COMPLETE", "o1", 4L, 8L, command(300, token)),
+                        consent)))
         .isInstanceOf(OrderConfirmationConflict.class);
   }
 
@@ -213,12 +247,7 @@ class OrderConfirmationTest {
   void consentIgnoresAdoptionTimesAndTheBalanceButNotWhatTheUserAgreedTo() {
     String previewed =
         confirmation.sign(
-            7L,
-            "COMPLETE",
-            "o1",
-            4L,
-            ACTOR,
-            command(300, null),
+            new OrderConfirmationTarget(7L, "COMPLETE", "o1", 4L, ACTOR, command(300, null)),
             consent(calculatedAt(OffsetDateTime.now().minusMinutes(5)), 130, 800L));
 
     // 採用時刻と残高だけが違う再計算は、同意した内容が同じなので通る
@@ -227,12 +256,8 @@ class OrderConfirmationTest {
                 confirmation.verify(
                     previewed,
                     confirmation.sign(
-                        7L,
-                        "COMPLETE",
-                        "o1",
-                        4L,
-                        ACTOR,
-                        command(300, previewed),
+                        new OrderConfirmationTarget(
+                            7L, "COMPLETE", "o1", 4L, ACTOR, command(300, previewed)),
                         consent(calculatedAt(OffsetDateTime.now()), 130, 500L))))
         .doesNotThrowAnyException();
     // 付与予定が変われば、利用者の見た内容と食い違うので撥ねる
@@ -241,12 +266,8 @@ class OrderConfirmationTest {
                 confirmation.verify(
                     previewed,
                     confirmation.sign(
-                        7L,
-                        "COMPLETE",
-                        "o1",
-                        4L,
-                        ACTOR,
-                        command(300, previewed),
+                        new OrderConfirmationTarget(
+                            7L, "COMPLETE", "o1", 4L, ACTOR, command(300, previewed)),
                         consent(calculatedAt(OffsetDateTime.now()), 120, 800L))))
         .isInstanceOf(OrderConfirmationConflict.class);
   }
@@ -275,16 +296,13 @@ class OrderConfirmationTest {
               token -> command(300, token))) {
         String issued =
             confirmation.sign(
-                7L,
-                "OP",
-                "o1",
-                4L,
-                ACTOR,
-                inputs.apply(null),
+                new OrderConfirmationTarget(7L, "OP", "o1", 4L, ACTOR, inputs.apply(null)),
                 consent(calculatedAt(OffsetDateTime.now()), 130, 800L));
         for (var token : tokens) {
           assertThat(
-                  confirmation.wasPreviewed(7L, "OP", "o1", 4L, ACTOR, inputs.apply(token), issued))
+                  confirmation.wasPreviewed(
+                      new OrderConfirmationTarget(7L, "OP", "o1", 4L, ACTOR, inputs.apply(token)),
+                      issued))
               .isTrue();
         }
       }

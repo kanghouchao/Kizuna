@@ -88,81 +88,47 @@ public class OrderCalculation {
   }
 
   public OrderPreview preview(
-      Long storeId,
-      String operation,
-      String id,
-      Long version,
-      long actorId,
-      Object input,
-      OrderQuote calculated,
-      OrderPoints points) {
-    return preview(storeId, operation, id, version, actorId, input, calculated, points, List.of());
+      OrderConfirmationTarget target, OrderQuote calculated, OrderPoints points) {
+    return preview(target, calculated, points, List.of());
   }
 
   public OrderPreview preview(
-      Long storeId,
-      String operation,
-      String id,
-      Long version,
-      long actorId,
-      Object input,
+      OrderConfirmationTarget target,
       OrderQuote calculated,
       OrderPoints points,
       List<GuestContactImport> contactImports) {
-    var specials = specialServices.describe(storeId, calculated);
+    var specials = specialServices.describe(target.storeId(), calculated);
     var consent = OrderConsent.of(calculated, points, specials, contactImports);
     return new OrderPreview(
-        confirmation.sign(storeId, operation, id, version, actorId, input, consent),
-        calculated,
-        points,
-        specials,
-        contactImports);
+        confirmation.sign(target, consent), calculated, points, specials, contactImports);
   }
 
   public void requirePreviewInput(String token) {
     if (token != null) throw new ServiceException("試算要求に確認値は指定できません");
   }
 
-  public boolean wasPreviewed(
-      Long storeId,
-      String operation,
-      String id,
-      Long version,
-      long actorId,
-      Object input,
-      String token) {
-    return confirmation.wasPreviewed(storeId, operation, id, version, actorId, input, token);
+  public boolean wasPreviewed(OrderConfirmationTarget target, String token) {
+    return confirmation.wasPreviewed(target, token);
   }
 
   public void verify(
-      String token,
-      Long storeId,
-      String operation,
-      String id,
-      Long version,
-      long actorId,
-      Object input,
-      OrderQuote calculated,
-      OrderPoints points) {
-    verify(token, storeId, operation, id, version, actorId, input, calculated, points, List.of());
+      String token, OrderConfirmationTarget target, OrderQuote calculated, OrderPoints points) {
+    verify(token, target, calculated, points, List.of());
   }
 
   /** 確定の照合。表示だけの値は組み立てず、同意した内容を計算し直して試算の確認値と突き合わせる。 */
   public void verify(
       String token,
-      Long storeId,
-      String operation,
-      String id,
-      Long version,
-      long actorId,
-      Object input,
+      OrderConfirmationTarget target,
       OrderQuote calculated,
       OrderPoints points,
       List<GuestContactImport> contactImports) {
     var consent =
         OrderConsent.of(
-            calculated, points, specialServices.attention(storeId, calculated), contactImports);
-    confirmation.verify(
-        token, confirmation.sign(storeId, operation, id, version, actorId, input, consent));
+            calculated,
+            points,
+            specialServices.attention(target.storeId(), calculated),
+            contactImports);
+    confirmation.verify(token, confirmation.sign(target, consent));
   }
 }
