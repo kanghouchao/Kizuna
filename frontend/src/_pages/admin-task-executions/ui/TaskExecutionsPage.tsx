@@ -157,7 +157,8 @@ function ExecutionDetail({ id, onChanged }: { id: number; onChanged: (id: number
                 実際に動いている処理は中断できません。開始から所定の猶予が経過し、処理が動いていない場合だけ中断として記録できます。
               </p>
             )}
-            <Button type="submit" variant="outline" disabled={busy || conflict}>
+            {/* 取得中の応答は送信の応答より後に届くと setData を上書きするので、取得が済むまで送らない */}
+            <Button type="submit" variant="outline" disabled={busy || conflict || detail.isLoading}>
               {busy ? '処理中...' : row.status === 'RUNNING' ? '中断を確認して記録' : '再試行する'}
             </Button>
           </form>

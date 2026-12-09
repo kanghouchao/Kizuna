@@ -519,6 +519,9 @@ class SurveyApplicationTest {
                         input("原文"),
                         "stale-receive")))
         .isExactlyInstanceOf(ConflictException.class)
+        .isInstanceOfSatisfying(
+            ConflictException.class,
+            e -> assertThat(e.details()).containsOnlyKeys("revision_version"))
         .hasMessage("回答を受け付ける設問版が更新されています。設問版を確認し直してください");
     assertThatThrownBy(
             () ->

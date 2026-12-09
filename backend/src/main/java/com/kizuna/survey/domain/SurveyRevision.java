@@ -11,6 +11,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -87,7 +88,8 @@ public class SurveyRevision extends StoreScopedEntity {
   /** 回答の受付は設問版の下への追加なので、本文で送られた設問版の版は前提の版として照合する。 */
   public void requireReceivingVersion(Long expected) {
     if (!getVersion().equals(expected))
-      throw new ConflictException("回答を受け付ける設問版が更新されています。設問版を確認し直してください");
+      throw new ConflictException(
+          "回答を受け付ける設問版が更新されています。設問版を確認し直してください", Map.of("revision_version", "設問版を確認し直してください"));
   }
 
   public void replace(SurveyDefinition definition) {

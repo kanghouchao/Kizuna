@@ -206,7 +206,8 @@ public class AdvertisingService {
           if (revision(storeId, target) != command.targetVersion())
             throw new PreconditionFailedException("対象月の広告費が他の操作で更新されています。最新の状態を取得してやり直してください");
           if (revision(storeId, source) != command.sourceVersion())
-            throw new ConflictException("前月の広告費が更新されています。コピー内容を確認し直してください");
+            throw new ConflictException(
+                "前月の広告費が更新されています。コピー内容を確認し直してください", Map.of("source_version", "前月の広告費を確認し直してください"));
           if (records.count(storeId, target) > 0)
             throw new ConflictException("対象月に広告費があります。空の月にだけコピーできます");
           var originals = bounded(storeId, source);

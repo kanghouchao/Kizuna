@@ -591,6 +591,13 @@ class AdvertisingIntegrationTest {
     var staleSource = http(post(path), tag(0), copying(1, UUID.randomUUID()));
     assertThat(staleSource.getStatus()).isEqualTo(409);
     assertThat(staleSource.getContentAsString()).contains("前月の広告費が更新されています");
+    assertThat(
+            JsonMapper.builder()
+                .build()
+                .readTree(staleSource.getContentAsString())
+                .path("details")
+                .has("source_version"))
+        .isTrue();
     // 両方が古ければ、要求の URL が指す対象月の版を先に答える
     assertThat(http(post(path), tag(1), copying(1, UUID.randomUUID())).getStatus()).isEqualTo(412);
     assertThat(service.month(1L, "2026-10").entryCount()).isZero();

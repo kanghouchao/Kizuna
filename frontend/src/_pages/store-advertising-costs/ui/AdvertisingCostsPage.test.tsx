@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { mediumApi } from '@/entities/medium';
 import { useMe } from '@/entities/user';
 import { storeSessionToken } from '@/shared/api';
@@ -239,18 +239,58 @@ test('削除が 412 になったら送信を止め、案内から最新の行を
   });
 });
 
-test('最新の行の読み込みに失敗したら案内を残し、行が無ければ見つからない案内に替えること', async () => {
+const LOAD_FAILURE = '最新の広告費を読み込めませんでした。';
+test('最新の行の読み込みに失敗したら、入力と案内を残したままダイアログの中で失敗を示し、再試行で読み込めること', async () => {
   api.mutate.mockRejectedValueOnce(stale());
-  api.get.mockRejectedValueOnce(httpError(500)).mockRejectedValueOnce(httpError(404));
+  api.get.mockRejectedValueOnce(httpError(500)).mockResolvedValueOnce(current);
+  const dialog = await submitEdit();
+  await waitFor(() => expect(loadLatest()).toBeEnabled());
+  fireEvent.click(loadLatest());
+  expect(await within(dialog).findByText(LOAD_FAILURE)).toBeVisible();
+  expect(conflictNotice()).toBeInTheDocument();
+  expect(within(dialog).getByLabelText('理由')).toHaveValue('月額改定');
+  expect(within(dialog).getByLabelText('金額（円）')).toHaveValue(100);
+  expect(within(dialog).getByRole('button', { name: '保存する' })).toBeDisabled();
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '再試行' }));
+  await waitFor(() => expect(conflictNotice()).not.toBeInTheDocument());
+  expect(api.get).toHaveBeenCalledTimes(2);
+  expect(within(dialog).queryByText(LOAD_FAILURE)).not.toBeInTheDocument();
+  expect(within(dialog).getByLabelText('金額（円）')).toHaveValue(500);
+});
+
+test('最新の行が削除されていたら、見つからない案内に替えて一覧と月合計を読み直すこと', async () => {
+  api.mutate.mockRejectedValueOnce(stale());
+  api.get.mockRejectedValueOnce(httpError(404));
+  const dialog = await submitEdit();
+  await waitFor(() => expect(loadLatest()).toBeEnabled());
+  // 412 の後の読み直しが済んでから数え、案内の押下による読み直しだけを見る
+  await waitFor(() => expect(api.list.mock.calls.length).toBeGreaterThan(1));
+  const listed = api.list.mock.calls.length;
+  const totals = api.month.mock.calls.length;
+  fireEvent.click(loadLatest());
+  expect(await within(dialog).findByText(/広告費が見つかりません/)).toBeInTheDocument();
+  expect(conflictNotice()).not.toBeInTheDocument();
+  await waitFor(() => expect(api.list).toHaveBeenCalledTimes(listed + 1));
+  await waitFor(() => expect(api.month).toHaveBeenCalledTimes(totals + 1));
+});
+
+test('最新の行の応答が届く前にダイアログを閉じたら、開き直した編集の入力をその応答で置き換えないこと', async () => {
+  api.mutate.mockRejectedValueOnce(stale());
+  let respond!: (value: Cost) => void;
+  api.get.mockReturnValueOnce(new Promise(resolve => (respond = resolve)));
   const dialog = await submitEdit();
   await waitFor(() => expect(loadLatest()).toBeEnabled());
   fireEvent.click(loadLatest());
   await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
-  await waitFor(() => expect(loadLatest()).toBeEnabled());
-  expect(within(dialog).getByLabelText('理由')).toHaveValue('月額改定');
-  fireEvent.click(loadLatest());
-  expect(await within(dialog).findByText(/広告費が見つかりません/)).toBeInTheDocument();
-  expect(conflictNotice()).not.toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole('button', { name: '閉じる' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  fireEvent.click(await screen.findByRole('button', { name: '編集' }));
+  const reopened = await screen.findByRole('dialog');
+  fireEvent.change(within(reopened).getByLabelText('理由'), { target: { value: '再入力' } });
+  await act(async () => respond(current));
+  expect(within(reopened).getByLabelText('金額（円）')).toHaveValue(100);
+  expect(within(reopened).getByLabelText('理由')).toHaveValue('再入力');
 });
 
 test('412 の案内はダイアログを閉じると消え、開き直した編集は送れること', async () => {

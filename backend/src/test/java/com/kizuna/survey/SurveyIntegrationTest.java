@@ -365,10 +365,12 @@ class SurveyIntegrationTest {
     assertThat(replayed.get("operation").get("replayed").asBoolean()).isTrue();
     send(base + "/openings", action("open"), 428);
     send(base + "/closures", 0, action("close-stale"), 412);
-    send(
-        base + "/responses",
-        receipt("stale-revision").replace("\"revision_version\":1", "\"revision_version\":0"),
-        409);
+    var staleRevision =
+        send(
+            base + "/responses",
+            receipt("stale-revision").replace("\"revision_version\":1", "\"revision_version\":0"),
+            409);
+    assertThat(staleRevision.path("details").has("revision_version")).isTrue();
     String answer =
         "/survey-responses/"
             + send(base + "/responses", receipt("answer"), 201).get("answer").get("id").asString();
