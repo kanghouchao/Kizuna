@@ -67,10 +67,18 @@ interface CustomerFormProps {
   onSubmit: (data: CustomerFormData) => void;
   /** 送信から反映の完了まで true。送信ボタンを塞ぐ */
   busy?: boolean;
+  /** 版の競合で送れない間 true。送信ボタンを塞ぐが、表示は送信中にしない */
+  locked?: boolean;
 }
 
 /** 顧客登録・編集フォームコンポーネント */
-export function CustomerForm({ initialData, onSubmit, busy, creating = false }: CustomerFormProps) {
+export function CustomerForm({
+  initialData,
+  onSubmit,
+  busy,
+  locked = false,
+  creating = false,
+}: CustomerFormProps) {
   const router = useRouter();
   const form = useForm<CustomerFormData>({
     defaultValues: {
@@ -308,7 +316,7 @@ export function CustomerForm({ initialData, onSubmit, busy, creating = false }: 
           <Button type="button" variant="outline" onClick={() => router.back()}>
             キャンセル
           </Button>
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" disabled={busy || locked}>
             {busy ? '保存中...' : '保存する'}
           </Button>
         </div>

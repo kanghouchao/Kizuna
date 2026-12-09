@@ -28,6 +28,7 @@ import com.kizuna.customer.domain.LinkReason;
 import com.kizuna.customer.domain.LinkStatus;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.user.application.BusinessAudit;
 import java.time.OffsetDateTime;
@@ -45,6 +46,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class CustomerServiceTest {
@@ -106,8 +108,7 @@ class CustomerServiceTest {
 
   @Test
   void get_returnsResponse() {
-    Customer c = new Customer();
-    c.setId("c1");
+    Customer c = aliveCustomer("c1");
 
     when(customerRepository.findResolvingMerge(STORE_ID, "c1")).thenReturn(Optional.of(c));
 
@@ -148,8 +149,7 @@ class CustomerServiceTest {
 
   @Test
   void update_modifiesFields() {
-    Customer c = new Customer();
-    c.setId("c1");
+    Customer c = aliveCustomer("c1");
 
     when(customerRepository.findByIdAndStoreId("c1", STORE_ID)).thenReturn(Optional.of(c));
     when(customerRepository.save(any())).thenReturn(c);
@@ -158,7 +158,8 @@ class CustomerServiceTest {
     req.setName("Updated");
 
     CustomerResponse res =
-        customerMapper.toResponse(customerService.update(STORE_ID, "c1", req.patch(), ACTOR_ID));
+        customerMapper.toResponse(
+            customerService.update(STORE_ID, "c1", 0L, req.patch(), ACTOR_ID));
     assertThat(c.getName()).isEqualTo("Updated");
     assertThat(res.getName()).isEqualTo("Updated");
   }
@@ -170,7 +171,7 @@ class CustomerServiceTest {
     assertThatThrownBy(
             () ->
                 customerService.update(
-                    STORE_ID, "missing", new CustomerUpdateRequest().patch(), ACTOR_ID))
+                    STORE_ID, "missing", 0L, new CustomerUpdateRequest().patch(), ACTOR_ID))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("顧客が見つかりません");
   }
@@ -205,8 +206,7 @@ class CustomerServiceTest {
   @Test
   @DisplayName("詳細は紐づけ済みなら会員コードを載せ、未紐づけでも member_linked が真偽値になること")
   void get_decoratesMemberLink() {
-    Customer c = new Customer();
-    c.setId("c1");
+    Customer c = aliveCustomer("c1");
     when(customerRepository.findResolvingMerge(STORE_ID, "c1")).thenReturn(Optional.of(c));
     when(customerMemberLinkRepository.findByStoreIdAndCustomerIdAndStatus(
             STORE_ID, "c1", LinkStatus.ACTIVE))
@@ -245,8 +245,7 @@ class CustomerServiceTest {
   @Test
   @DisplayName("生きた行の詳細には統合の標識が載らないこと")
   void get_leavesTheMergeMarkOffALiveRow() {
-    Customer c = new Customer();
-    c.setId("c1");
+    Customer c = aliveCustomer("c1");
     when(customerRepository.findResolvingMerge(STORE_ID, "c1")).thenReturn(Optional.of(c));
 
     CustomerResponse result = customerMapper.toResponse(customerService.get(STORE_ID, "c1"));
@@ -258,18 +257,38 @@ class CustomerServiceTest {
   @Test
   @DisplayName("墓標への更新は 409 で撥ねられ、統合先を編集することが判ること")
   void update_rejectsTombstones() {
-    Customer tombstone = new Customer();
-    tombstone.setId("c1");
+    Customer tombstone = aliveCustomer("c1");
     when(customerRepository.findByIdAndStoreId("c1", STORE_ID)).thenReturn(Optional.of(tombstone));
     when(customerRepository.isMerged(STORE_ID, "c1")).thenReturn(true);
 
     assertThatThrownBy(
             () ->
                 customerService.update(
-                    STORE_ID, "c1", new CustomerUpdateRequest().patch(), ACTOR_ID))
+                    STORE_ID, "c1", 0L, new CustomerUpdateRequest().patch(), ACTOR_ID))
         .isInstanceOf(ConflictException.class)
         .hasMessageContaining("統合済みの顧客です。統合先の顧客を編集してください");
     verify(customerRepository, never()).save(any());
+  }
+
+  @Test
+  @DisplayName("見た版より新しい顧客の更新・削除は、統合済みの判定より先に 412 で撥ねられること")
+  void staleVersionIsCheckedBeforeTheTombstone() {
+    Customer tombstone = aliveCustomer("c1");
+    ReflectionTestUtils.setField(tombstone, "version", 1L);
+    when(customerRepository.findByIdAndStoreId("c1", STORE_ID)).thenReturn(Optional.of(tombstone));
+    when(customerRepository.findByIdAndStoreIdForUpdate("c1", STORE_ID))
+        .thenReturn(Optional.of(tombstone));
+
+    assertThatThrownBy(
+            () ->
+                customerService.update(
+                    STORE_ID, "c1", 0L, new CustomerUpdateRequest().patch(), ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(() -> customerService.delete(STORE_ID, "c1", 0L, ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
+    verify(customerRepository, never()).isMerged(any(), any());
+    verify(customerRepository, never()).save(any());
+    verify(customerRepository, never()).delete(any(Customer.class));
   }
 
   @Test
@@ -279,7 +298,7 @@ class CustomerServiceTest {
         .thenReturn(Optional.of(aliveCustomer("c1")));
     when(customerRepository.isMerged(STORE_ID, "c1")).thenReturn(true);
 
-    assertThatThrownBy(() -> customerService.delete(STORE_ID, "c1", ACTOR_ID))
+    assertThatThrownBy(() -> customerService.delete(STORE_ID, "c1", 0L, ACTOR_ID))
         .isInstanceOf(ConflictException.class)
         .hasMessageContaining("統合済みの顧客です。統合先の顧客を編集してください");
     // 墓標は「統合に関与した行」でもあるので、後ろに置くと次の一手の違う案内に潰れる
@@ -303,7 +322,7 @@ class CustomerServiceTest {
     Customer row = aliveCustomer("c1");
     when(customerRepository.findByIdAndStoreIdForUpdate("c1", STORE_ID))
         .thenReturn(Optional.of(row));
-    customerService.delete(STORE_ID, "c1", ACTOR_ID);
+    customerService.delete(STORE_ID, "c1", 0L, ACTOR_ID);
     verify(customerRepository).delete(row);
   }
 
@@ -314,7 +333,7 @@ class CustomerServiceTest {
         .thenReturn(Optional.of(aliveCustomer("c1")));
     when(customerMergeRepository.existsInvolving(STORE_ID, "c1")).thenReturn(true);
 
-    assertThatThrownBy(() -> customerService.delete(STORE_ID, "c1", ACTOR_ID))
+    assertThatThrownBy(() -> customerService.delete(STORE_ID, "c1", 0L, ACTOR_ID))
         .isInstanceOf(ConflictException.class)
         .hasMessageContaining("統合");
     verify(customerRepository, never()).delete(any(Customer.class));
@@ -325,7 +344,7 @@ class CustomerServiceTest {
     when(customerRepository.findByIdAndStoreIdForUpdate("missing", STORE_ID))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> customerService.delete(STORE_ID, "missing", ACTOR_ID))
+    assertThatThrownBy(() -> customerService.delete(STORE_ID, "missing", 0L, ACTOR_ID))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("顧客が見つかりません");
   }
@@ -404,6 +423,7 @@ class CustomerServiceTest {
   private static Customer aliveCustomer(String id) {
     Customer customer = Customer.builder().name(id).build();
     customer.setId(id);
+    ReflectionTestUtils.setField(customer, "version", 0L);
     return customer;
   }
 }

@@ -1,6 +1,5 @@
 'use client';
 
-import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import {
   customerApi,
@@ -8,8 +7,7 @@ import {
   ContactPurpose,
   ContactResponse,
 } from '@/entities/customer';
-import { getApiErrorMessage, isNotFound, useWrite } from '@/shared/lib';
-import { notify } from '@/shared/notify';
+import { useVersionedWrite } from '@/shared/lib';
 import {
   Button,
   Dialog,
@@ -28,62 +26,66 @@ import {
   SelectContent,
   SelectItem,
 } from '@/shared/ui';
+import { contactFailure } from '../lib/contactFailure';
 import { CONTACT_PURPOSES, PERMISSION_STATUSES } from '../lib/contactPermissions';
 
 export function ContactPermissionDialog({
   customerId,
   contact,
+  current,
+  listSettled,
   purpose,
   open,
   onClose,
   onSaved,
+  writer,
 }: {
   customerId: string;
+  /** 開いた時点の行。表示と既定値はこれで決める */
   contact: ContactResponse;
+  /** 一覧に今ある同じ行。送る版はこれから引くので、競合後に取り直した版で送り直せる */
+  current: ContactResponse | undefined;
+  listSettled: boolean;
   purpose: ContactPurpose;
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
+  /** 連絡先の書き込みを束ねる区画の writer。競合と送信中は区画の全操作で共有する */
+  writer: ReturnType<typeof useVersionedWrite>;
 }) {
-  const [gone, setGone] = useState(false);
-  const { busy, write } = useWrite();
+  const gone = listSettled && !current;
   const status = purpose === 'BUSINESS' ? contact.business_status : contact.marketing_status;
   const form = useForm<ContactPermissionInput>({
     defaultValues: { status, source: '', reason: '' },
   });
-  const close = () => {
-    onClose();
-    if (gone) onSaved();
-  };
-  const save = form.handleSubmit(data =>
-    write(
+  // 入力はダイアログが持ち、一覧の取り直しでは消えない。競合ではその場で取り直し、入力を残す
+  const save = form.handleSubmit(async data => {
+    if (!current) return;
+    const outcome = await writer.write(
       async () => {
-        await customerApi.setContactPermission(customerId, contact.id, purpose, {
-          ...data,
-          source: data.source.trim(),
-          reason: data.reason.trim(),
-        });
+        await customerApi.setContactPermission(
+          customerId,
+          current.id,
+          purpose,
+          { ...data, source: data.source.trim(), reason: data.reason.trim() },
+          current.version
+        );
         // 一覧はこのダイアログより長く残る。別の行のダイアログに替わった後も取り直すため、送信の中で呼ぶ
         onSaved();
       },
       {
         success: '連絡可否を更新しました',
-        failure: error => {
-          if (!isNotFound(error))
-            notify.error(getApiErrorMessage(error, '連絡可否を更新できませんでした'));
-        },
+        failure: contactFailure('連絡可否を更新できませんでした'),
         onSuccess: onClose,
-        onFailure: error => {
-          if (isNotFound(error)) setGone(true);
-        },
       }
-    )
-  );
+    );
+    if (outcome === 'conflict') await writer.reload();
+  });
   return (
     <Dialog
       open={open}
       onOpenChange={next => {
-        if (!next) close();
+        if (!next) onClose();
       }}
     >
       <Form {...form}>
@@ -93,9 +95,9 @@ export function ContactPermissionDialog({
           form={gone ? undefined : { onSubmit: save, noValidate: true }}
           footer={
             gone ? (
-              <Button onClick={close}>閉じる</Button>
+              <Button onClick={onClose}>閉じる</Button>
             ) : (
-              <Button type="submit" disabled={busy}>
+              <Button type="submit" disabled={writer.busy || writer.conflict || !current}>
                 可否を保存
               </Button>
             )

@@ -21,6 +21,7 @@ jest.mock('@/shared/api/client', () => ({
 
 const mockedGet = apiClient.get as jest.Mock;
 const mockedPost = apiClient.post as jest.Mock;
+const ifMatch5 = { headers: { 'If-Match': '"5"' } };
 
 describe('customerApi', () => {
   it('list は /customers を GET し、Spring Page を PageResult へ正規化する', async () => {
@@ -115,11 +116,43 @@ describe('customerApi', () => {
       url: '/customers',
     });
   });
-  it('update は /customers/:id を PUT する', async () => {
-    expect(await customerApi.update('c1', {})).toEqual({ ok: true, url: '/customers/c1' });
+  it('update は /customers/:id を PUT し、版を本文ではなく If-Match で送る', async () => {
+    expect(await customerApi.update('c1', { name: 'A' }, 5)).toEqual({
+      ok: true,
+      url: '/customers/c1',
+    });
+    expect(apiClient.put).toHaveBeenLastCalledWith('/customers/c1', { name: 'A' }, ifMatch5);
   });
-  it('delete は /customers/:id を DELETE する', async () => {
-    await expect(customerApi.delete('c1')).resolves.toBeUndefined();
+  it('delete は /customers/:id を DELETE し、版を If-Match で送る', async () => {
+    await expect(customerApi.delete('c1', 5)).resolves.toBeUndefined();
+    expect(apiClient.delete).toHaveBeenLastCalledWith('/customers/c1', ifMatch5);
+  });
+  it('連絡先の更新・可否・削除は、版を本文ではなく If-Match で送る', async () => {
+    const value = { type: 'PHONE', value: '09011112222' } as const;
+    const permission = { status: 'DENIED', source: '電話', reason: '本人' } as const;
+    await customerApi.updateContact('c1', 'k1', value, 5);
+    expect(apiClient.put).toHaveBeenLastCalledWith('/customers/c1/contacts/k1', value, ifMatch5);
+    await customerApi.setContactPermission('c1', 'k1', 'MARKETING', permission, 5);
+    expect(apiClient.put).toHaveBeenLastCalledWith(
+      '/customers/c1/contacts/k1/permissions/MARKETING',
+      permission,
+      ifMatch5
+    );
+    await customerApi.deleteContact('c1', 'k1', 5);
+    expect(apiClient.delete).toHaveBeenLastCalledWith('/customers/c1/contacts/k1', ifMatch5);
+  });
+  it('優先の指定と解除は本文を持たず、連絡先の版を If-Match で送る', async () => {
+    await customerApi.preferContact('c1', 'k1', 5);
+    expect(apiClient.put).toHaveBeenLastCalledWith(
+      '/customers/c1/contacts/k1/preference',
+      undefined,
+      ifMatch5
+    );
+    await customerApi.unpreferContact('c1', 'k1', 5);
+    expect(apiClient.delete).toHaveBeenLastCalledWith(
+      '/customers/c1/contacts/k1/preference',
+      ifMatch5
+    );
   });
   it('linkMember は member-link を snake_case の本文で POST する', async () => {
     expect(await customerApi.linkMember('c1', { member_code: '123456789012' })).toEqual({
@@ -130,10 +163,15 @@ describe('customerApi', () => {
       member_code: '123456789012',
     });
   });
-  it('unlinkMember は理由付きで releases を POST する', async () => {
+  it('unlinkMember は名指した紐づけの releases へ理由だけを POST し、版を If-Match で送る', async () => {
     await expect(
-      customerApi.unlinkMember('c1', { expected_link_id: 'l1', operation_reason: '本人依頼' })
+      customerApi.unlinkMember('c1', { id: 'l1', version: 5 }, { operation_reason: '本人依頼' })
     ).resolves.toBeUndefined();
+    expect(mockedPost).toHaveBeenLastCalledWith(
+      '/customers/c1/member-link/l1/releases',
+      { operation_reason: '本人依頼' },
+      ifMatch5
+    );
   });
   it('memberLink は現に有効な紐づけを GET する', async () => {
     mockedGet.mockResolvedValueOnce({ data: { linked: true, member_code: '123456789012' } });
@@ -205,8 +243,8 @@ describe('識別子を欠いた customerApi', () => {
   const calls: [string, () => Promise<unknown>, string][] = [
     ['mergeComparison', () => customerApi.mergeComparison(undefined, 'c2'), '顧客'],
     ['get', () => customerApi.get(undefined), '顧客'],
-    ['update', () => customerApi.update(undefined, {}), '顧客'],
-    ['delete', () => customerApi.delete(undefined), '顧客'],
+    ['update', () => customerApi.update(undefined, {}, 0), '顧客'],
+    ['delete', () => customerApi.delete(undefined, 0), '顧客'],
     ['merge（存続行）', () => customerApi.merge(undefined, mergeInput), '顧客'],
     [
       'merge（被統合行）',
@@ -218,10 +256,11 @@ describe('識別子を欠いた customerApi', () => {
     [
       'unlinkMember',
       () =>
-        customerApi.unlinkMember(undefined, {
-          expected_link_id: 'l1',
-          operation_reason: '本人依頼',
-        }),
+        customerApi.unlinkMember(
+          undefined,
+          { id: 'l1', version: 0 },
+          { operation_reason: '本人依頼' }
+        ),
       '顧客',
     ],
     ['memberLink', () => customerApi.memberLink(undefined), '顧客'],

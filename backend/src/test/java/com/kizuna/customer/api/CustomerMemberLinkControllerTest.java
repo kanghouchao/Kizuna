@@ -6,7 +6,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -18,6 +20,7 @@ import com.kizuna.customer.domain.CustomerMemberLink;
 import com.kizuna.customer.domain.LinkReason;
 import com.kizuna.shared.exception.CommonExceptionHandler;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.shared.storescope.StoreScopeHolder;
@@ -39,6 +42,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
@@ -79,15 +83,18 @@ class CustomerMemberLinkControllerTest {
   }
 
   @Test
-  @DisplayName("現況の照会は紐づけ済みなら会員コードを返すこと")
+  @DisplayName("現況の照会は紐づけ済みなら会員コードと、解除に送る版を返すこと")
   void currentReturnsTheMemberCodeWhenLinked() throws Exception {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
-    when(customerMemberLinkService.current(eq(STORE_ID), anyString()))
-        .thenReturn(link("l1", "123456789012", OffsetDateTime.parse("2026-08-01T10:00:00+09:00")));
+    var link = link("l1", "123456789012", OffsetDateTime.parse("2026-08-01T10:00:00+09:00"));
+    ReflectionTestUtils.setField(link, "version", 6L);
+    when(customerMemberLinkService.current(eq(STORE_ID), anyString())).thenReturn(link);
 
     mockMvc
         .perform(storeGet("/customers/c1/member-link", "PERM_CUSTOMER_MANAGE"))
         .andExpect(status().isOk())
+        .andExpect(jsonPath("$.id").value("l1"))
+        .andExpect(jsonPath("$.version").value(6))
         .andExpect(jsonPath("$.member_code").value("123456789012"))
         .andExpect(jsonPath("$.linked").value(true));
   }
@@ -136,20 +143,50 @@ class CustomerMemberLinkControllerTest {
   }
 
   @Test
-  @DisplayName("解除は本体無しの 204 で返ること")
+  @DisplayName("解除は名指した紐づけと If-Match の版を運び、本体無しの 204 で返ること")
   void unlinkRespondsWithNoContent() throws Exception {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
 
-    mockMvc
-        .perform(
-            post("/customers/c1/member-link/releases")
-                .contentType("application/json")
-                .content("{\"expected_link_id\":\"l1\",\"operation_reason\":\"本人依頼\"}")
-                .header("X-Store-ID", STORE_ID.toString())
-                .with(jwtUser(ACTOR_ID, "PERM_CUSTOMER_MANAGE")))
-        .andExpect(status().isNoContent());
+    mockMvc.perform(release("l1").header("If-Match", "\"6\"")).andExpect(status().isNoContent());
 
-    verify(customerMemberLinkService).unlink(STORE_ID, "c1", "l1", "本人依頼", ACTOR_ID);
+    verify(customerMemberLinkService).unlink(STORE_ID, "c1", "l1", 6L, "本人依頼", ACTOR_ID);
+  }
+
+  @Test
+  @DisplayName("If-Match の無い解除は 428 になり、サービスへ届かないこと")
+  void unlinkWithoutIfMatchIsPreconditionRequired() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+
+    mockMvc.perform(release("l1")).andExpect(status().isPreconditionRequired());
+
+    verifyNoInteractions(customerMemberLinkService);
+  }
+
+  @Test
+  @DisplayName("名指した紐づけが現に有効でなければ 404、版が古ければ 412 になること")
+  void unlinkOfAnInactiveLinkIsNotFoundAndOfAStaleVersionPreconditionFailed() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    doThrow(new NotFoundException("紐づけが見つかりません"))
+        .when(customerMemberLinkService)
+        .unlink(STORE_ID, "c1", "released", 0L, "本人依頼", ACTOR_ID);
+    doThrow(new PreconditionFailedException("会員の紐づけが他の操作で更新されています。最新の状態を取得してやり直してください"))
+        .when(customerMemberLinkService)
+        .unlink(STORE_ID, "c1", "l1", 5L, "本人依頼", ACTOR_ID);
+
+    mockMvc
+        .perform(release("released").header("If-Match", "\"0\""))
+        .andExpect(status().isNotFound());
+    mockMvc
+        .perform(release("l1").header("If-Match", "\"5\""))
+        .andExpect(status().isPreconditionFailed());
+  }
+
+  private MockHttpServletRequestBuilder release(String linkId) {
+    return post("/customers/c1/member-link/" + linkId + "/releases")
+        .contentType("application/json")
+        .content("{\"operation_reason\":\"本人依頼\"}")
+        .header("X-Store-ID", STORE_ID.toString())
+        .with(jwtUser(ACTOR_ID, "PERM_CUSTOMER_MANAGE"));
   }
 
   private MockHttpServletRequestBuilder storeGet(String path, String... authorities) {

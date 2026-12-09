@@ -6,6 +6,7 @@ import com.kizuna.customer.api.dto.CustomerMemberLinkRequest;
 import com.kizuna.customer.api.dto.CustomerMemberLinkResponse;
 import com.kizuna.customer.application.CustomerMemberLinkService;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.validation.Valid;
 import java.security.Principal;
@@ -49,17 +50,20 @@ public class CustomerMemberLinkController {
                     JwtClaims.userIdOf(principal))));
   }
 
-  @PostMapping("/releases")
+  @PostMapping("/{linkId}/releases")
   @PreAuthorize("hasAuthority('PERM_CUSTOMER_MANAGE')")
   public ResponseEntity<Void> unlink(
       @CurrentStore Long storeId,
       @PathVariable String customerId,
+      @PathVariable String linkId,
+      @IfMatchVersion long version,
       @Valid @RequestBody CustomerMemberLinkReleaseRequest request,
       Principal principal) {
     customerMemberLinkService.unlink(
         storeId,
         customerId,
-        request.expectedLinkId(),
+        linkId,
+        version,
         request.operationReason(),
         JwtClaims.userIdOf(principal));
     return ResponseEntity.noContent().build();

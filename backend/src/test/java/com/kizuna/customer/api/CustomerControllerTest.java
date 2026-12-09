@@ -6,11 +6,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -19,6 +22,7 @@ import com.kizuna.customer.application.CustomerService;
 import com.kizuna.customer.application.CustomerViews.CustomerDetail;
 import com.kizuna.customer.application.CustomerViews.CustomerSummary;
 import com.kizuna.customer.domain.Customer;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.shared.storescope.StoreScopeHolder;
@@ -39,6 +43,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 
 /** ハンドラ層で閉じている約束（offset ページングの全順序、生成 201 / 削除 204、名乗られた店舗の受け渡し）の単体テスト。 */
@@ -188,7 +193,7 @@ class CustomerControllerTest {
   }
 
   @Test
-  @DisplayName("DELETE /customers/{id} は本体無しの 204 で返ること")
+  @DisplayName("DELETE /customers/{id} は If-Match の版を運び、本体無しの 204 で返ること")
   void deleteRespondsWithNoContent() throws Exception {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
 
@@ -196,10 +201,92 @@ class CustomerControllerTest {
         .perform(
             delete("/customers/c1")
                 .header("X-Store-ID", STORE_ID.toString())
+                .header("If-Match", "\"4\"")
                 .with(jwtUser(ACTOR_ID, "PERM_CUSTOMER_MANAGE")))
         .andExpect(status().isNoContent());
 
-    verify(customerService).delete(STORE_ID, "c1", ACTOR_ID);
+    verify(customerService).delete(STORE_ID, "c1", 4L, ACTOR_ID);
+  }
+
+  @Test
+  @DisplayName("PUT /customers/{id} は If-Match の版を運び、応答の本体に版を載せること")
+  void updateCarriesTheIfMatchVersionAndAnswersWithTheVersion() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    var updated = customer("c1");
+    ReflectionTestUtils.setField(updated, "version", 5L);
+    when(customerService.update(eq(STORE_ID), eq("c1"), eq(4L), any(), eq(ACTOR_ID)))
+        .thenReturn(new CustomerDetail(updated, List.of(), null, null));
+
+    mockMvc
+        .perform(
+            put("/customers/c1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\": \"山田太郎\"}")
+                .header("X-Store-ID", STORE_ID.toString())
+                .header("If-Match", "\"4\"")
+                .with(jwtUser(ACTOR_ID, "PERM_CUSTOMER_MANAGE")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.version").value(5));
+  }
+
+  @Test
+  @DisplayName("If-Match の無い更新・削除は 428 になり、サービスへ届かないこと")
+  void customerWritesWithoutIfMatchArePreconditionRequired() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+
+    mockMvc
+        .perform(
+            put("/customers/c1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\": \"山田太郎\"}")
+                .header("X-Store-ID", STORE_ID.toString())
+                .with(jwtUser(ACTOR_ID, "PERM_CUSTOMER_MANAGE")))
+        .andExpect(status().isPreconditionRequired());
+    mockMvc
+        .perform(
+            delete("/customers/c1")
+                .header("X-Store-ID", STORE_ID.toString())
+                .with(jwtUser(ACTOR_ID, "PERM_CUSTOMER_MANAGE")))
+        .andExpect(status().isPreconditionRequired());
+
+    verifyNoInteractions(customerService);
+  }
+
+  @Test
+  @DisplayName("見た版より顧客が新しければ 412 になること")
+  void staleCustomerVersionIsPreconditionFailed() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    doThrow(new PreconditionFailedException("顧客が他の操作で更新されています。最新の状態を取得してやり直してください"))
+        .when(customerService)
+        .delete(STORE_ID, "c1", 3L, ACTOR_ID);
+
+    mockMvc
+        .perform(
+            delete("/customers/c1")
+                .header("X-Store-ID", STORE_ID.toString())
+                .header("If-Match", "\"3\"")
+                .with(jwtUser(ACTOR_ID, "PERM_CUSTOMER_MANAGE")))
+        .andExpect(status().isPreconditionFailed());
+  }
+
+  @Test
+  @DisplayName("一覧の行は削除に送る版を持つこと")
+  void listRowsCarryTheVersion() throws Exception {
+    when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
+    var row = customer("c1");
+    ReflectionTestUtils.setField(row, "version", 2L);
+    when(customerService.list(any(), any(), any(), any()))
+        .thenReturn(
+            new PageImpl<>(
+                List.of(new CustomerSummary(row, List.of(), List.of(), false, null, null))));
+
+    mockMvc
+        .perform(
+            get("/customers")
+                .header("X-Store-ID", STORE_ID.toString())
+                .with(jwtUser(ACTOR_ID, "PERM_CUSTOMER_MANAGE")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.content[0].version").value(2));
   }
 
   @Test

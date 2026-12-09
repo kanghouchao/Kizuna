@@ -34,6 +34,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class CustomerAuditTest {
   private static final Long STORE_ID = 7L;
@@ -72,6 +73,7 @@ class CustomerAuditTest {
             call -> {
               row = call.getArgument(0);
               row.setId("customer");
+              ReflectionTestUtils.setField(row, "version", 0L);
               return row;
             });
     when(customers.save(any(Customer.class))).thenAnswer(call -> call.getArgument(0));
@@ -133,9 +135,9 @@ class CustomerAuditTest {
     patch.setUsageAreas("秘密地域");
     patch.setNgType("秘密区分");
     patch.setNgContent("秘密内容");
-    service.update(STORE_ID, "customer", patch.patch(), ACTOR_ID);
-    service.update(STORE_ID, "customer", patch.patch(), ACTOR_ID);
-    service.update(STORE_ID, "customer", new CustomerUpdateRequest().patch(), ACTOR_ID);
+    service.update(STORE_ID, "customer", 0L, patch.patch(), ACTOR_ID);
+    service.update(STORE_ID, "customer", 0L, patch.patch(), ACTOR_ID);
+    service.update(STORE_ID, "customer", 0L, new CustomerUpdateRequest().patch(), ACTOR_ID);
     assertThat(audit).hasSize(1);
     var event = audit.getFirst();
     assertThat(event.getAction()).isEqualTo("CUSTOMER_UPDATED");
@@ -154,7 +156,7 @@ class CustomerAuditTest {
     request.setName("削除する秘密名");
     service.create(STORE_ID, request.command(), ACTOR_ID);
     audit.clear();
-    service.delete(STORE_ID, "customer", ACTOR_ID);
+    service.delete(STORE_ID, "customer", 0L, ACTOR_ID);
     assertThat(audit).hasSize(1);
     var event = audit.getFirst();
     assertThat(event.getAction()).isEqualTo("CUSTOMER_DELETED");
@@ -165,11 +167,12 @@ class CustomerAuditTest {
 
   @Test
   void missingMergedAndProtectedCustomersNeverProduceSuccessEvents() {
-    assertThatThrownBy(() -> service.delete(STORE_ID, "missing", ACTOR_ID))
+    assertThatThrownBy(() -> service.delete(STORE_ID, "missing", 0L, ACTOR_ID))
         .isInstanceOf(RuntimeException.class);
     assertThatThrownBy(
             () ->
-                service.update(STORE_ID, "missing", new CustomerUpdateRequest().patch(), ACTOR_ID))
+                service.update(
+                    STORE_ID, "missing", 0L, new CustomerUpdateRequest().patch(), ACTOR_ID))
         .isInstanceOf(RuntimeException.class);
     var request = new CustomerCreateRequest();
     request.setName("拒否対象");
@@ -178,17 +181,18 @@ class CustomerAuditTest {
     when(customers.isMerged(STORE_ID, "customer")).thenReturn(true);
     assertThatThrownBy(
             () ->
-                service.update(STORE_ID, "customer", new CustomerUpdateRequest().patch(), ACTOR_ID))
+                service.update(
+                    STORE_ID, "customer", 0L, new CustomerUpdateRequest().patch(), ACTOR_ID))
         .isInstanceOf(RuntimeException.class);
-    assertThatThrownBy(() -> service.delete(STORE_ID, "customer", ACTOR_ID))
+    assertThatThrownBy(() -> service.delete(STORE_ID, "customer", 0L, ACTOR_ID))
         .isInstanceOf(RuntimeException.class);
     when(customers.isMerged(STORE_ID, "customer")).thenReturn(false);
     when(contacts.existsReferencing(STORE_ID, "customer")).thenReturn(true);
-    assertThatThrownBy(() -> service.delete(STORE_ID, "customer", ACTOR_ID))
+    assertThatThrownBy(() -> service.delete(STORE_ID, "customer", 0L, ACTOR_ID))
         .isInstanceOf(RuntimeException.class);
     when(contacts.existsReferencing(STORE_ID, "customer")).thenReturn(false);
     when(merges.existsInvolving(STORE_ID, "customer")).thenReturn(true);
-    assertThatThrownBy(() -> service.delete(STORE_ID, "customer", ACTOR_ID))
+    assertThatThrownBy(() -> service.delete(STORE_ID, "customer", 0L, ACTOR_ID))
         .isInstanceOf(RuntimeException.class);
     assertThat(audit).isEmpty();
   }

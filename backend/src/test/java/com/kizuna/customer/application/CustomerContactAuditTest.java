@@ -22,6 +22,7 @@ import com.kizuna.customer.domain.CustomerContactHistory;
 import com.kizuna.customer.domain.CustomerContactHistoryRepository;
 import com.kizuna.customer.domain.CustomerContactRepository;
 import com.kizuna.customer.domain.CustomerRepository;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.user.application.BusinessAudit;
 import com.kizuna.user.domain.User;
 import com.kizuna.user.domain.UserRepository;
@@ -34,6 +35,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class CustomerContactAuditTest {
   private static final Long STORE_ID = 7L;
@@ -71,6 +73,7 @@ class CustomerContactAuditTest {
             call -> {
               CustomerContact contact = call.getArgument(0);
               contact.setId("contact-" + rows.size());
+              ReflectionTestUtils.setField(contact, "version", 0L);
               rows.add(contact);
               return contact;
             });
@@ -160,9 +163,9 @@ class CustomerContactAuditTest {
     var second =
         service.create(
             STORE_ID, "customer", new ContactValue(ContactType.LINE, "private-second"), ACTOR_ID);
-    service.prefer(STORE_ID, "customer", ContactType.LINE, first.contact().getId(), ACTOR_ID);
+    service.prefer(STORE_ID, "customer", first.contact().getId(), 0L, ACTOR_ID);
     audit.clear();
-    service.prefer(STORE_ID, "customer", ContactType.LINE, second.contact().getId(), ACTOR_ID);
+    service.prefer(STORE_ID, "customer", second.contact().getId(), 0L, ACTOR_ID);
     assertThat(audit).hasSize(2);
     assertThat(audit)
         .allSatisfy(
@@ -176,8 +179,13 @@ class CustomerContactAuditTest {
     assertThat(audit.getLast().getAfterValues()).containsEntry("preferred", "true");
     assertThat(audit.getFirst().getAfterValues().get("operation_id"))
         .isEqualTo(audit.getLast().getAfterValues().get("operation_id"));
-    service.prefer(STORE_ID, "customer", ContactType.LINE, second.contact().getId(), ACTOR_ID);
+    service.prefer(STORE_ID, "customer", second.contact().getId(), 0L, ACTOR_ID);
     assertThat(audit).hasSize(2);
+    service.unprefer(STORE_ID, "customer", second.contact().getId(), 0L, ACTOR_ID);
+    service.unprefer(STORE_ID, "customer", second.contact().getId(), 0L, ACTOR_ID);
+    assertThat(audit).hasSize(3);
+    assertThat(audit.getLast().getTargetId()).isEqualTo(second.contact().getId());
+    assertThat(audit.getLast().getAfterValues()).containsEntry("preferred", "false");
   }
 
   @Test
@@ -189,9 +197,21 @@ class CustomerContactAuditTest {
     var input =
         new PermissionChange(ContactPermissionStatus.ALLOWED, "private-source", "private-reason");
     service.changePermission(
-        STORE_ID, "customer", contact.contact().getId(), ContactPurpose.BUSINESS, input, ACTOR_ID);
+        STORE_ID,
+        "customer",
+        contact.contact().getId(),
+        0L,
+        ContactPurpose.BUSINESS,
+        input,
+        ACTOR_ID);
     service.changePermission(
-        STORE_ID, "customer", contact.contact().getId(), ContactPurpose.BUSINESS, input, ACTOR_ID);
+        STORE_ID,
+        "customer",
+        contact.contact().getId(),
+        0L,
+        ContactPurpose.BUSINESS,
+        input,
+        ACTOR_ID);
     assertThat(audit).hasSize(2);
     assertThat(audit)
         .allSatisfy(
@@ -224,11 +244,12 @@ class CustomerContactAuditTest {
         STORE_ID,
         "customer",
         source.contact().getId(),
+        0L,
         ContactPurpose.BUSINESS,
         new PermissionChange(ContactPermissionStatus.DENIED, "private-source", "private-reason"),
         ACTOR_ID);
     audit.clear();
-    service.delete(STORE_ID, "customer", source.contact().getId(), ACTOR_ID);
+    service.delete(STORE_ID, "customer", source.contact().getId(), 0L, ACTOR_ID);
     assertThat(audit).hasSize(2);
     var inherited =
         audit.stream()
@@ -267,6 +288,7 @@ class CustomerContactAuditTest {
         STORE_ID,
         "customer",
         created.contact().getId(),
+        0L,
         new ContactValue(ContactType.EMAIL, "private@example.test"),
         ACTOR_ID);
     assertThat(audit).isEmpty();
@@ -274,6 +296,7 @@ class CustomerContactAuditTest {
         STORE_ID,
         "customer",
         created.contact().getId(),
+        0L,
         new ContactValue(ContactType.LINE, "private-line"),
         ACTOR_ID);
     assertThat(audit).hasSize(1);
@@ -297,6 +320,7 @@ class CustomerContactAuditTest {
         STORE_ID,
         "customer",
         source.contact().getId(),
+        0L,
         ContactPurpose.MARKETING,
         new PermissionChange(ContactPermissionStatus.DENIED, "private-source", "private-reason"),
         ACTOR_ID);
@@ -305,6 +329,7 @@ class CustomerContactAuditTest {
         STORE_ID,
         "customer",
         source.contact().getId(),
+        0L,
         new ContactValue(ContactType.LINE, "private-new"),
         ACTOR_ID);
     assertThat(audit)
@@ -319,11 +344,12 @@ class CustomerContactAuditTest {
         STORE_ID,
         "customer",
         duplicate.contact().getId(),
+        0L,
         ContactPurpose.MARKETING,
         new PermissionChange(ContactPermissionStatus.DENIED, "private-source", "private-reason"),
         ACTOR_ID);
     audit.clear();
-    service.delete(STORE_ID, "customer", target.contact().getId(), ACTOR_ID);
+    service.delete(STORE_ID, "customer", target.contact().getId(), 0L, ACTOR_ID);
     assertThat(audit).extracting(AuditEvent::getAction).containsExactly("CUSTOMER_CONTACT_DELETED");
   }
 
@@ -336,6 +362,7 @@ class CustomerContactAuditTest {
         STORE_ID,
         "customer",
         created.contact().getId(),
+        0L,
         ContactPurpose.BUSINESS,
         new PermissionChange(ContactPermissionStatus.DENIED, "private-source", "private-reason"),
         ACTOR_ID);
@@ -346,21 +373,20 @@ class CustomerContactAuditTest {
                     STORE_ID,
                     "customer",
                     created.contact().getId(),
+                    0L,
                     ContactPurpose.BUSINESS,
                     new PermissionChange(
                         ContactPermissionStatus.UNKNOWN, "private-source", "private-reason"),
                     ACTOR_ID))
         .isInstanceOf(RuntimeException.class);
-    assertThatThrownBy(() -> service.delete(STORE_ID, "customer", "missing", ACTOR_ID))
+    assertThatThrownBy(() -> service.delete(STORE_ID, "customer", "missing", 0L, ACTOR_ID))
         .isInstanceOf(RuntimeException.class);
     assertThatThrownBy(
-            () ->
-                service.prefer(
-                    STORE_ID, "customer", ContactType.EMAIL, created.contact().getId(), ACTOR_ID))
-        .isInstanceOf(RuntimeException.class);
+            () -> service.prefer(STORE_ID, "customer", created.contact().getId(), 1L, ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
     when(customers.isMerged(STORE_ID, "customer")).thenReturn(true);
     assertThatThrownBy(
-            () -> service.delete(STORE_ID, "customer", created.contact().getId(), ACTOR_ID))
+            () -> service.delete(STORE_ID, "customer", created.contact().getId(), 0L, ACTOR_ID))
         .isInstanceOf(RuntimeException.class);
     assertThat(audit).isEmpty();
   }

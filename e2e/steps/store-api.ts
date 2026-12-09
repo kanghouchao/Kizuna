@@ -715,14 +715,57 @@ export async function updateCustomer(
     ng_content?: string;
   },
 ): Promise<void> {
+  const version = await customerVersion(request, token, id);
   const response = await request.put(`/api/customers/${id}`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    headers: {
+      ...STORE_HEADERS,
+      Authorization: `Bearer ${token}`,
+      ...ifMatch(version),
+    },
     data,
   });
   if (!response.ok())
     throw new Error(
       `顧客の更新に失敗しました: ${response.status()} ${await response.text()}`,
     );
+}
+
+/** 顧客の今の版。顧客の更新と削除は、この版を If-Match で送る。 */
+export async function customerVersion(
+  request: APIRequestContext,
+  token: string,
+  id: string,
+): Promise<number> {
+  const response = await request.get(`/api/customers/${id}`, {
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok())
+    throw new Error(
+      `顧客の照会に失敗しました: ${response.status()} ${await response.text()}`,
+    );
+  return (await response.json()).version as number;
+}
+
+/** 有効な連絡先の今の版。連絡先への書き込みは、この版を If-Match で送る。 */
+export async function contactVersion(
+  request: APIRequestContext,
+  token: string,
+  customerId: string,
+  contactId: string,
+): Promise<number> {
+  const response = await request.get(`/api/customers/${customerId}/contacts`, {
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    params: { size: 100 },
+  });
+  if (!response.ok())
+    throw new Error(
+      `連絡先の照会に失敗しました: ${response.status()} ${await response.text()}`,
+    );
+  const contact = (
+    (await response.json()).content as { id: string; version: number }[]
+  ).find((row) => row.id === contactId);
+  if (!contact) throw new Error(`連絡先 ${contactId} が見つかりません`);
+  return contact.version;
 }
 
 /** 顧客へ非優先の連絡先を追加する。 */
@@ -744,21 +787,25 @@ export async function addCustomerContact(
   return (await response.json()).id as string;
 }
 
+/** 連絡先を同じ種類の優先にする。前の優先は同じ操作で外れる。 */
 export async function preferCustomerContact(
   request: APIRequestContext,
   token: string,
   customerId: string,
-  type: "PHONE" | "EMAIL" | "LINE",
-  contactId: string | null,
+  contactId: string,
 ): Promise<void> {
+  const version = await contactVersion(request, token, customerId, contactId);
   const response = await request.put(
-    `/api/customers/${customerId}/contact-preferences/${type}`,
+    `/api/customers/${customerId}/contacts/${contactId}/preference`,
     {
-      headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
-      data: { contact_id: contactId },
+      headers: {
+        ...STORE_HEADERS,
+        Authorization: `Bearer ${token}`,
+        ...ifMatch(version),
+      },
     },
   );
-  if (!response.ok())
+  if (response.status() !== 204)
     throw new Error(
       `優先連絡先の更新に失敗しました: ${response.status()} ${await response.text()}`,
     );
@@ -770,8 +817,13 @@ export async function deleteCustomer(
   token: string,
   id: string,
 ): Promise<void> {
+  const version = await customerVersion(request, token, id);
   const res = await request.delete(`/api/customers/${id}`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    headers: {
+      ...STORE_HEADERS,
+      Authorization: `Bearer ${token}`,
+      ...ifMatch(version),
+    },
   });
   if (!res.ok()) {
     throw new Error(
@@ -1213,18 +1265,25 @@ export async function currentCustomerMemberLink(
   return response.json();
 }
 
-/** 既存区間を理由付きで解除し、204 を確認する。 */
+/** 有効な区間を、その版を If-Match に載せて理由付きで解除し、204 を確認する。 */
 export async function releaseCustomerMemberLink(
   request: APIRequestContext,
   token: string,
   customerId: string,
-  expectedLinkId: string,
+  link: { id: string; version: number },
   reason: string,
 ): Promise<void> {
-  const response = await request.post(`/api/customers/${customerId}/member-link/releases`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
-    data: { expected_link_id: expectedLinkId, operation_reason: reason },
-  });
+  const response = await request.post(
+    `/api/customers/${customerId}/member-link/${link.id}/releases`,
+    {
+      headers: {
+        ...STORE_HEADERS,
+        Authorization: `Bearer ${token}`,
+        ...ifMatch(link.version),
+      },
+      data: { operation_reason: reason },
+    },
+  );
   expect(response.status(), await response.text()).toBe(204);
 }
 
@@ -1328,10 +1387,15 @@ export async function updateCustomerContact(
   type: "PHONE" | "EMAIL" | "LINE",
   value: string,
 ): Promise<void> {
+  const version = await contactVersion(request, token, customerId, contactId);
   const response = await request.put(
     `/api/customers/${customerId}/contacts/${contactId}`,
     {
-      headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+      headers: {
+        ...STORE_HEADERS,
+        Authorization: `Bearer ${token}`,
+        ...ifMatch(version),
+      },
       data: { type, value },
     },
   );
@@ -1348,10 +1412,15 @@ export async function changeCustomerContactPermission(
   source: string,
   reason: string,
 ): Promise<void> {
+  const version = await contactVersion(request, token, customerId, contactId);
   const response = await request.put(
     `/api/customers/${customerId}/contacts/${contactId}/permissions/${purpose}`,
     {
-      headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+      headers: {
+        ...STORE_HEADERS,
+        Authorization: `Bearer ${token}`,
+        ...ifMatch(version),
+      },
       data: { status, source, reason },
     },
   );
@@ -1364,9 +1433,16 @@ export async function deleteCustomerContact(
   customerId: string,
   contactId: string,
 ): Promise<void> {
+  const version = await contactVersion(request, token, customerId, contactId);
   const response = await request.delete(
     `/api/customers/${customerId}/contacts/${contactId}`,
-    { headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` } },
+    {
+      headers: {
+        ...STORE_HEADERS,
+        Authorization: `Bearer ${token}`,
+        ...ifMatch(version),
+      },
+    },
   );
   expect(response.status()).toBe(204);
 }

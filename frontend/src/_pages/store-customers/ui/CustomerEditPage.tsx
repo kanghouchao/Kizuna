@@ -9,9 +9,10 @@ import { customerApi } from '@/entities/customer';
 import { ORDER_STATUS_LABELS, orderApi } from '@/entities/order';
 import { notify } from '@/shared/notify';
 import { hasPermission, useCurrentStoreId, useMe } from '@/entities/user';
-import { storePath, useResource, useWrite } from '@/shared/lib';
+import { getApiErrorMessage, storePath, useResource, useVersionedWrite } from '@/shared/lib';
 import {
   RegionError,
+  VersionConflictNotice,
   Table,
   TableBody,
   TableCard,
@@ -52,17 +53,22 @@ export default function CustomerEditPage() {
     [resolvedId]
   );
   const orders = ordersData ?? [];
-  const { busy, write } = useWrite();
+  const writer = useVersionedWrite(reloadCustomer);
   // 権限による UI 出し分け（強制はサーバ側 @PreAuthorize — ここは導線の表示制御のみ）。
   // /me の取得前・失敗時は導線を出さない（fail-closed）。
   const canMerge = hasPermission(useMe().me, 'CUSTOMER_MERGE');
 
   const handleSubmit = (data: CustomerFormData) => {
+    if (!customer) return;
     const profile = toCustomerRequest(data);
     delete profile.contacts;
-    return write(() => customerApi.update(resolvedId, profile), {
+    return writer.write(() => customerApi.update(resolvedId, profile, customer.version), {
       success: '顧客情報を更新しました',
-      failure: () => notify.error('顧客情報の更新に失敗しました'),
+      failure: (error, kind) => {
+        if (kind === 'conflict')
+          notify.warning(getApiErrorMessage(error, '他の操作で更新されたため保存できませんでした'));
+        else notify.error('顧客情報の更新に失敗しました');
+      },
       onSuccess: () => router.push(storePath(storeId, '/customers')),
     });
   };
@@ -87,7 +93,7 @@ export default function CustomerEditPage() {
         ) : (
           <RegionError
             message="顧客情報の取得に失敗しました"
-            onRetry={() => void reloadCustomer()}
+            onRetry={() => void writer.reload()}
           />
         )}
       </div>
@@ -118,8 +124,12 @@ export default function CustomerEditPage() {
           ng_content: customer.ng_content || '',
         }}
         onSubmit={handleSubmit}
-        busy={busy}
+        busy={writer.busy}
+        locked={writer.conflict}
       />
+      {writer.conflict && (
+        <VersionConflictNotice busy={writer.busy} onLoad={() => void writer.reload()} />
+      )}
 
       {/* 顧客が変わったら区画ごと作り直す。中の履歴はページで辿る読み口で、マウント時にしか
           取りに行かない — 同じ画面位置で [id] だけが変わる遷移では前の顧客の行が残る。

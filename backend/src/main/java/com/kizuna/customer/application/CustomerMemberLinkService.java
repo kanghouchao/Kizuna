@@ -123,19 +123,27 @@ public class CustomerMemberLinkService {
     return saved;
   }
 
+  /**
+   * 名指した紐づけを解除する。顧客に現に有効な紐づけでなければ 404 とする。
+   *
+   * <p>照合は 404、版、統合済みの順に行う。統合済みの顧客は有効な紐づけを持たないので、実際には 404 で止まる。
+   */
   @Transactional
   public void unlink(
       Long storeId,
       String customerId,
-      String expectedLinkId,
+      String linkId,
+      long version,
       String operationReason,
       long actorId) {
-    lockEditableCustomer(storeId, customerId);
+    lockCustomer(storeId, customerId);
     CustomerMemberLink current =
         customerMemberLinkRepository
             .findByStoreIdAndCustomerIdAndStatus(storeId, customerId, LinkStatus.ACTIVE)
-            .orElseThrow(() -> new ConflictException("関連状態が変わりました。再取得して確認してください"));
-    requireExpectedLink(current, expectedLinkId);
+            .filter(link -> link.getId().equals(linkId))
+            .orElseThrow(() -> new NotFoundException("紐づけが見つかりません"));
+    current.requireVersion(version);
+    rejectMerged(storeId, customerId);
     var before = snapshot(current);
     current.release(actorId, operationReason, Timestamps.now());
     customerMemberLinkRepository.save(current);
@@ -182,9 +190,17 @@ public class CustomerMemberLinkService {
 
   /** 成立・変更・解除は名指された顧客行を直列化点とする。他店舗は 404、統合済みは 409 とし、 操作対象を暗黙に存続顧客へ向け直さない。 */
   private void lockEditableCustomer(Long storeId, String customerId) {
+    lockCustomer(storeId, customerId);
+    rejectMerged(storeId, customerId);
+  }
+
+  private void lockCustomer(Long storeId, String customerId) {
     customerRepository
         .findByIdAndStoreIdForUpdate(customerId, storeId)
         .orElseThrow(() -> new NotFoundException("顧客が見つかりません"));
+  }
+
+  private void rejectMerged(Long storeId, String customerId) {
     if (customerRepository.isMerged(storeId, customerId)) {
       throw new ConflictException(MERGED_CUSTOMER_NOT_EDITABLE);
     }

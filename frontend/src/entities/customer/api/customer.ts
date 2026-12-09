@@ -6,7 +6,14 @@ import type {
   ContactPurpose,
   ContactPermissionInput,
 } from '../model/types';
-import { Page, PageResult, PaginationParams, apiClient, fromSpringPage } from '@/shared/api';
+import {
+  Page,
+  PageResult,
+  PaginationParams,
+  apiClient,
+  fromSpringPage,
+  ifMatch,
+} from '@/shared/api';
 import { requireId } from '@/shared/lib';
 import {
   ContactInput,
@@ -28,6 +35,9 @@ import {
   CustomerSummaryResponse,
   CustomerUpdateRequest,
 } from '../model/types';
+
+const contactPath = (id: string, contactId: string) =>
+  `/customers/${requireId(id, '顧客')}/contacts/${requireId(contactId, '連絡先')}`;
 
 // 一覧のクエリ: 共通ページネーション + classification の絞り込み
 export type CustomerListParams = PaginationParams & {
@@ -66,39 +76,33 @@ export const customerApi = {
   updateContact: async (
     id: string,
     contactId: string,
-    data: ContactInput
+    data: ContactInput,
+    version: number
   ): Promise<ContactResponse> =>
-    (
-      await apiClient.put(
-        `/customers/${requireId(id, '顧客')}/contacts/${requireId(contactId, '連絡先')}`,
-        data
-      )
-    ).data,
+    (await apiClient.put(contactPath(id, contactId), data, ifMatch(version))).data,
   setContactPermission: async (
     id: string,
     contactId: string,
     purpose: ContactPurpose,
-    data: ContactPermissionInput
+    data: ContactPermissionInput,
+    version: number
   ): Promise<ContactResponse> =>
     (
       await apiClient.put(
-        `/customers/${requireId(id, '顧客')}/contacts/${requireId(contactId, '連絡先')}/permissions/${purpose}`,
-        data
+        `${contactPath(id, contactId)}/permissions/${purpose}`,
+        data,
+        ifMatch(version)
       )
     ).data,
-  deleteContact: async (id: string, contactId: string): Promise<void> => {
-    await apiClient.delete(
-      `/customers/${requireId(id, '顧客')}/contacts/${requireId(contactId, '連絡先')}`
-    );
+  deleteContact: async (id: string, contactId: string, version: number): Promise<void> => {
+    await apiClient.delete(contactPath(id, contactId), ifMatch(version));
   },
-  setContactPreference: async (
-    id: string,
-    type: ContactType,
-    contactId: string | null
-  ): Promise<void> => {
-    await apiClient.put(`/customers/${requireId(id, '顧客')}/contact-preferences/${type}`, {
-      contact_id: contactId,
-    });
+  /** 同じ種類の優先をこの連絡先へ移す。前の優先も外れて版が進むので、呼出側は一覧を取り直す */
+  preferContact: async (id: string, contactId: string, version: number): Promise<void> => {
+    await apiClient.put(`${contactPath(id, contactId)}/preference`, undefined, ifMatch(version));
+  },
+  unpreferContact: async (id: string, contactId: string, version: number): Promise<void> => {
+    await apiClient.delete(`${contactPath(id, contactId)}/preference`, ifMatch(version));
   },
   /** 顧客一覧を取得する */
   list: async (params?: CustomerListParams): Promise<PageResult<CustomerSummaryResponse>> => {
@@ -161,14 +165,19 @@ export const customerApi = {
   /** 顧客情報を更新する */
   update: async (
     id: string | undefined,
-    data: CustomerUpdateRequest
+    data: CustomerUpdateRequest,
+    version: number
   ): Promise<CustomerResponse> => {
-    const response = await apiClient.put(`/customers/${requireId(id, '顧客')}`, data);
+    const response = await apiClient.put(
+      `/customers/${requireId(id, '顧客')}`,
+      data,
+      ifMatch(version)
+    );
     return response.data;
   },
   /** 顧客を削除する */
-  delete: async (id: string | undefined): Promise<void> => {
-    await apiClient.delete(`/customers/${requireId(id, '顧客')}`);
+  delete: async (id: string | undefined, version: number): Promise<void> => {
+    await apiClient.delete(`/customers/${requireId(id, '顧客')}`, ifMatch(version));
   },
   /**
    * 重複した 2 行を 1 つへまとめる。パスが名指すのが存続行で、本文が被統合行を指す。
@@ -209,12 +218,17 @@ export const customerApi = {
     );
     return response.data;
   },
-  /** 会員の紐づけを解除する（履歴は残る） */
+  /** 確認した紐づけを解除する（履歴は残る）。現に有効な紐づけでなくなっていれば 404 */
   unlinkMember: async (
     id: string | undefined,
+    link: { id: string; version: number },
     request: CustomerMemberLinkReleaseRequest
   ): Promise<void> => {
-    await apiClient.post(`/customers/${requireId(id, '顧客')}/member-link/releases`, request);
+    await apiClient.post(
+      `/customers/${requireId(id, '顧客')}/member-link/${requireId(link.id, '紐づけ')}/releases`,
+      request,
+      ifMatch(link.version)
+    );
   },
   /**
    * 現に有効な会員紐づけを取得する。紐づいていない顧客では 404 で返る — 「紐づいていない」を

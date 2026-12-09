@@ -1,5 +1,6 @@
 package com.kizuna.customer.domain;
 
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -61,6 +62,11 @@ public class Customer extends StoreScopedEntity {
    */
   public void mergeInto(String survivingCustomerId) {
     this.mergedIntoId = survivingCustomerId;
+  }
+
+  public void requireVersion(long expected) {
+    if (!getVersion().equals(expected))
+      throw new PreconditionFailedException("顧客が他の操作で更新されています。最新の状態を取得してやり直してください");
   }
 
   /** 部分更新コマンドを適用する。null のフィールドは変更しない。 */

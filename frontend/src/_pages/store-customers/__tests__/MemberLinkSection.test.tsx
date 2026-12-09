@@ -50,6 +50,7 @@ const notLinked = { response: { status: 404 } };
 /** 現に有効な紐づけの応答。 */
 const currentLink = {
   id: 'l2',
+  version: 1,
   linked: true,
   member_code: '123456789012',
   linked_at: '2026-08-01T10:00:00+09:00',
@@ -345,14 +346,48 @@ describe('MemberLinkSection', () => {
     fireEvent.click(await screen.findByRole('button', { name: '解除する' }));
 
     await waitFor(() =>
-      expect(mockedApi.unlinkMember).toHaveBeenCalledWith('c1', {
-        expected_link_id: 'l2',
-        operation_reason: '本人依頼',
-      })
+      expect(mockedApi.unlinkMember).toHaveBeenCalledWith(
+        'c1',
+        { id: 'l2', version: 1 },
+        { operation_reason: '本人依頼' }
+      )
     );
     // 解除で残高の指す台帳が無くなる
     await waitFor(() => expect(mockedApi.memberPointBalance).toHaveBeenCalledTimes(2));
   });
+
+  it.each([412, 404])(
+    '解除が %s で止まったら現況を取り直して確かめ直させ、取り直した紐づけの版で送ること',
+    async status => {
+      mockedApi.memberLink
+        .mockResolvedValueOnce(currentLink)
+        .mockResolvedValue({ ...currentLink, id: 'l3', version: 4, member_code: '888888888888' });
+      mockedApi.memberLinkHistory.mockResolvedValue(historyPage([activeRow]));
+      mockedApi.unlinkMember
+        .mockRejectedValueOnce({ response: { status, data: {} } })
+        .mockResolvedValue(undefined);
+
+      render(<MemberLinkSection customerId="c1" />);
+      await screen.findByRole('button', { name: '解除' });
+      fireEvent.change(screen.getByLabelText('操作理由'), { target: { value: '本人依頼' } });
+      fireEvent.click(screen.getByRole('button', { name: '解除' }));
+      fireEvent.click(await screen.findByRole('button', { name: '解除する' }));
+
+      expect(await screen.findByText('888888888888')).toBeInTheDocument();
+      expect(screen.getByText(/関連状態が変わりました/)).toBeInTheDocument();
+      expect(screen.getByLabelText('操作理由')).toHaveValue('本人依頼');
+      await waitFor(() => expect(screen.getByRole('button', { name: '解除' })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: '解除' }));
+      fireEvent.click(await screen.findByRole('button', { name: '解除する' }));
+      await waitFor(() =>
+        expect(mockedApi.unlinkMember).toHaveBeenLastCalledWith(
+          'c1',
+          { id: 'l3', version: 4 },
+          { operation_reason: '本人依頼' }
+        )
+      );
+    }
+  );
 
   it('紐づけ済みなら会員台帳の残高を表示すること', async () => {
     mockedApi.memberLink.mockResolvedValue(currentLink);

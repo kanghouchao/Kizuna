@@ -1,5 +1,6 @@
 package com.kizuna.customer.domain;
 
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import com.kizuna.shared.validation.ContactValues;
@@ -42,6 +43,11 @@ public class CustomerContact extends StoreScopedEntity {
   @Enumerated(EnumType.STRING)
   @Column(nullable = false, length = 10)
   private ContactPermissionStatus marketingStatus = ContactPermissionStatus.UNKNOWN;
+
+  public void requireVersion(long expected) {
+    if (!getVersion().equals(expected))
+      throw new PreconditionFailedException("連絡先が他の操作で更新されています。最新の状態を取得してやり直してください");
+  }
 
   public ContactPermissions permissions() {
     return new ContactPermissions(businessStatus, marketingStatus);
