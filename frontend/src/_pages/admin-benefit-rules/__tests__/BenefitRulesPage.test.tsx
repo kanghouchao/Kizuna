@@ -122,7 +122,7 @@ describe('特典規則一覧ページ', () => {
       .mockResolvedValueOnce(pageOf([rule({})]))
       .mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
     mockedApi.deactivate
-      .mockRejectedValueOnce({ response: { status: 409 } })
+      .mockRejectedValueOnce({ response: { status: 412 } })
       .mockResolvedValueOnce(undefined);
     render(<BenefitRulesPage />);
     await screen.findByText('来店ボーナス');

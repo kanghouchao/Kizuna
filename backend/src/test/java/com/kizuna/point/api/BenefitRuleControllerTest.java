@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -22,7 +23,8 @@ import com.kizuna.point.domain.BenefitRuleDefinition;
 import com.kizuna.point.domain.BenefitRuleRepeatPolicy;
 import com.kizuna.point.domain.BenefitRuleStoreScopeType;
 import com.kizuna.point.domain.BenefitRuleType;
-import com.kizuna.point.domain.InvalidBenefitRuleException;
+import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
 import com.kizuna.shared.storescope.StoreScopeHolder;
 import com.kizuna.user.application.StoreScopeResolver;
@@ -68,6 +70,12 @@ class BenefitRuleControllerTest {
   private static final String VISIT_RULE_BODY =
       """
       {"name":"来店ボーナス","type":"VISIT","store_scope_type":"ALL_STORES",
+       "repeat_policy":"EVERY_TIME","points":500}
+      """;
+
+  private static final String UPDATE_BODY =
+      """
+      {"name":"来店ボーナス","store_scope_type":"ALL_STORES",
        "repeat_policy":"EVERY_TIME","points":500}
       """;
 
@@ -144,92 +152,122 @@ class BenefitRuleControllerTest {
                 .content(
                     """
                     {"name":"来店ボーナス","type":"LOGIN","store_scope_type":"ALL_STORES",
-                     "repeat_policy":"EVERY_TIME","points":500,"version":0}
+                     "repeat_policy":"EVERY_TIME","points":500}
                     """)
+                .header("If-Match", "\"0\"")
                 .with(jwtUser(ACTOR_ID, "PERM_BENEFIT_MANAGE")))
         .andExpect(status().isBadRequest());
 
-    verify(benefitRuleService, never()).update(any(), any(), any(), anyLong());
+    verify(benefitRuleService, never()).update(any(), anyLong(), any(), anyLong());
   }
 
   @Test
-  @DisplayName("version の無い更新要求は 400 になること（全量置換の上書き事故を入口で塞ぐ）")
-  void updateRequiresVersion() throws Exception {
-    mockMvc
-        .perform(
-            put("/benefit-rules/1")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    """
-                    {"name":"来店ボーナス","store_scope_type":"ALL_STORES",
-                     "repeat_policy":"EVERY_TIME","points":500}
-                    """))
-        .andExpect(status().isBadRequest());
-
-    verify(benefitRuleService, never()).update(any(), any(), any(), anyLong());
-  }
-
-  @Test
-  @DisplayName("規則の更新は 200 と更新後の規則を返すこと")
+  @DisplayName("規則の更新は If-Match の版で 200 と更新後の規則を返すこと")
   void updateReturnsOk() throws Exception {
-    when(benefitRuleService.update(eq(1L), eq(0L), any(), anyLong()))
+    when(benefitRuleService.update(eq(1L), eq(3L), any(), anyLong()))
         .thenReturn(rule(1L, "来店ボーナス", true));
 
     mockMvc
         .perform(
             put("/benefit-rules/1")
                 .contentType(MediaType.APPLICATION_JSON)
+                .content(UPDATE_BODY)
+                .header("If-Match", "\"3\"")
+                .with(jwtUser(ACTOR_ID, "PERM_BENEFIT_MANAGE")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.id").value(1))
+        .andExpect(jsonPath("$.version").value(0));
+
+    ArgumentCaptor<BenefitRuleDefinition> captor =
+        ArgumentCaptor.forClass(BenefitRuleDefinition.class);
+    verify(benefitRuleService).update(eq(1L), eq(3L), captor.capture(), eq(ACTOR_ID));
+    assertThat(captor.getValue().name()).isEqualTo("来店ボーナス");
+  }
+
+  @Test
+  @DisplayName("本体に version を載せた更新は 400 になること（版は If-Match だけが運ぶ）")
+  void updateRejectsVersionInBody() throws Exception {
+    mockMvc
+        .perform(
+            put("/benefit-rules/1")
+                .contentType(MediaType.APPLICATION_JSON)
                 .content(
                     """
                     {"name":"来店ボーナス","store_scope_type":"ALL_STORES",
                      "repeat_policy":"EVERY_TIME","points":500,"version":0}
                     """)
+                .header("If-Match", "\"0\"")
                 .with(jwtUser(ACTOR_ID, "PERM_BENEFIT_MANAGE")))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.id").value(1));
+        .andExpect(status().isBadRequest());
 
-    ArgumentCaptor<BenefitRuleDefinition> captor =
-        ArgumentCaptor.forClass(BenefitRuleDefinition.class);
-    verify(benefitRuleService).update(eq(1L), eq(0L), captor.capture(), eq(ACTOR_ID));
-    assertThat(captor.getValue().name()).isEqualTo("来店ボーナス");
+    verify(benefitRuleService, never()).update(any(), anyLong(), any(), anyLong());
   }
 
   @Test
-  @DisplayName("停用は 204 を返し、二度目はドメイン例外で 400 になること")
+  @DisplayName("If-Match の無い更新・停用は 428 になり、サービスへ届かないこと")
+  void versionedWritesWithoutIfMatchArePreconditionRequired() throws Exception {
+    mockMvc
+        .perform(
+            put("/benefit-rules/1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(UPDATE_BODY)
+                .with(jwtUser(ACTOR_ID, "PERM_BENEFIT_MANAGE")))
+        .andExpect(status().isPreconditionRequired());
+    mockMvc
+        .perform(
+            post("/benefit-rules/1/deactivation").with(jwtUser(ACTOR_ID, "PERM_BENEFIT_MANAGE")))
+        .andExpect(status().isPreconditionRequired());
+
+    verifyNoInteractions(benefitRuleService);
+  }
+
+  @Test
+  @DisplayName("見た版より規則が新しければ更新・停用とも 412 になること")
+  void staleVersionIsPreconditionFailed() throws Exception {
+    when(benefitRuleService.update(eq(1L), eq(3L), any(), anyLong()))
+        .thenThrow(new PreconditionFailedException("他の管理者が更新しました。最新の内容を確認してください"));
+    doThrow(new PreconditionFailedException("他の管理者が更新しました。最新の内容を確認してください"))
+        .when(benefitRuleService)
+        .deactivate(1L, 3L, ACTOR_ID);
+
+    mockMvc
+        .perform(
+            put("/benefit-rules/1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(UPDATE_BODY)
+                .header("If-Match", "\"3\"")
+                .with(jwtUser(ACTOR_ID, "PERM_BENEFIT_MANAGE")))
+        .andExpect(status().isPreconditionFailed());
+    mockMvc
+        .perform(
+            post("/benefit-rules/1/deactivation")
+                .header("If-Match", "\"3\"")
+                .with(jwtUser(ACTOR_ID, "PERM_BENEFIT_MANAGE")))
+        .andExpect(status().isPreconditionFailed());
+  }
+
+  @Test
+  @DisplayName("停用は本体なしで If-Match の版を運んで 204 を返し、二度目は 409 になること")
   void deactivationReturnsNoContentAndRejectsSecondTime() throws Exception {
     mockMvc
         .perform(
             post("/benefit-rules/1/deactivation")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"version\":0}")
+                .header("If-Match", "\"4\"")
                 .with(jwtUser(ACTOR_ID, "PERM_BENEFIT_MANAGE")))
         .andExpect(status().isNoContent());
-    verify(benefitRuleService).deactivate(1L, 0L, ACTOR_ID);
+    verify(benefitRuleService).deactivate(1L, 4L, ACTOR_ID);
 
-    doThrow(new InvalidBenefitRuleException("停用済みの規則です"))
+    doThrow(new ConflictException("停用済みの規則です"))
         .when(benefitRuleService)
-        .deactivate(eq(1L), any(), anyLong());
+        .deactivate(eq(1L), anyLong(), anyLong());
 
     mockMvc
         .perform(
             post("/benefit-rules/1/deactivation")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"version\":0}")
+                .header("If-Match", "\"4\"")
                 .with(jwtUser(ACTOR_ID, "PERM_BENEFIT_MANAGE")))
-        .andExpect(status().isBadRequest());
-  }
-
-  @Test
-  @DisplayName("version の無い停用要求は 400 になること（見ていない規則を消させない）")
-  void deactivationRequiresVersion() throws Exception {
-    mockMvc
-        .perform(
-            post("/benefit-rules/1/deactivation")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{}"))
-        .andExpect(status().isBadRequest());
-
-    verify(benefitRuleService, never()).deactivate(any(), any(), anyLong());
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.error").value("停用済みの規則です"));
   }
 
   @Test
@@ -264,18 +302,14 @@ class BenefitRuleControllerTest {
         .perform(
             put("/benefit-rules/1")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    """
-                    {"name":"来店ボーナス","store_scope_type":"ALL_STORES",
-                     "repeat_policy":"EVERY_TIME","points":500,"version":0}
-                    """)
+                .content(UPDATE_BODY)
+                .header("If-Match", "\"0\"")
                 .with(jwtUser(ACTOR_ID, "PERM_SYSTEM_CONFIG_MANAGE")))
         .andExpect(status().isForbidden());
     mockMvc
         .perform(
             post("/benefit-rules/1/deactivation")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"version\":0}")
+                .header("If-Match", "\"0\"")
                 .with(jwtUser(ACTOR_ID, "PERM_SYSTEM_CONFIG_MANAGE")))
         .andExpect(status().isForbidden());
   }

@@ -72,11 +72,12 @@ Two questions decide the boundaries:
 - The version travels as `If-Match: "5"`. Read responses keep the version in the body.
 - A handler takes it as `@IfMatchVersion long version` (`shared/web`), which answers a missing header with 428 and a malformed one with 400; the domain compares it and throws `PreconditionFailedException` (412).
 - Required on every `PUT` / `PATCH` / `DELETE`, and on an action `POST` on an existing resource (`POST /orders/{id}/completion`). Creation, including adding under a parent, has no version to match.
-- Four kinds of write stay outside it:
+- Five kinds of write stay outside it:
   - A resend carrying an operation key: a receipt hit answers before the version is compared.
   - An anonymous one-time token (invitation acceptance, email verification): the caller never read the target.
-  - A replacement operation, where the latest call wins by voiding the previous one. These are exactly `POST /casts/{id}/invitation`, `POST /orders/{id}/receipt-token`, and `POST /staff/{id}/password-reset`. Adding one is the repository owner's decision.
+  - A replacement operation, where the latest call wins by voiding the previous one. These are exactly `POST /casts/{id}/invitation`, `POST /orders/{id}/receipt-token`, `POST /staff/{id}/password-reset`, and `POST /me/email-verification`. Adding one is the repository owner's decision.
   - `PUT /me/password`: the current password in the body is its precondition.
+  - `PUT /me/member/notification-settings/{purpose}`: the setting row may not exist yet (its default derives from the email-verification state), so there is no version to match; the member replaces a two-valued setting whole, and the latest write wins.
 
 A row updated in passing — one the request URL does not address — is serialized instead of left to `@Version`. Use one of:
 

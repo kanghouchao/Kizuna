@@ -16,7 +16,7 @@ import com.kizuna.point.domain.BenefitRuleRepository;
 import com.kizuna.point.domain.BenefitRuleStoreScopeType;
 import com.kizuna.point.domain.BenefitRuleType;
 import com.kizuna.point.domain.InvalidBenefitRuleException;
-import com.kizuna.point.domain.StaleBenefitRuleUpdateException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.user.application.BusinessAudit;
 import com.kizuna.user.domain.User;
 import com.kizuna.user.domain.UserRepository;
@@ -145,12 +145,12 @@ class BenefitRuleAuditTest {
   @Test
   void rejectionsLeaveNoAudit() {
     assertThatThrownBy(() -> service.update(7L, 5L, definition("x", 800), ACTOR_ID))
-        .isInstanceOf(StaleBenefitRuleUpdateException.class);
+        .isInstanceOf(PreconditionFailedException.class);
     var invalid = definition("x", 0);
     assertThatThrownBy(() -> service.update(7L, 0L, invalid, ACTOR_ID))
         .isInstanceOf(InvalidBenefitRuleException.class);
     assertThatThrownBy(() -> service.deactivate(7L, 9L, ACTOR_ID))
-        .isInstanceOf(StaleBenefitRuleUpdateException.class);
+        .isInstanceOf(PreconditionFailedException.class);
     assertThat(recorded).isEmpty();
   }
 

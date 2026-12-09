@@ -5,7 +5,6 @@ import com.kizuna.point.domain.BenefitRuleDefinition;
 import com.kizuna.point.domain.BenefitRuleRepository;
 import com.kizuna.point.domain.BenefitRuleType;
 import com.kizuna.point.domain.InvalidBenefitRuleException;
-import com.kizuna.point.domain.StaleBenefitRuleUpdateException;
 import com.kizuna.shared.exception.DbConstraint;
 import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.exception.NotFoundException;
@@ -61,13 +60,9 @@ public class BenefitRuleService {
   }
 
   @Transactional
-  public BenefitRule update(
-      Long id, Long expectedVersion, BenefitRuleDefinition definition, long actorId) {
+  public BenefitRule update(Long id, long version, BenefitRuleDefinition definition, long actorId) {
     BenefitRule rule = find(id);
-    // 全量置換なので、開いたまま別の管理者が編集を済ませていると送らなかった項目まで開いた時点の値で
-    // 押し戻す。陳腐化した編集フォームの提出は JPA の @Version では捕まらない（再読込後の正当な更新に
-    // 見える）ため、応答で往復させた version を明示比対して 409 で拒否する。
-    requireExpectedVersion(rule, expectedVersion);
+    rule.requireVersion(version);
     var before = snapshot(rule);
     String oldName = rule.getName();
     rule.redefine(definition);
@@ -84,13 +79,10 @@ public class BenefitRuleService {
     return rule;
   }
 
-  /**
-   * 停用（退場）。再開の口が無い一方通行なので、更新と同じく確認した版を照合する — 承認の画面を開いている間に別の管理者が 内容を書き換えていれば、操作者が見ていない規則を消すことになる。
-   */
   @Transactional
-  public void deactivate(Long id, Long expectedVersion, long actorId) {
+  public void deactivate(Long id, long version, long actorId) {
     BenefitRule rule = find(id);
-    requireExpectedVersion(rule, expectedVersion);
+    rule.requireVersion(version);
     var before = snapshot(rule);
     rule.deactivate();
     persist(rule);
@@ -130,14 +122,6 @@ public class BenefitRuleService {
           if (!"version".equals(key) && !value.equals(before.get(key))) changed.add(key);
         });
     return changed;
-  }
-
-  private static void requireExpectedVersion(BenefitRule rule, Long expected) {
-    // 陳腐化した編集フォームの提出は JPA の @Version では捕まらない（再読込後の正当な更新に見える）
-    // ため、応答で往復させた版を明示比対して 409 で拒否する。
-    if (!rule.getVersion().equals(expected)) {
-      throw new StaleBenefitRuleUpdateException("他の管理者が更新しました。最新の内容を確認してください");
-    }
   }
 
   /** 応答に更新後の版を返し、次回の編集で自分の更新と競合しないようにする。 */

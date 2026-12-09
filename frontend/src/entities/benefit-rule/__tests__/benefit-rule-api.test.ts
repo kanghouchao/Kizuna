@@ -72,29 +72,35 @@ describe('benefitRuleApi', () => {
     });
   });
 
-  it('update は単一リソース URI へ PUT し、取得した version を往復する', async () => {
-    await benefitRuleApi.update(7, {
-      name: '来店ボーナス',
-      store_scope_type: 'ALL_STORES',
-      repeat_policy: 'EVERY_TIME',
-      points: 500,
-      version: 3,
-    });
+  it('update は単一リソース URI へ版を持たない本文を PUT し、版は If-Match で送る', async () => {
+    await benefitRuleApi.update(
+      7,
+      {
+        name: '来店ボーナス',
+        store_scope_type: 'ALL_STORES',
+        repeat_policy: 'EVERY_TIME',
+        points: 500,
+      },
+      3
+    );
 
-    expect(mockedPut).toHaveBeenCalledWith('/benefit-rules/7', {
-      name: '来店ボーナス',
-      store_scope_type: 'ALL_STORES',
-      repeat_policy: 'EVERY_TIME',
-      points: 500,
-      version: 3,
-    });
+    expect(mockedPut).toHaveBeenCalledWith(
+      '/benefit-rules/7',
+      {
+        name: '来店ボーナス',
+        store_scope_type: 'ALL_STORES',
+        repeat_policy: 'EVERY_TIME',
+        points: 500,
+      },
+      { headers: { 'If-Match': '"3"' } }
+    );
   });
 
-  it('停用は名詞化した子リソースへの POST で確認した版を運び、削除の口は持たない', async () => {
+  it('停用は名詞化した子リソースへ本文なしで POST して版を If-Match で送り、削除の口は持たない', async () => {
     await benefitRuleApi.deactivate(7, 3);
 
-    expect(mockedPost).toHaveBeenCalledWith('/benefit-rules/7/deactivation', {
-      version: 3,
+    expect(mockedPost).toHaveBeenCalledWith('/benefit-rules/7/deactivation', undefined, {
+      headers: { 'If-Match': '"3"' },
     });
     expect(benefitRuleApi).not.toHaveProperty('remove');
     expect(benefitRuleApi).not.toHaveProperty('delete');

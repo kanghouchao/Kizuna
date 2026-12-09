@@ -7,6 +7,7 @@ import {
   createStaffFixture,
   authorizedStoreIds,
   getAuditEvent,
+  ifMatch,
   listAuditEvents,
   loginUser,
 } from "./store-api";
@@ -99,24 +100,24 @@ When(
     ruleId = (await created.json()).id;
 
     const same = await request.put(`/api/benefit-rules/${ruleId}`, {
-      headers: bearer(operator),
-      data: { ...rulePayload(500, ruleName), version: 0 },
+      headers: { ...bearer(operator), ...ifMatch(0) },
+      data: rulePayload(500, ruleName),
     });
     expect(same.status(), await same.text()).toBe(200);
     const version = (await same.json()).version;
     const stale = await request.put(`/api/benefit-rules/${ruleId}`, {
-      headers: bearer(operator),
-      data: { ...rulePayload(900, ruleName), version: version + 7 },
+      headers: { ...bearer(operator), ...ifMatch(version + 7) },
+      data: rulePayload(900, ruleName),
     });
-    expect(stale.status()).toBe(409);
+    expect(stale.status()).toBe(412);
     const updated = await request.put(`/api/benefit-rules/${ruleId}`, {
-      headers: bearer(operator),
-      data: { ...rulePayload(800, ruleName), version },
+      headers: { ...bearer(operator), ...ifMatch(version) },
+      data: rulePayload(800, ruleName),
     });
     expect(updated.status(), await updated.text()).toBe(200);
     const stopped = await request.post(
       `/api/benefit-rules/${ruleId}/deactivation`,
-      { headers: bearer(operator), data: { version: version + 1 } },
+      { headers: { ...bearer(operator), ...ifMatch(version + 1) } },
     );
     expect(stopped.status(), await stopped.text()).toBe(204);
 

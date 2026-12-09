@@ -133,9 +133,9 @@ describe('特典規則フォームの更新の競合', () => {
     jest.clearAllMocks();
   });
 
-  it('409 は入力を残して案内を出し、詳細を自動で取り直さない。保存は押せないまま残り、閉じることはできる', async () => {
+  it('412 は入力を残して案内を出し、詳細を自動で取り直さない。保存は押せないまま残り、閉じることはできる', async () => {
     mockedApi.get.mockResolvedValue(detail(3, '来店ボーナス'));
-    mockedApi.update.mockRejectedValueOnce({ response: { status: 409 } });
+    mockedApi.update.mockRejectedValueOnce({ response: { status: 412 } });
     const onSaved = jest.fn();
     const onClose = jest.fn();
     renderEditModal(onSaved, onClose);
@@ -170,7 +170,7 @@ describe('特典規則フォームの更新の競合', () => {
       .mockResolvedValueOnce(detail(3, '来店ボーナス'))
       .mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
     mockedApi.update
-      .mockRejectedValueOnce({ response: { status: 409 } })
+      .mockRejectedValueOnce({ response: { status: 412 } })
       .mockResolvedValueOnce(detail(5, '別の管理者の変更'));
     renderEditModal();
     fireEvent.change(await screen.findByRole('textbox', { name: '規則名' }), {
@@ -187,13 +187,15 @@ describe('特典規則フォームの更新の競合', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '保存する' }));
     await waitFor(() => expect(mockedApi.update).toHaveBeenCalledTimes(2));
-    expect(mockedApi.update.mock.calls[1][1]).toEqual(expect.objectContaining({ version: 4 }));
+    const [, payload, version] = mockedApi.update.mock.calls[1];
+    expect(version).toBe(4);
+    expect(payload).not.toHaveProperty('version');
   });
 
-  // 409 は名前の重複などでも返り、そのとき取り直した版は変わらない
+  // 入力の置き換えは版の変化に頼らない。取り直した詳細が同じ版でも置き換える
   it('取り直した版が同じでも、読み込みを押せば入力は置き換わる', async () => {
     mockedApi.get.mockImplementation(async () => detail(3, '来店ボーナス'));
-    mockedApi.update.mockRejectedValueOnce({ response: { status: 409 } });
+    mockedApi.update.mockRejectedValueOnce({ response: { status: 412 } });
     renderEditModal();
     fireEvent.change(await screen.findByRole('textbox', { name: '規則名' }), {
       target: { value: '自分の変更' },
