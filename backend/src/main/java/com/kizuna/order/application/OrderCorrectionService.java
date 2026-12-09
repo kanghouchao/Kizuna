@@ -66,12 +66,7 @@ public class OrderCorrectionService {
             true);
     calculation.verify(
         input.confirmationToken(),
-        storeId,
-        "CORRECT",
-        id,
-        version,
-        actorId,
-        input,
+        new OrderConfirmationTarget(storeId, "CORRECT", id, version, actorId, input),
         calculated,
         null);
     long beforeVersion = order.getVersion();
@@ -173,12 +168,7 @@ public class OrderCorrectionService {
             ? order.getCourse()
             : calculation.historical(storeId, input.courseRevisionId());
     return calculation.preview(
-        storeId,
-        "CORRECT",
-        id,
-        version,
-        actorId,
-        input,
+        new OrderConfirmationTarget(storeId, "CORRECT", id, version, actorId, input),
         calculation.calculate(
             storeId,
             order,

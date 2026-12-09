@@ -81,6 +81,7 @@ public class OrderService {
   @Transactional
   public OrderDetail create(
       Long storeId, OrderCreateCommand command, long actorId, boolean canManageCustomers) {
+    var target = new OrderConfirmationTarget(storeId, "CREATE", "", null, actorId, command);
     specialServices.lock(storeId);
     // Web 申請の経路（MEMBER_WEB / GUEST_WEB）は申請の確定だけが書く値。台帳を触るより先に撥ねる —
     // 広告費と効果集計の根拠になる記録が代理入力で偽装されると、後から申請と手入力を切り分ける手立てが無い。
@@ -115,8 +116,7 @@ public class OrderService {
         .orElseThrow(
             () ->
                 eligibilityFailure(
-                    calculation.wasPreviewed(
-                        storeId, "CREATE", "", null, actorId, command, command.confirmationToken()),
+                    calculation.wasPreviewed(target, command.confirmationToken()),
                     NOT_NOMINATABLE_MESSAGE));
     lockSelectedCustomer(storeId, command.customerSelection(), canManageCustomers);
     validateReplacement(storeId, command.replacementForOrderId());
@@ -132,8 +132,7 @@ public class OrderService {
                 null,
                 command.castId(),
                 command.specialServiceIds(),
-                calculation.wasPreviewed(
-                    storeId, "CREATE", "", null, actorId, command, command.confirmationToken())),
+                calculation.wasPreviewed(target, command.confirmationToken())),
             true);
     order.adoptServices(course, calculated.specialServices(), calculated.editableFeeLines());
 
@@ -141,12 +140,7 @@ public class OrderService {
     order.replaceContact(snapshot(command.contactSnapshot()));
     calculation.verify(
         command.confirmationToken(),
-        storeId,
-        "CREATE",
-        "",
-        null,
-        actorId,
-        command,
+        target,
         calculated,
         completionPoints(storeId, order.getCustomerId(), calculated, 0));
 
@@ -200,6 +194,7 @@ public class OrderService {
       OrderUpdateCommand command,
       long actorId,
       boolean canManageCustomers) {
+    var target = new OrderConfirmationTarget(storeId, "UPDATE", id, version, actorId, command);
     specialServices.lock(storeId);
     // 空文字は「送っていない」と同じに扱う。編集画面の未選択がそのまま乗ってくる形なので、存在しない
     // キャストとして扱って 404 を返すより、指名なしの要求として同じ判定に載せる方が呼び手に意味が通る。
@@ -224,8 +219,7 @@ public class OrderService {
         castId,
         locked.nominatable(),
         receptionistId,
-        calculation.wasPreviewed(
-            storeId, "UPDATE", id, version, actorId, command, command.confirmationToken()));
+        calculation.wasPreviewed(target, command.confirmationToken()));
 
     // 経路を省略した更新は経路も媒体も変えない。媒体だけを送る要求は組の規則で撥ねる。
     var acquisition =
@@ -258,17 +252,11 @@ public class OrderService {
                 order,
                 castId,
                 command.specialServiceIds(),
-                calculation.wasPreviewed(
-                    storeId, "UPDATE", id, version, actorId, command, command.confirmationToken())),
+                calculation.wasPreviewed(target, command.confirmationToken())),
             true);
     calculation.verify(
         command.confirmationToken(),
-        storeId,
-        "UPDATE",
-        id,
-        version,
-        actorId,
-        command,
+        target,
         calculated,
         completionPoints(storeId, order.getCustomerId(), calculated, 0));
     var previousSpecials = order.getSpecialServices();
@@ -329,6 +317,7 @@ public class OrderService {
       OrderApplicationConfirmationCommand command,
       long actorId,
       boolean canManageCustomers) {
+    var target = new OrderConfirmationTarget(storeId, "CONFIRM", id, version, actorId, command);
     specialServices.lock(storeId);
     OrderApplication application =
         orderApplicationRepository
@@ -347,20 +336,12 @@ public class OrderService {
           .orElseThrow(
               () ->
                   eligibilityFailure(
-                      calculation.wasPreviewed(
-                          storeId,
-                          "CONFIRM",
-                          id,
-                          version,
-                          actorId,
-                          command,
-                          command.confirmationToken()),
+                      calculation.wasPreviewed(target, command.confirmationToken()),
                       "指名キャストが在籍中でないため確定できません。内容を修正するか謝絶してください"));
       if (!confirmedShiftLookupService.hasConfirmedShift(
           storeId, command.castId(), command.businessDate())) {
         throw eligibilityFailure(
-            calculation.wasPreviewed(
-                storeId, "CONFIRM", id, version, actorId, command, command.confirmationToken()),
+            calculation.wasPreviewed(target, command.confirmationToken()),
             "指名キャストにこの日の確定シフトが無いため確定できません。内容を修正するか謝絶してください");
       }
     }
@@ -383,14 +364,7 @@ public class OrderService {
                 null,
                 command.castId(),
                 command.specialServiceIds(),
-                calculation.wasPreviewed(
-                    storeId,
-                    "CONFIRM",
-                    id,
-                    version,
-                    actorId,
-                    command,
-                    command.confirmationToken())),
+                calculation.wasPreviewed(target, command.confirmationToken())),
             true);
     Order order =
         Order.confirmedFrom(
@@ -439,12 +413,7 @@ public class OrderService {
                     application.getRequesterDeclaredName(), null, null, null));
     calculation.verify(
         command.confirmationToken(),
-        storeId,
-        "CONFIRM",
-        id,
-        version,
-        actorId,
-        command,
+        target,
         calculated,
         completionPoints(storeId, order.getCustomerId(), calculated, 0),
         contactImports);
@@ -481,6 +450,7 @@ public class OrderService {
   @Transactional
   public OrderCompletionResult complete(
       Long storeId, String id, long version, OrderCompletionCommand command, long actorId) {
+    var target = new OrderConfirmationTarget(storeId, "COMPLETE", id, version, actorId, command);
     specialServices.lock(storeId);
     Order order = lockOrder(storeId, id, version, null, null, "注文が見つかりません: " + id).order();
 
@@ -500,9 +470,7 @@ public class OrderService {
     int usePoints = command.usedPoints();
     CustomerMemberLink link = activeLink(storeId, order.getCustomerId()).orElse(null);
     Long memberId = link == null ? null : link.getMemberId();
-    boolean previewed =
-        calculation.wasPreviewed(
-            storeId, "COMPLETE", id, version, actorId, command, command.confirmationToken());
+    boolean previewed = calculation.wasPreviewed(target, command.confirmationToken());
     // 試算した時には会員だった受注の紐づけが外れた。内容の誤りではないので 409 で再試算へ差し戻す。
     if (memberId == null && usePoints > 0 && previewed) throw new OrderConfirmationConflict();
     calculated.requireRedeemable(usePoints, memberId != null);
@@ -516,16 +484,7 @@ public class OrderService {
             usePoints,
             previewed);
     var completed = order.quoteCompletion(calculated, usePoints, pointsPreview.grantPoints(), now);
-    calculation.verify(
-        command.confirmationToken(),
-        storeId,
-        "COMPLETE",
-        id,
-        version,
-        actorId,
-        command,
-        completed,
-        pointsPreview);
+    calculation.verify(command.confirmationToken(), target, completed, pointsPreview);
     order.replaceStoreFeeLines(calculated.editableFeeLines());
     int granted = 0;
     String receiptToken = null;
@@ -604,12 +563,7 @@ public class OrderService {
             false);
     String customerId = resolveCustomer(storeId, command.customerSelection(), false);
     return calculation.preview(
-        storeId,
-        "CREATE",
-        "",
-        null,
-        actorId,
-        command,
+        new OrderConfirmationTarget(storeId, "CREATE", "", null, actorId, command),
         calculated,
         completionPoints(storeId, customerId, calculated, 0));
   }
@@ -668,12 +622,7 @@ public class OrderService {
       points = completionPoints(storeId, customerId, calculated, 0);
     }
     return calculation.preview(
-        storeId,
-        "CONFIRM",
-        id,
-        version,
-        actorId,
-        command,
+        new OrderConfirmationTarget(storeId, "CONFIRM", id, version, actorId, command),
         calculated,
         points,
         guestConsent.previewImports(application, command));
@@ -751,12 +700,7 @@ public class OrderService {
                 storeId, requireSelectable(command.customerSelection(), canManageCustomers), false)
             : order.getCustomerId();
     return calculation.preview(
-        storeId,
-        "UPDATE",
-        id,
-        version,
-        actorId,
-        command,
+        new OrderConfirmationTarget(storeId, "UPDATE", id, version, actorId, command),
         calculated,
         completionPoints(storeId, customerId, calculated, 0));
   }
@@ -785,7 +729,9 @@ public class OrderService {
     var completed =
         order.quoteCompletion(calculated, usePoints, points.grantPoints(), Timestamps.now());
     return calculation.preview(
-        storeId, "COMPLETE", id, version, actorId, command, completed, points);
+        new OrderConfirmationTarget(storeId, "COMPLETE", id, version, actorId, command),
+        completed,
+        points);
   }
 
   private static ContactSnapshot snapshot(ContactSnapshotInput input) {

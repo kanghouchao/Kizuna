@@ -67,7 +67,8 @@ class OrderCalculationTest {
 
   private String previewToken() {
     return calculation
-        .preview(7L, "UPDATE", "o1", 3L, ACTOR, INPUT, calculated, null)
+        .preview(
+            new OrderConfirmationTarget(7L, "UPDATE", "o1", 3L, ACTOR, INPUT), calculated, null)
         .confirmationToken();
   }
 
@@ -79,7 +80,12 @@ class OrderCalculationTest {
     String token = previewToken();
 
     assertThatCode(
-            () -> calculation.verify(token, 7L, "UPDATE", "o1", 3L, ACTOR, INPUT, calculated, null))
+            () ->
+                calculation.verify(
+                    token,
+                    new OrderConfirmationTarget(7L, "UPDATE", "o1", 3L, ACTOR, INPUT),
+                    calculated,
+                    null))
         .doesNotThrowAnyException();
     verify(specialServices).attention(7L, calculated);
   }
@@ -92,7 +98,12 @@ class OrderCalculationTest {
     String token = previewToken();
 
     assertThatThrownBy(
-            () -> calculation.verify(token, 7L, "UPDATE", "o1", 3L, ACTOR, INPUT, calculated, null))
+            () ->
+                calculation.verify(
+                    token,
+                    new OrderConfirmationTarget(7L, "UPDATE", "o1", 3L, ACTOR, INPUT),
+                    calculated,
+                    null))
         .isInstanceOf(OrderConfirmationConflict.class);
   }
 }
