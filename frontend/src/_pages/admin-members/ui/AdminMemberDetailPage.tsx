@@ -12,7 +12,7 @@ import {
 } from '@/entities/member';
 import { POINT_ENTRY_TYPE_LABELS, PointEntryType } from '@/entities/point';
 import { hasPermission, useMe } from '@/entities/user';
-import { useListPage, useResource } from '@/shared/lib';
+import { useListPage, useResource, useVersionedWrite } from '@/shared/lib';
 import {
   Badge,
   Button,
@@ -43,6 +43,7 @@ const LINK_REASON_LABELS = {
 } as const;
 
 const BACK = { href: '/admin/members', label: '一覧に戻る' };
+const LOAD_FAILURE = '会員情報を取得できません。閲覧権限を確認してください。';
 
 export function AdminMemberDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -51,23 +52,26 @@ export function AdminMemberDetailPage() {
 
 function MemberDetail({ id }: { id: number }) {
   const member = useResource(() => adminMemberApi.get(id), [id]);
+  // 会員行の取り直しはすべてこの writer を通す。退会の競合は取り直しが終わるまで次を送らせない
+  const writer = useVersionedWrite(member.reload);
   // 退会操作は MEMBER_WITHDRAW 保持者にだけ見せる。
   const canWithdraw = hasPermission(useMe().me, 'MEMBER_WITHDRAW');
   const [withdrawalOpen, setWithdrawalOpen] = useState(false);
+  // 一度読めた詳細は、取り直しの途中や失敗の間も残して描く。消すとダイアログが外れ、退会理由の入力が失われる。
+  // 失敗では useResource が data を捨てるので、送る版は今の data からだけ取り、読めるまで退会を送らせない
+  const [kept, setKept] = useState<AdminMemberDetail | null>(null);
+  if (member.data && member.data !== kept) setKept(member.data);
+  const data = member.data ?? kept;
+  const retry = () => void writer.reload();
 
-  // 取り直しの間も詳細とダイアログを残す。消すと、競合から読み込み直す間に退会理由の入力が失われる
-  if (member.isLoading && !member.data) return <p role="status">読み込み中...</p>;
   if (member.failure === 'notFound')
     return <RegionError message="会員が見つかりません" fallback={BACK} />;
-  if (member.failure)
-    return (
-      <RegionError
-        message="会員情報を取得できません。閲覧権限を確認してください。"
-        onRetry={member.reload}
-      />
+  if (!data)
+    return member.failure ? (
+      <RegionError message={LOAD_FAILURE} onRetry={retry} />
+    ) : (
+      <p role="status">読み込み中...</p>
     );
-  if (!member.data) return null;
-  const data = member.data;
   const withdrawn = data.withdrawal !== undefined;
 
   return (
@@ -87,6 +91,7 @@ function MemberDetail({ id }: { id: number }) {
         </div>
       </div>
 
+      {member.failure && <RegionError message={LOAD_FAILURE} onRetry={retry} />}
       <Profile data={data} />
       {data.withdrawal && <Withdrawal data={data} />}
       <Points data={data} />
@@ -99,10 +104,11 @@ function MemberDetail({ id }: { id: number }) {
         <StaffWithdrawalDialog
           open={withdrawalOpen && !withdrawn}
           memberId={id}
-          version={data.version}
+          version={member.data?.version ?? null}
           memberLabel={`${data.display_name ?? ''}（${data.member_code ?? ''}）`}
           onClose={() => setWithdrawalOpen(false)}
-          onReload={member.reload}
+          writer={writer}
+          loadFailure={member.failure ? LOAD_FAILURE : null}
         />
       )}
     </div>
