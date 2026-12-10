@@ -104,6 +104,8 @@ class ShiftAuditTest {
             });
     when(shifts.findByIdAndStoreIdForUpdate("shift", 1L))
         .thenAnswer(call -> Optional.ofNullable(row));
+    when(shifts.findCastIdByIdAndStoreId("shift", 1L))
+        .thenAnswer(call -> Optional.ofNullable(row).map(Shift::getCastId));
     when(shifts.findByIdAndStoreId("shift", 1L)).thenAnswer(call -> Optional.ofNullable(row));
     when(shifts.findByIdAndCastIdIn("shift", List.of("cast")))
         .thenAnswer(call -> Optional.ofNullable(row));

@@ -10,6 +10,7 @@ import com.kizuna.shared.exception.DbConstraint;
 import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.ResourceLockedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shift.application.ShiftCommand.CreateShift;
 import com.kizuna.shift.application.ShiftViews.PublicShift;
@@ -30,6 +31,7 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
@@ -127,11 +129,22 @@ public class ShiftService {
 
   @Transactional
   public ShiftView update(Long storeId, String id, ShiftPatch patch, long actorId) {
-    CastEnrollment target = patch.castId() == null ? null : lockEnrollment(storeId, patch.castId());
+    // 時刻だけの編集も今のキャストの在籍行を押さえ、同じキャストの枠への書き込みを作成・承認と同じ所で直列にする。
+    // 押さえないと、枠を入れ替える編集同士が互いの未確定の行を一意索引で待ち合って環になる。
+    String assignee =
+        shiftRepository
+            .findCastIdByIdAndStoreId(id, storeId)
+            .orElseThrow(() -> new NotFoundException("シフトが見つかりません: " + id));
+    Map<String, CastEnrollment> locked = lockEnrollments(storeId, assignee, patch.castId());
+    CastEnrollment target = patch.castId() == null ? null : locked.get(patch.castId());
 
     // 実績の有無を読んで可否を決める以上、実績の記録・訂正と直列でなければ守衛は素通りされる。
     // ロックはこの取引でのシフトの最初の読み込みでなければならない（{@link ShiftRepository#findByIdAndStoreIdForUpdate}）。
     Shift shift = findShiftForUpdate(storeId, id);
+    // 下見から押さえるまでに付け替えが確定した。今のキャストを押さえ直すとシフトの後に在籍を待つことになり順序を破る。
+    if (!shift.getCastId().equals(assignee)) {
+      throw new ResourceLockedException("同じシフトへの別の変更と競合しました。時間をおいて再試行してください");
+    }
     if (target != null && !target.getId().equals(shift.getCastId())) {
       requireActiveMembership(target);
     }
@@ -184,7 +197,18 @@ public class ShiftService {
         DUPLICATE_SLOT);
   }
 
-  /** 店舗・在籍・シフトの順序を守り、作成と付け替えを退店から直列化する。 */
+  /** 今のキャストと行き先の在籍を id 順に押さえる。逆向きの付け替え同士が在籍行で環にならないよう、順序は要求の向きに依らない。 */
+  private Map<String, CastEnrollment> lockEnrollments(
+      Long storeId, String assignee, String destination) {
+    var locked = new HashMap<String, CastEnrollment>();
+    Stream.concat(Stream.of(assignee), Stream.ofNullable(destination))
+        .distinct()
+        .sorted()
+        .forEach(castId -> locked.put(castId, lockEnrollment(storeId, castId)));
+    return locked;
+  }
+
+  /** 店舗・在籍・シフトの順序を守り、同じキャストの枠への書き込みを互いに、また退店と直列化する。 */
   private CastEnrollment lockEnrollment(Long storeId, String id) {
     storeRepository.lockAgainstDeletion(storeId);
     return enrollments
