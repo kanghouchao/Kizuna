@@ -478,6 +478,40 @@ describe('同じ枠の重複（409）', () => {
     await expectErrorOnTheStartInput(onClose, '19:30');
   });
 
+  // 枠はキャスト・日付・開始・終了の組で決まる。開始に触れずに重複を解いても、誤りは消える
+  it.each([
+    ['キャスト', () => pickOption(CAST_SELECT, 'キャストB')],
+    [
+      '日付',
+      () => fireEvent.change(screen.getByLabelText('日付'), { target: { value: '2026-08-03' } }),
+    ],
+    ['終了', () => fireEvent.change(screen.getByLabelText('終了'), { target: { value: '22:00' } })],
+  ])('重複の後に%sを変えると、保存を待たずに開始の欄の誤りが消えること', async (_, change) => {
+    mockedCreate.mockRejectedValueOnce(duplicate());
+    const { onClose } = renderModal();
+    await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('18:00'));
+    submit();
+    await expectErrorOnTheStartInput(onClose, '18:00');
+
+    await change();
+
+    await waitFor(() => expect(screen.getByLabelText('開始')).not.toBeInvalid());
+    expect(screen.queryByText(DUPLICATE)).not.toBeInTheDocument();
+  });
+
+  it('重複の後に枠を決めない欄（ステータス）を変えても、開始の欄の誤りは残ること', async () => {
+    mockedCreate.mockRejectedValueOnce(duplicate());
+    const { onClose } = renderModal();
+    await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('18:00'));
+    submit();
+    await expectErrorOnTheStartInput(onClose, '18:00');
+
+    await pickOption(STATUS_SELECT, '確定');
+
+    await waitFor(() => expect(selectedLabel(STATUS_SELECT)).toBe('確定'));
+    expect(screen.getByLabelText('開始')).toHaveAccessibleDescription(DUPLICATE);
+  });
+
   // 閉じると欄が外れ、応答の誤りがどこにも見えなくなる。送信中は閉じさせず、応答の誤りを欄に出す
   it.each([
     ['キャンセル', () => fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }))],
