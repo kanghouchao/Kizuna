@@ -19,6 +19,7 @@ import {
 import {
   getApiErrorMessage,
   integerRule,
+  isPreconditionFailed,
   useKeyedResource,
   useResourceInitialization,
   useVersionedWrite,
@@ -118,12 +119,21 @@ function Completion({ id }: { id: string }) {
     reload: reloadPreview,
   } = useKeyedResource<OrderPreview>(
     ['completionPreview', storeId, id],
-    !seeded
+    // 版が食い違った受注の見込みは、読み込むまで何度取っても 412 になる。送らずに読み込みを待つ
+    !seeded || stale
       ? null
-      : () =>
-          orderApi.completionPreview(id, detail!.version!, {
-            fee_lines: toFeeLineInputs(form.getValues('fee_lines')),
-          }),
+      : async () => {
+          const operation = resource.capture();
+          try {
+            return await orderApi.completionPreview(id, detail!.version!, {
+              fee_lines: toFeeLineInputs(form.getValues('fee_lines')),
+            });
+          } catch (error) {
+            // 見込みの取得も版を送る。412 は完了の 412 と同じ合図で、入力を残して読み込みを促す
+            if (isPreconditionFailed(error) && operation.isCurrent()) order.markStale();
+            throw error;
+          }
+        },
     // 受注を取り直したら見込みも取り直す。入力を残す取り直しではフォームが外れず、残高が古いまま残る
     [committedFee, resource.success]
   );
@@ -232,7 +242,11 @@ function Completion({ id }: { id: string }) {
               >
                 <section aria-label="ポイント" className="grid gap-6 md:grid-cols-2">
                   {/* 見込みが読めなくても送信は塞がない。単位も残高も会員資格もサーバ側が再検証する */}
-                  {previewLoading ? (
+                  {stale ? (
+                    <p className="text-sm text-muted-foreground">
+                      最新の内容を読み込むと、ポイントの見込みを取り直します。
+                    </p>
+                  ) : previewLoading ? (
                     <p className="text-sm text-muted-foreground">読み込み中...</p>
                   ) : previewFailure !== null ? (
                     <RegionError

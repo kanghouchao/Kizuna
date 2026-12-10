@@ -1,7 +1,6 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { CircleCheckIcon } from 'lucide-react';
 import { OrderApplicationRow, orderApplicationApi } from '@/entities/order';
@@ -28,6 +27,10 @@ interface OrderApplicationCardProps {
   onDeclined: (id: string) => unknown;
   /** 受付箱を取り直す。謝絶が送る版は受付箱の行が運ぶので、版の競合の後はここを通して取り直す。 */
   onReload: () => Promise<unknown>;
+  /** 書きかけの謝絶の理由。入力を開いていない行では undefined。一覧の側が行ごとに持つ。 */
+  reasonDraft?: string;
+  /** 理由を書き換えた・入力を開いた（空文字）・やめた（null）とき。 */
+  onReasonDraftChange: (reason: string | null) => void;
   /** 確定画面の URL。一覧の検索条件を運び、確定画面からの戻り先にする。識別子の無い行では出さない。 */
   confirmHref?: string;
 }
@@ -53,12 +56,16 @@ export function OrderApplicationCard({
   application,
   onDeclined,
   onReload,
+  reasonDraft,
+  onReasonDraftChange,
   confirmHref,
 }: OrderApplicationCardProps) {
   const writer = useVersionedWrite(onReload);
   const { busy } = writer;
-  const [declining, setDeclining] = useState(false);
-  const declineForm = useForm<{ reason: string }>({ defaultValues: { reason: '' } });
+  const declining = reasonDraft !== undefined;
+  const declineForm = useForm<{ reason: string }>({
+    defaultValues: { reason: reasonDraft ?? '' },
+  });
 
   const decline = (reason: string) =>
     writeFromCard(
@@ -138,7 +145,7 @@ export function OrderApplicationCard({
               variant="outline"
               size="sm"
               disabled={busy}
-              onClick={() => setDeclining(true)}
+              onClick={() => onReasonDraftChange('')}
             >
               謝絶
             </Button>
@@ -179,7 +186,16 @@ export function OrderApplicationCard({
                   <FormLabel>謝絶の理由</FormLabel>
                   <FormControl>
                     {/* required は検証ではなく支援技術への告知として残す（規則の側が enforcement） */}
-                    <Textarea rows={2} required maxLength={DECLINE_REASON_MAX_LENGTH} {...field} />
+                    <Textarea
+                      rows={2}
+                      required
+                      maxLength={DECLINE_REASON_MAX_LENGTH}
+                      {...field}
+                      onChange={event => {
+                        field.onChange(event);
+                        onReasonDraftChange(event.target.value);
+                      }}
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -193,7 +209,7 @@ export function OrderApplicationCard({
                 disabled={busy}
                 onClick={() => {
                   declineForm.reset({ reason: '' });
-                  setDeclining(false);
+                  onReasonDraftChange(null);
                 }}
               >
                 やめる

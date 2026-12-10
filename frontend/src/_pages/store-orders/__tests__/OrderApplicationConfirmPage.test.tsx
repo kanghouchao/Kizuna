@@ -4,7 +4,7 @@ import { chooseCourse, confirmPreview } from '../lib/orderTestSupport';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { LOAD_LATEST_LABEL } from '@/shared/ui';
 import { notify } from '@/shared/notify';
-import { LATEST_LOADED_MESSAGE } from '../ui/orderStaleMessages';
+import { INPUT_KEPT_MESSAGE, LATEST_LOADED_MESSAGE } from '../ui/orderStaleMessages';
 import OrderApplicationConfirmPage from '../ui/OrderApplicationConfirmPage';
 import { OrderApplicationDetail, orderApi, orderApplicationApi } from '@/entities/order';
 
@@ -335,6 +335,64 @@ describe('予約申請の確定画面', () => {
     await confirmPreview();
     await waitFor(() => expect(mockedConfirm).toHaveBeenCalledTimes(2));
     expect(mockedConfirm.mock.calls[1][1]).toBe(5);
+  });
+
+  it('確定の 409 の後の取り直しに失敗しても入力を残し、再試行で読めた版で送り直せる', async () => {
+    mockedConfirm
+      .mockRejectedValueOnce({
+        response: { status: 409, data: { error: '指名のキャストが出勤していません' } },
+      })
+      .mockResolvedValue({ id: 'o1' });
+    renderPage(guestApplication());
+    await chooseCourse();
+    fireEvent.change(await screen.findByLabelText('備考'), { target: { value: '書き足した備考' } });
+    mockedDetail.mockRejectedValueOnce(new Error('network'));
+    fireEvent.click(confirmButton());
+    await confirmPreview();
+
+    const retry = await screen.findByRole('button', { name: '再試行' });
+    // 取得できていないのに「入力は残っています」とは言わない。送る版が無い間は確定を塞ぐ
+    expect(screen.getByLabelText('備考')).toHaveValue('書き足した備考');
+    expect(notify.success).not.toHaveBeenCalledWith(INPUT_KEPT_MESSAGE);
+    // busy が戻るまで、送信ボタンは「…中」を名乗る。名前が戻るのを待ってから見る
+    await waitFor(() => expect(confirmButton()).toBeDisabled());
+
+    mockedDetail.mockResolvedValue(guestApplication({ version: 5 }));
+    fireEvent.click(retry);
+    await waitFor(() => expect(confirmButton()).toBeEnabled());
+    expect(screen.getByLabelText('備考')).toHaveValue('書き足した備考');
+    fireEvent.click(confirmButton());
+    await confirmPreview();
+    await waitFor(() => expect(mockedConfirm).toHaveBeenCalledTimes(2));
+    expect(mockedConfirm.mock.calls[1][1]).toBe(5);
+    expect(mockedConfirm.mock.calls[1][2]).toEqual(
+      expect.objectContaining({ remarks: '書き足した備考' })
+    );
+  });
+
+  it('確定の 412 の後の読み込みに失敗したら読み込んだとは言わず、再試行で最新の申請を組み直す', async () => {
+    mockedConfirm.mockRejectedValueOnce({
+      response: { status: 412, data: { error: '他の操作と競合しました' } },
+    });
+    renderPage(guestApplication());
+    await chooseCourse();
+    fireEvent.click(confirmButton());
+    await confirmPreview();
+    const load = await screen.findByRole('button', { name: LOAD_LATEST_LABEL });
+    await waitFor(() => expect(load).toBeEnabled());
+
+    mockedDetail.mockRejectedValueOnce(new Error('network'));
+    fireEvent.click(load);
+    const retry = await screen.findByRole('button', { name: '再試行' });
+    expect(notify.success).not.toHaveBeenCalledWith(LATEST_LOADED_MESSAGE);
+
+    mockedDetail.mockResolvedValue(guestApplication({ version: 5, remarks: '店が直した備考' }));
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getByLabelText('備考')).toHaveValue('店が直した備考'));
+    // 読めた申請は古くない。読み込みの案内を残さず、確定を塞がない
+    expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
+    await chooseCourse();
+    await waitFor(() => expect(confirmButton()).toBeEnabled());
   });
 
   it('試算の 412 で入力に戻ると確定のそばに読み込みが出て、ダイアログから読み込めば組み直す', async () => {
