@@ -650,6 +650,31 @@ describe('受注の完了画面', () => {
     expect(mockedComplete.mock.calls[0][1]).toBe(7);
   });
 
+  it('ポイントの見込みが 412 なら入力を残して読み込みを促し、読み込むと最新の版で見込みを取り直す', async () => {
+    // 見込みの取得も版を送る。同じ版のままの再試行は何度でも 412 になる（行き止まり）
+    mockedGet
+      .mockResolvedValueOnce({ ...confirmedOrder, version: 3 })
+      .mockResolvedValueOnce({ ...confirmedOrder, version: 4 });
+    mockedPreview.mockRejectedValueOnce(conflict);
+    renderPage();
+
+    const load = await screen.findByRole('button', { name: LOAD_LATEST_LABEL });
+    expect(notify.warning).toHaveBeenCalledWith(STALE_MESSAGE);
+    expect(screen.getByRole('button', { name: '完了する' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '再試行' })).not.toBeInTheDocument();
+    // 欄を離れても、古い版では見込みを取りに行かない
+    fireEvent.change(screen.getByLabelText('明細1の金額'), { target: { value: '8000' } });
+    fireEvent.blur(screen.getByLabelText('明細1の金額'));
+    expect(mockedPreview).toHaveBeenCalledTimes(1);
+    expect(notify.warning).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(load);
+    expect(await screen.findByText('500 ポイント')).toBeInTheDocument();
+    expect(mockedPreview).toHaveBeenLastCalledWith('o1', 4, expect.anything());
+    expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: '完了する' })).toBeEnabled());
+  });
+
   it.each([['送った版が古い 412', conflict]])(
     '%s は通知して入力を残し、読み込むと取り直した内容と版で播き直す',
     async (_name, rejection) => {

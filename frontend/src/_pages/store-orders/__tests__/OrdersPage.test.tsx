@@ -396,6 +396,37 @@ describe('作業キューの描画', () => {
     );
   });
 
+  it('謝絶の版が古く、受付箱の取り直しにも失敗しても、再試行で同じ申請が戻れば理由の続きから送り直せること', async () => {
+    stubInbox(pendingApplication());
+    mockedApplicationApi.decline
+      .mockRejectedValueOnce({
+        response: { status: 412, data: { error: '他の操作と競合しました' } },
+      })
+      .mockResolvedValue(undefined);
+    render(<OrderListPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '謝絶' }));
+    fireEvent.change(screen.getByLabelText('謝絶の理由'), { target: { value: '満席' } });
+    mockedApplicationApi.list.mockRejectedValueOnce(new Error('boom'));
+    fireEvent.click(screen.getByRole('button', { name: '謝絶する' }));
+
+    // 取得に失敗するとカードごと外れる。理由は一覧の側が持つ
+    expect(await screen.findByText('予約申請を取得できませんでした。')).toBeInTheDocument();
+    mockedApplicationApi.list.mockResolvedValue({
+      rows: [pendingApplication({ version: 3 })],
+      page: 0,
+      pageCount: 1,
+      total: 1,
+    });
+    fireEvent.click(screen.getByRole('button', { name: '再試行' }));
+
+    expect(await screen.findByLabelText('謝絶の理由')).toHaveValue('満席');
+    fireEvent.click(screen.getByRole('button', { name: '謝絶する' }));
+    await waitFor(() =>
+      expect(mockedApplicationApi.decline).toHaveBeenLastCalledWith('a1', 3, { reason: '満席' })
+    );
+  });
+
   it('謝絶の応答が返ってから受付箱を取り直し終えるまで、謝絶を押せないままにすること', async () => {
     stubInbox(pendingApplication());
     mockedApplicationApi.decline.mockResolvedValue(undefined);
@@ -812,9 +843,39 @@ describe('カード内の取消（二段）', () => {
       arrive({ rows: [confirmedOrder({ version: 6 })], page: 0, pageCount: 1, total: 1 })
     );
 
-    // 取り直しはカードを外さないので、書いた理由は残る
     expect(screen.getByLabelText('取消の理由')).toHaveValue('客都合');
     await waitFor(() => expect(screen.getByRole('button', { name: '取消する' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: '取消する' }));
+    await waitFor(() =>
+      expect(mockedOrderApi.cancel).toHaveBeenLastCalledWith('o1', 6, { reason: '客都合' })
+    );
+  });
+
+  it('取消の版が古く、作業キューの取り直しにも失敗しても、再試行で同じ受注が戻れば理由の続きから送り直せること', async () => {
+    stubQueue(confirmedOrder());
+    mockedOrderApi.cancel
+      .mockRejectedValueOnce({
+        response: { status: 412, data: { error: '他の操作と競合しました' } },
+      })
+      .mockResolvedValue(undefined);
+    render(<OrderListPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '取消' }));
+    fireEvent.change(screen.getByLabelText('取消の理由'), { target: { value: '客都合' } });
+    mockedOrderApi.listWorkQueue.mockRejectedValueOnce(new Error('boom'));
+    fireEvent.click(screen.getByRole('button', { name: '取消する' }));
+
+    // 取得に失敗するとカードごと外れる。理由は一覧の側が持つ
+    expect(await screen.findByText('受注を取得できませんでした。')).toBeInTheDocument();
+    mockedOrderApi.listWorkQueue.mockResolvedValue({
+      rows: [confirmedOrder({ version: 6 })],
+      page: 0,
+      pageCount: 1,
+      total: 1,
+    });
+    fireEvent.click(screen.getByRole('button', { name: '再試行' }));
+
+    expect(await screen.findByLabelText('取消の理由')).toHaveValue('客都合');
     fireEvent.click(screen.getByRole('button', { name: '取消する' }));
     await waitFor(() =>
       expect(mockedOrderApi.cancel).toHaveBeenLastCalledWith('o1', 6, { reason: '客都合' })

@@ -2,7 +2,6 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { CircleCheckIcon, SquarePenIcon, XIcon } from 'lucide-react';
 import {
@@ -37,6 +36,10 @@ interface OrderQueueCardProps {
   onProcessed: (id: string) => unknown;
   /** 作業キューを取り直す。取消が送る版はキューの行が運ぶので、版の競合の後はここを通して取り直す。 */
   onReload: () => Promise<unknown>;
+  /** 書きかけの取消の理由。入力を開いていない行では undefined。一覧の側が行ごとに持つ。 */
+  reasonDraft?: string;
+  /** 理由を書き換えた・入力を開いた（空文字）・やめた（null）とき。 */
+  onReasonDraftChange: (reason: string | null) => void;
   /** 完了画面の URL（一覧の検索条件を持つ）。識別子の無い受注には無い。 */
   completionHref?: string;
 }
@@ -75,14 +78,18 @@ export function OrderQueueCard({
   order,
   onProcessed,
   onReload,
+  reasonDraft,
+  onReasonDraftChange,
   completionHref,
 }: OrderQueueCardProps) {
   const storeId = useCurrentStoreId();
   const router = useRouter();
   const writer = useVersionedWrite(onReload);
   const { busy } = writer;
-  const [cancelling, setCancelling] = useState(false);
-  const cancelForm = useForm<{ reason: string }>({ defaultValues: { reason: '' } });
+  const cancelling = reasonDraft !== undefined;
+  const cancelForm = useForm<{ reason: string }>({
+    defaultValues: { reason: reasonDraft ?? '' },
+  });
 
   // 取消した受注はもう「対応が要る」群の対象ではないので、手元から取り除く。群から外す行を名指すのに
   // 確かな識別子が要るので、名指せないなら送る前に止める
@@ -161,7 +168,7 @@ export function OrderQueueCard({
               size="sm"
               className="text-destructive-strong"
               disabled={busy}
-              onClick={() => setCancelling(true)}
+              onClick={() => onReasonDraftChange('')}
             >
               <XIcon aria-hidden="true" />
               取消
@@ -197,7 +204,16 @@ export function OrderQueueCard({
                   <FormLabel>取消の理由</FormLabel>
                   <FormControl>
                     {/* required は検証ではなく支援技術への告知として残す（規則の側が enforcement） */}
-                    <Textarea rows={2} required maxLength={CANCEL_REASON_MAX_LENGTH} {...field} />
+                    <Textarea
+                      rows={2}
+                      required
+                      maxLength={CANCEL_REASON_MAX_LENGTH}
+                      {...field}
+                      onChange={event => {
+                        field.onChange(event);
+                        onReasonDraftChange(event.target.value);
+                      }}
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -211,7 +227,7 @@ export function OrderQueueCard({
                 disabled={busy}
                 onClick={() => {
                   cancelForm.reset({ reason: '' });
-                  setCancelling(false);
+                  onReasonDraftChange(null);
                 }}
               >
                 やめる

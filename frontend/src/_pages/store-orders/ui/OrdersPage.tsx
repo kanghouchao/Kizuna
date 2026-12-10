@@ -20,6 +20,7 @@ import { PageHeader } from '@/widgets/page-header';
 import { OrderApplicationCard } from './OrderApplicationCard';
 import { OrderArchiveSection } from './OrderArchiveSection';
 import { OrderQueueCard } from './OrderQueueCard';
+import { useReasonDrafts } from './orderCardWrite';
 import { useSearchOnCriteriaChange } from '../lib/useSearchOnCriteriaChange';
 import { applicationConfirmHref, orderCompletionHref } from '../lib/orderListHref';
 import {
@@ -181,10 +182,19 @@ export default function OrderListPage() {
     CANCELLED: 0,
   });
 
+  const cancelReasons = useReasonDrafts();
+  const declineReasons = useReasonDrafts();
+
+  // 書きかけの理由は取り直しの後で捨てる。先に捨てると、行が群から外れる前に理由の入力だけが閉じる
   /** 取消した受注の後始末。作業キューを取り直し、取消のアーカイブを取り直させる。 */
-  const settleCancelled = () => {
+  const settleCancelled = async (id: string) => {
     setArchived(prev => ({ ...prev, CANCELLED: prev.CANCELLED + 1 }));
-    return queue.reload();
+    await queue.reload();
+    cancelReasons.change(id, null);
+  };
+  const settleDeclined = async (id: string) => {
+    await inbox.reload();
+    declineReasons.change(id, null);
   };
 
   return (
@@ -311,8 +321,10 @@ export default function OrderListPage() {
               <OrderApplicationCard
                 key={application.id}
                 application={application}
-                onDeclined={() => inbox.reload()}
+                onDeclined={settleDeclined}
                 onReload={inbox.reload}
+                reasonDraft={declineReasons.drafts[application.id ?? '']}
+                onReasonDraftChange={reason => declineReasons.change(application.id ?? '', reason)}
                 confirmHref={
                   application.id
                     ? applicationConfirmHref(storeId, application.id, query)
@@ -352,6 +364,8 @@ export default function OrderListPage() {
                 order={order}
                 onProcessed={settleCancelled}
                 onReload={queue.reload}
+                reasonDraft={cancelReasons.drafts[order.id ?? '']}
+                onReasonDraftChange={reason => cancelReasons.change(order.id ?? '', reason)}
                 completionHref={
                   order.id ? orderCompletionHref(storeId, order.id, query) : undefined
                 }

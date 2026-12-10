@@ -2,9 +2,9 @@
 
 import { useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { orderApplicationApi } from '@/entities/order';
+import { OrderApplicationDetail, orderApplicationApi } from '@/entities/order';
 import { useCurrentStoreId, useStoreContext } from '@/entities/user';
-import { getApiErrorMessage, useResource, useVersionedWrite } from '@/shared/lib';
+import { getApiErrorMessage, useKeyedResource, useVersionedWrite } from '@/shared/lib';
 import { notify } from '@/shared/notify';
 import { RegionError } from '@/shared/ui';
 import { toApplicationConfirmationBody } from '../lib/orderFormAssembly';
@@ -35,32 +35,38 @@ function ApplicationConfirm({ id }: { id: string }) {
     failure,
     isLoading,
     reload,
-  } = useResource(() => orderApplicationApi.detail(id), [id]);
+  } = useKeyedResource<OrderApplicationDetail>(['orderApplication', storeId, id], () =>
+    orderApplicationApi.detail(id)
+  );
   const writer = useVersionedWrite(reload);
-  // フォームは申請から播く。取り直しの間に外すと播き直されて入力が消えるので、残す取り直しでは外さない
-  const [keepingInput, setKeepingInput] = useState(false);
-  // 送った版が古い（412）。入力は操作者が読み込みを選ぶまで残し、その間は確定を塞ぐ
-  const [stale, setStale] = useState(false);
+  // フォームは申請から播く。外すと播き直されて入力が消えるので、入力を残す取り直しでは、取得に失敗しても
+  // 直前に読めた申請で出し続ける。取り直せたら畳む
+  const [kept, setKept] = useState<OrderApplicationDetail | null>(null);
+  // 送った版が古い（412）と分かった申請。入力は操作者が読み込みを選ぶまで残し、その間は確定を塞ぐ。
+  // 読めた姿そのものに付けるので、読み込めたときだけ外れる
+  const [staleApplication, setStaleApplication] = useState<OrderApplicationDetail | null>(null);
+  const stale = application !== null && staleApplication === application;
 
   const markStale = () => {
-    setStale(true);
+    setStaleApplication(application);
     notify.warning(
       'この予約申請は他の操作で更新されたため、このままでは確定できません。入力中の内容は画面に残しています'
     );
   };
+  // 取り直しは取得に失敗しても正常に終わる。読めたかどうかは結果で見分け、案内は読めたときだけ出す
+  const reloadApplication = async () => {
+    const result = await writer.reload();
+    const loaded = result.status === 'success' && result.isCurrent();
+    if (loaded) setKept(null);
+    return loaded;
+  };
   const loadLatest = async () => {
-    await writer.reload();
-    setStale(false);
-    notify.success(LATEST_LOADED_MESSAGE);
+    setKept(null);
+    if (await reloadApplication()) notify.success(LATEST_LOADED_MESSAGE);
   };
   const reloadKeepingInput = async () => {
-    setKeepingInput(true);
-    try {
-      await writer.reload();
-    } finally {
-      setKeepingInput(false);
-    }
-    notify.success(INPUT_KEPT_MESSAGE);
+    setKept(application);
+    if (await reloadApplication()) notify.success(INPUT_KEPT_MESSAGE);
   };
 
   const submit = async (data: OrderFormData) => {
@@ -93,6 +99,7 @@ function ApplicationConfirm({ id }: { id: string }) {
   };
 
   const fallback = { href: backHref, label: 'オーダー一覧へ' };
+  const shown = application ?? kept;
   return (
     <>
       {confirmation.dialog}
@@ -105,26 +112,30 @@ function ApplicationConfirm({ id }: { id: string }) {
         </div>
         {isLoading && <p>読み込み中...</p>}
         {failure === 'error' && (
-          <RegionError message="予約申請を取得できませんでした。" onRetry={() => void reload()} />
+          <RegionError
+            message="予約申請を取得できませんでした。"
+            onRetry={() => void reloadApplication()}
+          />
         )}
         {failure === 'notFound' && (
           <RegionError message="予約申請が見つかりません。" fallback={fallback} />
         )}
-        {application &&
-          (!isLoading || keepingInput) &&
-          !failure &&
+        {shown &&
+          failure !== 'notFound' &&
+          (kept !== null || (!isLoading && !failure)) &&
           // 処理済み・失効の申請はサーバも確定を拒む。フォームを出さずに一覧へ帰す
-          (application.status !== 'PENDING' || application.expired ? (
+          (shown.status !== 'PENDING' || shown.expired ? (
             <RegionError
               message="この予約申請は処理済みか失効しているため確定できません。"
               fallback={fallback}
             />
           ) : (
             <OrderForm
-              confirming={{ application, backHref }}
+              confirming={{ application: shown, backHref }}
               onSubmit={submit}
               busy={writer.busy}
-              blocked={stale || writer.conflict}
+              // 取得できていない間は送る版が無い。押しても何も起きない確定を出さない
+              blocked={stale || writer.conflict || application === null}
               onLoadLatest={stale ? () => void loadLatest() : undefined}
             />
           ))}
