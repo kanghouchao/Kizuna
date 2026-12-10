@@ -85,7 +85,7 @@ Given(
 );
 
 When(
-  "担当が特典ルールを作成・更新・停止しシステム設定も更新して拒否される操作も試す",
+  "担当が特典ルールを作成・更新・廃止しシステム設定も更新して拒否される操作も試す",
   async ({ request }) => {
     const denied = await request.post("/api/benefit-rules", {
       headers: bearer(limited),

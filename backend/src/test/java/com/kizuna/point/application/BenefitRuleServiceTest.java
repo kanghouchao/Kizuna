@@ -149,7 +149,7 @@ class BenefitRuleServiceTest {
   }
 
   @Test
-  @DisplayName("停用は集約の標識を倒し、版が合っていても二度目は 409 で撥ねられること")
+  @DisplayName("廃止は集約の標識を倒し、版が合っていても二度目は 409 で撥ねられること")
   void deactivationIsOneWay() {
     when(benefitRuleRepository.findById(1L)).thenReturn(Optional.of(visitRule));
 
@@ -158,11 +158,11 @@ class BenefitRuleServiceTest {
     assertThat(visitRule.getEnabled()).isFalse();
     assertThatThrownBy(() -> benefitRuleService.deactivate(1L, 0L, ACTOR_ID))
         .isInstanceOf(ConflictException.class)
-        .hasMessage("停用済みの規則です");
+        .hasMessage("廃止済みの規則です");
   }
 
   @Test
-  @DisplayName("停用も確認した版を照合し、ずれていれば規則を消さないこと")
+  @DisplayName("廃止も確認した版を照合し、ずれていれば規則を消さないこと")
   void deactivationRefusesStaleVersion() {
     when(benefitRuleRepository.findById(1L)).thenReturn(Optional.of(visitRule));
 
@@ -172,7 +172,7 @@ class BenefitRuleServiceTest {
   }
 
   @Test
-  @DisplayName("停用済みの規則でも、古い版の停用は 409 より先に 412 で撥ねられること")
+  @DisplayName("廃止済みの規則でも、古い版の廃止は 409 より先に 412 で撥ねられること")
   void staleVersionIsCheckedBeforeDeactivatedState() {
     visitRule.deactivate();
     when(benefitRuleRepository.findById(1L)).thenReturn(Optional.of(visitRule));
@@ -182,7 +182,7 @@ class BenefitRuleServiceTest {
   }
 
   @Test
-  @DisplayName("存在しない規則の更新・停用は 404 になること")
+  @DisplayName("存在しない規則の更新・廃止は 404 になること")
   void updateAndDeactivationOfMissingRuleAreNotFound() {
     when(benefitRuleRepository.findById(99L)).thenReturn(Optional.empty());
 

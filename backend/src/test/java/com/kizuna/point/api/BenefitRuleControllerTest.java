@@ -93,7 +93,7 @@ class BenefitRuleControllerTest {
   }
 
   @Test
-  @DisplayName("停用済みの規則も一覧に並ぶこと（削除の口が無いため）")
+  @DisplayName("廃止済みの規則も一覧に並ぶこと（削除の口が無いため）")
   void listIncludesDeactivatedRules() throws Exception {
     when(benefitRuleService.list(any()))
         .thenReturn(new PageImpl<>(List.of(rule(2L, "終了した施策", false))));
@@ -204,7 +204,7 @@ class BenefitRuleControllerTest {
   }
 
   @Test
-  @DisplayName("If-Match の無い更新・停用は 428 になり、サービスへ届かないこと")
+  @DisplayName("If-Match の無い更新・廃止は 428 になり、サービスへ届かないこと")
   void versionedWritesWithoutIfMatchArePreconditionRequired() throws Exception {
     mockMvc
         .perform(
@@ -222,7 +222,7 @@ class BenefitRuleControllerTest {
   }
 
   @Test
-  @DisplayName("見た版より規則が新しければ更新・停用とも 412 になること")
+  @DisplayName("見た版より規則が新しければ更新・廃止とも 412 になること")
   void staleVersionIsPreconditionFailed() throws Exception {
     when(benefitRuleService.update(eq(1L), eq(3L), any(), anyLong()))
         .thenThrow(new PreconditionFailedException("他の管理者が更新しました。最新の内容を確認してください"));
@@ -247,7 +247,7 @@ class BenefitRuleControllerTest {
   }
 
   @Test
-  @DisplayName("停用は本体なしで If-Match の版を運んで 204 を返し、二度目は 409 になること")
+  @DisplayName("廃止は本体なしで If-Match の版を運んで 204 を返し、二度目は 409 になること")
   void deactivationReturnsNoContentAndRejectsSecondTime() throws Exception {
     mockMvc
         .perform(
@@ -257,7 +257,7 @@ class BenefitRuleControllerTest {
         .andExpect(status().isNoContent());
     verify(benefitRuleService).deactivate(1L, 4L, ACTOR_ID);
 
-    doThrow(new ConflictException("停用済みの規則です"))
+    doThrow(new ConflictException("廃止済みの規則です"))
         .when(benefitRuleService)
         .deactivate(eq(1L), anyLong(), anyLong());
 
@@ -267,11 +267,11 @@ class BenefitRuleControllerTest {
                 .header("If-Match", "\"4\"")
                 .with(jwtUser(ACTOR_ID, "PERM_BENEFIT_MANAGE")))
         .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.error").value("停用済みの規則です"));
+        .andExpect(jsonPath("$.error").value("廃止済みの規則です"));
   }
 
   @Test
-  @DisplayName("削除の口を宣言しないこと（退場は停用で表す）")
+  @DisplayName("削除の口を宣言しないこと（退場は廃止で表す）")
   void noDeleteHandlerIsDeclared() {
     // HTTP で確かめられない — 未対応メソッドは全域ハンドラの兜底に落ちて 500 になり、
     // 「口が無い」ことと「口が壊れている」ことを区別できないため、宣言そのものを見る。

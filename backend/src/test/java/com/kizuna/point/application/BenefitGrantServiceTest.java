@@ -181,9 +181,9 @@ class BenefitGrantServiceTest {
     verify(pointEntryRepository, never()).save(any());
   }
 
-  /** 停用済みの規則は問い合わせの側でも落ちるが、集約の側でも拾わないことを固定する（濾過が二層あることの明示）。 */
+  /** 廃止済みの規則は問い合わせの側でも落ちるが、集約の側でも拾わないことを固定する（濾過が二層あることの明示）。 */
   @Test
-  @DisplayName("停用済みの規則が問い合わせをすり抜けても付与しないこと")
+  @DisplayName("廃止済みの規則が問い合わせをすり抜けても付与しないこと")
   void aDeactivatedRuleIsRefusedByTheAggregateToo() {
     BenefitRule deactivated =
         rule(BenefitRuleRepeatPolicy.EVERY_TIME, null, BenefitRuleStoreScopeType.ALL_STORES);

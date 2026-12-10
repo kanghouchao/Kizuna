@@ -217,7 +217,7 @@ databaseChangeLog:
             referencedTableName: t_order_attributions
             referencedColumnNames: id
             onDelete: SET NULL
-        # 規則は停用で退場し物理削除を持たない。付与仕訳がこの外部キーで指し返すことがその物理的な
+        # 規則は廃止で退場し物理削除を持たない。付与仕訳がこの外部キーで指し返すことがその物理的な
         # 裏づけで、削除の口が後から生えても DB が先に断る。業務例外への写像は持たないので
         # RESTRICT でよい（写像先を持つ外部キーだけが NO ACTION を要する — DbConstraint 参照）。
         - addForeignKeyConstraint:

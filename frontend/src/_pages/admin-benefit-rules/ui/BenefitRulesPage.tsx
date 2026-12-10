@@ -46,8 +46,8 @@ function scopeLabel(rule: BenefitRuleSummaryResponse): string {
 }
 
 /**
- * 特典規則の管理ページ（一覧・作成・編集・停用）。削除の口は持たない — 付与仕訳が規則を
- * 指し返すため、退場は停用で表す。停用済みの規則も一覧に並ぶ。
+ * 特典規則の管理ページ（一覧・作成・編集・廃止）。削除の口は持たない — 付与仕訳が規則を
+ * 指し返すため、退場は廃止で表す。廃止済みの規則も一覧に並ぶ。
  */
 export default function BenefitRulesPage() {
   const list = useListPage<BenefitRuleSummaryResponse>(page =>
@@ -76,12 +76,12 @@ export default function BenefitRulesPage() {
     const outcome = await writer.write(
       () => benefitRuleApi.deactivate(rule.id ?? 0, rule.version ?? 0),
       {
-        success: '特典規則を停用しました',
+        success: '特典規則を廃止しました',
         failure: (error, kind) => {
           if (kind === 'conflict') {
             notify.warning('他の管理者が更新しました。最新の内容を確認してください');
           } else {
-            notify.error(getApiErrorMessage(error, '特典規則の停用に失敗しました'));
+            notify.error(getApiErrorMessage(error, '特典規則の廃止に失敗しました'));
           }
         },
         onSuccess: () => writer.reload(),
@@ -148,12 +148,12 @@ export default function BenefitRulesPage() {
                       variant="outline"
                       className="border-transparent bg-warning/10 text-warning-strong"
                     >
-                      停用済み
+                      廃止済み
                     </Badge>
                   )}
                 </TableCell>
                 <TableCell className="text-right">
-                  {/* 停用済みは退場した規則で、編集も停用も受け付けない */}
+                  {/* 廃止済みは退場した規則で、編集も廃止も受け付けない */}
                   {rule.enabled && (
                     <>
                       <Button variant="ghost" size="sm" onClick={() => setEditing(rule.id ?? 0)}>
@@ -169,7 +169,7 @@ export default function BenefitRulesPage() {
                           setDeactivatingOpen(true);
                         }}
                       >
-                        停用
+                        廃止
                       </Button>
                     </>
                   )}
@@ -194,9 +194,9 @@ export default function BenefitRulesPage() {
 
       <ConfirmDialog
         open={deactivatingOpen}
-        title="特典規則を停用しますか？"
+        title="特典規則を廃止しますか？"
         description={`${deactivating?.name ?? ''} は以後発火しなくなります。規則は削除されず一覧に残りますが、再開の口はありません（同じ内容で作り直してください）。`}
-        confirmLabel="停用する"
+        confirmLabel="廃止する"
         onConfirm={() => deactivating && deactivate(deactivating)}
         onClose={() => setDeactivatingOpen(false)}
       />

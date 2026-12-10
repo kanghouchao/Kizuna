@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 特典規則の管理 API。全操作 BENEFIT_MANAGE 権限限定で、削除の口は無い（退場は停用で表す）。 */
+/** 特典規則の管理 API。全操作 BENEFIT_MANAGE 権限限定で、削除の口は無い（退場は廃止で表す）。 */
 @RestController
 @RequestMapping("/benefit-rules")
 @RequiredArgsConstructor
@@ -71,7 +71,7 @@ public class BenefitRuleController {
     return ResponseEntity.ok(benefitRuleMapper.toResponse(rule));
   }
 
-  /** 停用（退場）。再開の口は無く、二度目は 409 で撥ねる。 */
+  /** 廃止（退場）。再開の口は無く、二度目は 409 で撥ねる。 */
   @PostMapping("/{id}/deactivation")
   @PreAuthorize("hasAuthority('PERM_BENEFIT_MANAGE')")
   public ResponseEntity<Void> deactivate(
