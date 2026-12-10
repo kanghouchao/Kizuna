@@ -58,9 +58,12 @@ const STATUS_OPTIONS = [
 ];
 
 // 枠の重複は開始の欄に出るが、枠はキャスト・日付・開始・終了の組で決まる。組の他の欄が変わったら
-// 開始を検証し直し、もう当てはまらない重複の誤りを消す。
+// 開始を検証し直し、もう当てはまらない重複の誤りを消す。応答を待つ間に変わった分は欄に出させない。
 const SLOT_ERROR_FIELD = 'start_time';
-const slotPeer = { deps: SLOT_ERROR_FIELD } as const;
+const SLOT_ERROR_PEERS = {
+  [SLOT_ERROR_FIELD]: ['cast_id', 'work_date', 'end_time'],
+} satisfies Partial<Record<keyof ShiftFormValues, (keyof ShiftFormValues)[]>>;
+const RECHECKS_SLOT_ERROR = { deps: SLOT_ERROR_FIELD } as const;
 
 /** シフトの追加・編集モーダル。 */
 export function ShiftFormModal({
@@ -151,6 +154,7 @@ export function ShiftFormModal({
         success: editing ? 'シフトを更新しました' : 'シフトを追加しました',
         failure: 'シフトの保存に失敗しました',
         form,
+        fieldErrorPeers: SLOT_ERROR_PEERS,
         onSuccess: () => {
           onSaved();
           onClose();
@@ -193,7 +197,7 @@ export function ShiftFormModal({
         <FormField
           control={control}
           name="cast_id"
-          rules={{ required: 'キャストを選択してください', ...slotPeer }}
+          rules={{ required: 'キャストを選択してください', ...RECHECKS_SLOT_ERROR }}
           render={({ field }) => (
             <FormItem>
               <FormLabel>キャスト</FormLabel>
@@ -226,7 +230,7 @@ export function ShiftFormModal({
         <FormField
           control={control}
           name="work_date"
-          rules={{ required: '日付を入力してください', ...slotPeer }}
+          rules={{ required: '日付を入力してください', ...RECHECKS_SLOT_ERROR }}
           render={({ field }) => (
             <FormItem>
               <FormLabel>日付</FormLabel>
@@ -255,7 +259,7 @@ export function ShiftFormModal({
           <FormField
             control={control}
             name="end_time"
-            rules={{ required: '終了時刻を入力してください', ...slotPeer }}
+            rules={{ required: '終了時刻を入力してください', ...RECHECKS_SLOT_ERROR }}
             render={({ field }) => (
               <FormItem>
                 <FormLabel>終了</FormLabel>

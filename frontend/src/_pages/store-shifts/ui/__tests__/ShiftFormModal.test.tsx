@@ -445,6 +445,16 @@ describe('同じ枠の重複（409）', () => {
     jest.clearAllMocks();
   });
 
+  /** 枠を決める、開始以外の欄の書き換え。 */
+  const SLOT_PEER_CHANGES: [string, () => unknown][] = [
+    ['キャスト', () => pickOption(CAST_SELECT, 'キャストB')],
+    [
+      '日付',
+      () => fireEvent.change(screen.getByLabelText('日付'), { target: { value: '2026-08-03' } }),
+    ],
+    ['終了', () => fireEvent.change(screen.getByLabelText('終了'), { target: { value: '22:00' } })],
+  ];
+
   /** 開始の欄に誤りが紐づき、案内は出さず、閉じずに入力を残すこと。 */
   async function expectErrorOnTheStartInput(onClose: jest.Mock, value: string) {
     const start = screen.getByLabelText('開始');
@@ -479,24 +489,32 @@ describe('同じ枠の重複（409）', () => {
   });
 
   // 枠はキャスト・日付・開始・終了の組で決まる。開始に触れずに重複を解いても、誤りは消える
-  it.each([
-    ['キャスト', () => pickOption(CAST_SELECT, 'キャストB')],
-    [
-      '日付',
-      () => fireEvent.change(screen.getByLabelText('日付'), { target: { value: '2026-08-03' } }),
-    ],
-    ['終了', () => fireEvent.change(screen.getByLabelText('終了'), { target: { value: '22:00' } })],
-  ])('重複の後に%sを変えると、保存を待たずに開始の欄の誤りが消えること', async (_, change) => {
-    mockedCreate.mockRejectedValueOnce(duplicate());
-    const { onClose } = renderModal();
-    await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('18:00'));
-    submit();
-    await expectErrorOnTheStartInput(onClose, '18:00');
+  it.each(SLOT_PEER_CHANGES)(
+    '重複の後に%sを変えると、保存を待たずに開始の欄の誤りが消えること',
+    async (_, change) => {
+      mockedCreate.mockRejectedValueOnce(duplicate());
+      const { onClose } = renderModal();
+      await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('18:00'));
+      submit();
+      await expectErrorOnTheStartInput(onClose, '18:00');
 
-    await change();
+      await change();
+
+      await waitFor(() => expect(screen.getByLabelText('開始')).not.toBeInvalid());
+      expect(screen.queryByText(DUPLICATE)).not.toBeInTheDocument();
+    }
+  );
+
+  it('編集でも、重複の後に終了を変えると開始の欄の誤りが消えること', async () => {
+    mockedUpdate.mockRejectedValueOnce(duplicate());
+    const { onClose } = renderModal({ editing: EDITING });
+    await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('19:30'));
+    submit();
+    await expectErrorOnTheStartInput(onClose, '19:30');
+
+    fireEvent.change(screen.getByLabelText('終了'), { target: { value: '02:00' } });
 
     await waitFor(() => expect(screen.getByLabelText('開始')).not.toBeInvalid());
-    expect(screen.queryByText(DUPLICATE)).not.toBeInTheDocument();
   });
 
   it('重複の後に枠を決めない欄（ステータス）を変えても、開始の欄の誤りは残ること', async () => {
@@ -511,6 +529,28 @@ describe('同じ枠の重複（409）', () => {
     await waitFor(() => expect(selectedLabel(STATUS_SELECT)).toBe('確定'));
     expect(screen.getByLabelText('開始')).toHaveAccessibleDescription(DUPLICATE);
   });
+
+  // 応答の重複は送った組の誤りで、今の組の誤りではない。欄には出さず、理由は案内で伝える
+  it.each(SLOT_PEER_CHANGES)(
+    '応答を待つ間に%sを変えたら、重複を開始の欄に出さず案内すること',
+    async (_, change) => {
+      let fail: (reason: unknown) => void = () => {};
+      mockedCreate.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+      const { onClose } = renderModal();
+      await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('18:00'));
+      submit();
+      await screen.findByRole('button', { name: '保存中...' });
+
+      await change();
+      await act(async () => fail(duplicate()));
+
+      expect(await screen.findByRole('button', { name: '保存する' })).toBeEnabled();
+      expect(notify.error).toHaveBeenCalledWith(DUPLICATE);
+      expect(screen.getByLabelText('開始')).not.toBeInvalid();
+      expect(screen.queryByText(DUPLICATE)).not.toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+    }
+  );
 
   // 閉じると欄が外れ、応答の誤りがどこにも見えなくなる。送信中は閉じさせず、応答の誤りを欄に出す
   it.each([
