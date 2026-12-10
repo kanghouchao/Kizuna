@@ -89,7 +89,7 @@ export function captureFieldValues(form: FieldErrorTarget): unknown {
 
 /**
  * 誤りの付く欄（details の path）ごとの、その誤りを一緒に決める他の欄。複数の欄の組が一つの誤りを作り、
- * 応答がそれを 1 欄に集めて返すときに渡す。
+ * 応答がそれを 1 欄に集めて返すときに渡す。送った後にどれかを書き換えた誤りは、今の組の誤りではないので出さない。
  */
 export type FieldErrorPeers = Readonly<Record<string, readonly string[]>>;
 
@@ -98,7 +98,6 @@ export type FieldErrorPeers = Readonly<Record<string, readonly string[]>>;
  * すべてを欄に出せたときだけ true で、欄の誤りが失敗の案内を兼ねる。欄の無い path に残した誤りは送信の検証で
  * 消えず以後の送信をすべて止めるので、setError が欄の ref を結び付けなかった誤りは取り消して出せなかったものとする。
  * 送った後に値を書き換えた欄の誤りは今の値の誤りではないので、欄に出さず出せなかったものとする。
- * peers が名指す欄を書き換えた場合も同じに扱う。
  */
 export function applyFieldErrors(
   error: unknown,
@@ -114,7 +113,8 @@ export function applyFieldErrors(
   let missed = false;
   const current = form.getValues();
   for (const [path, message] of Object.entries(details)) {
-    const unchanged = [path, ...(peers[path] ?? [])].every(name =>
+    // details の項目名はサーバが決める。Object の既定の名前（constructor 等）を peers の指定と取り違えない
+    const unchanged = [path, ...(Object.hasOwn(peers, path) ? peers[path] : [])].every(name =>
       sameValue(get(sent, name), get(current, name))
     );
     if (typeof message !== 'string' || !unchanged) {

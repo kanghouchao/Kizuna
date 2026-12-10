@@ -1,6 +1,6 @@
 import { act, render, screen } from '@testing-library/react';
 import { Controller, useForm, type UseFormReturn } from 'react-hook-form';
-import { applyFieldErrors, captureFieldValues } from '@/shared/lib';
+import { applyFieldErrors, captureFieldValues, type FieldErrorPeers } from '@/shared/lib';
 
 interface Values {
   name: string;
@@ -65,11 +65,7 @@ const setup = () => {
   }
   render(<Harness />);
   // 既定では送った値と今の値が同じ。送信後に書き換える試験は書き換える前に写し取った値を渡す
-  const apply = (
-    error: unknown,
-    sent = captureFieldValues(form!),
-    peers?: Record<string, readonly string[]>
-  ) => {
+  const apply = (error: unknown, sent = captureFieldValues(form!), peers?: FieldErrorPeers) => {
     let applied = false;
     act(() => {
       applied = applyFieldErrors(error, form!, sent, peers);
@@ -205,6 +201,12 @@ describe('applyFieldErrors', () => {
     ).toBe(true);
 
     expect(screen.getByText('組が重複しています')).toBeVisible();
+  });
+
+  it('Object の既定の名前と同じ項目名は、欄が無いものとして無視する', () => {
+    const { apply } = setup();
+
+    expect(apply(rejected(409, { constructor: '誤り' }))).toBe(false);
   });
 
   it('送った後に書き換えた入れ子の欄にも出さない', () => {

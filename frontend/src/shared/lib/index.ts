@@ -19,7 +19,7 @@ export {
   isNotFound,
   requireId,
 } from './apiError';
-export type { FieldErrorTarget } from './apiError';
+export type { FieldErrorPeers, FieldErrorTarget } from './apiError';
 export { useManagedList } from './hooks/useManagedList';
 export { useListPage } from './hooks/useListPage';
 export { useResource } from './hooks/useResource';
