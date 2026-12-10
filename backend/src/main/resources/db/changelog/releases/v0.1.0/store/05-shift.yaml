@@ -115,8 +115,7 @@ databaseChangeLog:
             referencedTableName: t_users
             referencedColumnNames: id
             onDelete: SET NULL
-        # 同じキャストの同じ枠（勤務日・開始・終了）は状態を問わず 1 行に限る。作成・編集・承認の
-        # 並行の敗者も逐次の二度目と同じくここで撥ね、業務の 409 へ写す。
+        # 同じキャストの同じ枠（勤務日・開始・終了）は状態を問わず 1 行に限る。
         - addUniqueConstraint:
             tableName: t_shifts
             columnNames: store_id, cast_id, work_date, start_time, end_time
