@@ -135,11 +135,13 @@ export default function CustomerEditPage() {
           取りに行かない — 同じ画面位置で [id] だけが変わる遷移では前の顧客の行が残る。
           入力途中の会員コードも同時に捨てる。 */}
       <CustomerContactsSection key={`contacts-${resolvedId}`} customerId={resolvedId} />
-      <MemberLinkSection key={resolvedId} customerId={resolvedId} />
+      <MemberLinkSection key={`member-link-${resolvedId}`} customerId={resolvedId} />
 
       {/* 統合履歴は統合権限を持つ者だけの読み口なので、持たない利用者には区画ごと出さない。
           出したままにすると必ず 403 になる区画が居座る（強制はサーバ側 @PreAuthorize）。 */}
-      {canMerge && <MergeHistorySection key={resolvedId} customerId={resolvedId} />}
+      {canMerge && (
+        <MergeHistorySection key={`merge-history-${resolvedId}`} customerId={resolvedId} />
+      )}
 
       {/* 注文履歴 */}
       <TableCard>
