@@ -22,6 +22,7 @@ import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DbConstraint;
 import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.ResourceLockedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shift.api.dto.ShiftCreateRequest;
 import com.kizuna.shift.api.dto.ShiftUpdateRequest;
@@ -180,6 +181,7 @@ class ShiftServiceTest {
   void update_translatesTheSlotConstraintToADuplicateOfStartTime() {
     Shift s = Shift.builder().castId("c1").status(ShiftStatus.TENTATIVE).build();
     s.setId("s1");
+    stubAssignee("c1");
     when(shiftRepository.findByIdAndStoreIdForUpdate("s1", STORE_ID)).thenReturn(Optional.of(s));
     doThrow(slotViolation()).when(shiftRepository).flush();
     ShiftUpdateRequest req = new ShiftUpdateRequest();
@@ -204,6 +206,7 @@ class ShiftServiceTest {
   void update_appliesPatchAndSaves() {
     Shift s = Shift.builder().castId("c1").status(ShiftStatus.TENTATIVE).build();
     s.setId("s1");
+    stubAssignee("c1");
     when(shiftRepository.findByIdAndStoreIdForUpdate("s1", STORE_ID)).thenReturn(Optional.of(s));
     when(shiftRepository.save(any())).thenReturn(s);
 
@@ -218,7 +221,7 @@ class ShiftServiceTest {
 
   @Test
   void update_throwsWhenNotFound() {
-    when(shiftRepository.findByIdAndStoreIdForUpdate("missing", STORE_ID))
+    when(shiftRepository.findCastIdByIdAndStoreId("missing", STORE_ID))
         .thenReturn(Optional.empty());
 
     assertThatThrownBy(
@@ -226,12 +229,15 @@ class ShiftServiceTest {
                 shiftService.update(
                     STORE_ID, "missing", new ShiftUpdateRequest().command(), ACTOR_ID))
         .isInstanceOf(NotFoundException.class)
-        .hasMessageContaining("シフトが見つかりません");
+        .hasMessage("シフトが見つかりません: missing");
+    verifyNoInteractions(enrollments);
+    verify(shiftRepository, never()).findByIdAndStoreIdForUpdate(any(), any());
   }
 
   @Test
   void update_rejectsWhenCastNotInStore() {
-    // 行き先のキャストはシフトより先に押さえるので、不在はシフトを読む前に決まる。
+    // 行き先のキャストはシフトの行より先に押さえるので、不在はシフトを押さえる前に決まる。
+    stubAssignee("c1");
     when(enrollments.findByIdAndStoreIdForUpdate("foreign", STORE_ID)).thenReturn(Optional.empty());
 
     ShiftUpdateRequest req = new ShiftUpdateRequest();
@@ -239,13 +245,15 @@ class ShiftServiceTest {
 
     assertThatThrownBy(() -> shiftService.update(STORE_ID, "s1", req.command(), ACTOR_ID))
         .isInstanceOf(NotFoundException.class)
-        .hasMessageContaining("キャストが見つかりません");
+        .hasMessage("キャストが見つかりません: foreign");
+    verify(shiftRepository, never()).findByIdAndStoreIdForUpdate(any(), any());
   }
 
   @Test
   void update_rejectsWhenEndEqualsStart() {
-    Shift s = Shift.builder().build();
+    Shift s = Shift.builder().castId("c1").build();
     s.setId("s1");
+    stubAssignee("c1");
     when(shiftRepository.findByIdAndStoreIdForUpdate("s1", STORE_ID)).thenReturn(Optional.of(s));
 
     ShiftUpdateRequest req = new ShiftUpdateRequest();
@@ -260,8 +268,14 @@ class ShiftServiceTest {
   @Test
   void update_rejectsWhenPartialUpdateMergesToEqualTimes() {
     // 既存 18:00-22:00 に start だけ 22:00 → 既存 end 22:00 とマージで一致 → 拒否
-    Shift s = Shift.builder().startTime(LocalTime.of(18, 0)).endTime(LocalTime.of(22, 0)).build();
+    Shift s =
+        Shift.builder()
+            .castId("c1")
+            .startTime(LocalTime.of(18, 0))
+            .endTime(LocalTime.of(22, 0))
+            .build();
     s.setId("s1");
+    stubAssignee("c1");
     when(shiftRepository.findByIdAndStoreIdForUpdate("s1", STORE_ID)).thenReturn(Optional.of(s));
 
     ShiftUpdateRequest req = new ShiftUpdateRequest();
@@ -275,6 +289,7 @@ class ShiftServiceTest {
   @Test
   void update_rejectsWorkDateChangeWhenActiveAttendanceExists() {
     Shift s = shiftWithAttribution();
+    stubAssignee("c1");
     when(shiftRepository.findByIdAndStoreIdForUpdate("s1", STORE_ID)).thenReturn(Optional.of(s));
     when(attendanceRepository.hasActiveAttendance(STORE_ID, "s1")).thenReturn(true);
 
@@ -290,6 +305,7 @@ class ShiftServiceTest {
   @Test
   void update_rejectsCastChangeWhenActiveAttendanceExists() {
     Shift s = shiftWithAttribution();
+    stubAssignee("c1");
     when(shiftRepository.findByIdAndStoreIdForUpdate("s1", STORE_ID)).thenReturn(Optional.of(s));
     when(enrollments.findByIdAndStoreIdForUpdate("c2", STORE_ID))
         .thenReturn(Optional.of(enrollment("c2")));
@@ -309,6 +325,7 @@ class ShiftServiceTest {
     // 実績の有無と無関係に通す面。禁改が時刻・status まで巻き込んでいれば赤になる。
     // 実績「あり」を敷いたうえで通ることが主張なので、短絡で呼ばれない stub は lenient で置く。
     Shift s = shiftWithAttribution();
+    stubAssignee("c1");
     when(shiftRepository.findByIdAndStoreIdForUpdate("s1", STORE_ID)).thenReturn(Optional.of(s));
     lenient().when(attendanceRepository.hasActiveAttendance(STORE_ID, "s1")).thenReturn(true);
     when(shiftRepository.save(any())).thenReturn(s);
@@ -327,9 +344,8 @@ class ShiftServiceTest {
   void update_allowsResendingTheSameAttributionWhenActiveAttendanceExists() {
     // 同値の再送は変更ではない。全項目を送り返す客体を禁改が誤って撥ねないこと。
     Shift s = shiftWithAttribution();
+    stubAssignee("c1");
     when(shiftRepository.findByIdAndStoreIdForUpdate("s1", STORE_ID)).thenReturn(Optional.of(s));
-    when(enrollments.findByIdAndStoreIdForUpdate("c1", STORE_ID))
-        .thenReturn(Optional.of(enrollment("c1")));
     lenient().when(attendanceRepository.hasActiveAttendance(STORE_ID, "s1")).thenReturn(true);
     when(shiftRepository.save(any())).thenReturn(s);
 
@@ -346,6 +362,7 @@ class ShiftServiceTest {
   void update_allowsAttributionChangeWhenAttendanceWasCancelled() {
     // 取消後は変更できる。逃げ道（取消 → 変更 → 再記録）が塞がっていないこと。
     Shift s = shiftWithAttribution();
+    stubAssignee("c1");
     when(shiftRepository.findByIdAndStoreIdForUpdate("s1", STORE_ID)).thenReturn(Optional.of(s));
     when(attendanceRepository.hasActiveAttendance(STORE_ID, "s1")).thenReturn(false);
     when(shiftRepository.save(any())).thenReturn(s);
@@ -356,6 +373,73 @@ class ShiftServiceTest {
     shiftService.update(STORE_ID, "s1", req.command(), ACTOR_ID);
 
     assertThat(s.getWorkDate()).isEqualTo(LocalDate.of(2026, 7, 9));
+  }
+
+  @Test
+  void update_locksTheCurrentCastsEnrollmentBeforeTheShiftOnATimeOnlyEdit() {
+    Shift s = shiftWithAttribution();
+    stubAssignee("c1");
+    when(shiftRepository.findByIdAndStoreIdForUpdate("s1", STORE_ID)).thenReturn(Optional.of(s));
+    when(shiftRepository.save(any())).thenReturn(s);
+    ShiftUpdateRequest req = new ShiftUpdateRequest();
+    req.setStartTime(LocalTime.of(19, 0));
+
+    shiftService.update(STORE_ID, "s1", req.command(), ACTOR_ID);
+
+    var order = inOrder(shiftRepository, storeRepository, enrollments);
+    order.verify(shiftRepository).findCastIdByIdAndStoreId("s1", STORE_ID);
+    order.verify(storeRepository).lockAgainstDeletion(STORE_ID);
+    order.verify(enrollments).findByIdAndStoreIdForUpdate("c1", STORE_ID);
+    order.verify(shiftRepository).findByIdAndStoreIdForUpdate("s1", STORE_ID);
+  }
+
+  @Test
+  void update_locksBothEnrollmentsInIdOrderWhenTheTargetSortsAfterTheCurrentCast() {
+    assertReassignmentLocksInIdOrder("c1", "c2");
+  }
+
+  @Test
+  void update_locksBothEnrollmentsInIdOrderWhenTheTargetSortsBeforeTheCurrentCast() {
+    assertReassignmentLocksInIdOrder("c2", "c1");
+  }
+
+  /** 逆向きの付け替え同士が在籍行で環にならないよう、押さえる順は今のキャストか行き先かに依らず id 順である。 */
+  private void assertReassignmentLocksInIdOrder(String current, String destination) {
+    Shift s = Shift.builder().castId(current).status(ShiftStatus.TENTATIVE).build();
+    s.setId("s1");
+    stubAssignee(current);
+    when(enrollments.findByIdAndStoreIdForUpdate(destination, STORE_ID))
+        .thenReturn(Optional.of(enrollment(destination)));
+    when(shiftRepository.findByIdAndStoreIdForUpdate("s1", STORE_ID)).thenReturn(Optional.of(s));
+    when(shiftRepository.save(any())).thenReturn(s);
+    ShiftUpdateRequest req = new ShiftUpdateRequest();
+    req.setCastId(destination);
+
+    shiftService.update(STORE_ID, "s1", req.command(), ACTOR_ID);
+
+    var order = inOrder(enrollments, shiftRepository);
+    order.verify(enrollments).findByIdAndStoreIdForUpdate("c1", STORE_ID);
+    order.verify(enrollments).findByIdAndStoreIdForUpdate("c2", STORE_ID);
+    order.verify(shiftRepository).findByIdAndStoreIdForUpdate("s1", STORE_ID);
+    assertThat(s.getCastId()).isEqualTo(destination);
+  }
+
+  @Test
+  void update_isLockedWhenTheCastChangedBetweenThePreviewAndTheLockedRead() {
+    // 下見は c1 を読んだが、押さえて読んだ時には c9 へ付け替えが確定している。
+    Shift s = Shift.builder().castId("c9").startTime(LocalTime.of(18, 0)).build();
+    s.setId("s1");
+    stubAssignee("c1");
+    when(shiftRepository.findByIdAndStoreIdForUpdate("s1", STORE_ID)).thenReturn(Optional.of(s));
+    ShiftUpdateRequest req = new ShiftUpdateRequest();
+    req.setStartTime(LocalTime.of(19, 0));
+
+    assertThatThrownBy(() -> shiftService.update(STORE_ID, "s1", req.command(), ACTOR_ID))
+        .isInstanceOf(ResourceLockedException.class)
+        .hasMessage("同じシフトへの別の変更と競合しました。時間をおいて再試行してください");
+    assertThat(s.getStartTime()).isEqualTo(LocalTime.of(18, 0));
+    verify(shiftRepository, never()).save(any());
+    verifyNoInteractions(audit);
   }
 
   @Test
@@ -387,6 +471,13 @@ class ShiftServiceTest {
     assertThatThrownBy(() -> shiftService.delete(STORE_ID, "missing", ACTOR_ID))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("シフトが見つかりません");
+  }
+
+  /** 下見で読まれるシフトの今のキャストと、その在籍行の押さえを置く。 */
+  private void stubAssignee(String castId) {
+    when(shiftRepository.findCastIdByIdAndStoreId("s1", STORE_ID)).thenReturn(Optional.of(castId));
+    when(enrollments.findByIdAndStoreIdForUpdate(castId, STORE_ID))
+        .thenReturn(Optional.of(enrollment(castId)));
   }
 
   /** 実績が物化する帰属（勤務日・キャスト）を持つ既存シフト。禁改の主題はこの 2 欄だけである。 */

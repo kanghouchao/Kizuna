@@ -134,7 +134,10 @@ class ShiftSlotIntegrationTest {
     assertThat(versionOf(moved)).isZero();
   }
 
-  /** 時刻だけの編集は在籍行を押さえないので、敗者の UPDATE は勝者の未確定の行を待つ一意索引の上で止まる。 */
+  /**
+   * 時刻だけの編集も今のキャストの在籍行を押さえるので、敗者はシフトの行にも一意索引にも届く前に在籍行で待つ。
+   * 枠を入れ替える編集同士が互いの未確定の行を一意索引で待ち合わないのは、この待ち場所による。
+   */
   @Test
   void theLoserOfAConcurrentMoveIntoTheSameSlotGetsTheSameDuplicate() throws Exception {
     var cast = enroll();
@@ -147,10 +150,31 @@ class ShiftSlotIntegrationTest {
             () ->
                 shifts.update(
                     cast.store, moved, new ShiftPatch(null, null, TEN, null, null), actor),
-            "update t_shifts");
+            "t_cast_enrollments");
 
     assertDuplicateOfStartTime(lost);
     assertThat(startTimeOf(moved)).isEqualTo("11:00:00");
+    assertThat(versionOf(moved)).isZero();
+  }
+
+  /** 別キャストからの付け替えも、行き先の在籍行で同じ枠の作成と直列になり、敗者は逐次の二度目と同じ応答を返す。 */
+  @Test
+  void theLoserOfAConcurrentReassignmentIntoTheSameSlotGetsTheSameDuplicate() throws Exception {
+    var from = enroll();
+    var to = enrollIn(from.store);
+    String moved =
+        shifts.create(from.store, create(from, TEN, EIGHTEEN, null), actor).shift().getId();
+
+    Throwable lost =
+        loserWhileHeld(
+            () -> shifts.create(to.store, create(to, TEN, EIGHTEEN, null), actor),
+            () ->
+                shifts.update(
+                    from.store, moved, new ShiftPatch(to.id, null, null, null, null), actor),
+            "t_cast_enrollments");
+
+    assertDuplicateOfStartTime(lost);
+    assertThat(castOf(moved)).isEqualTo(from.id);
     assertThat(versionOf(moved)).isZero();
   }
 
@@ -272,12 +296,15 @@ class ShiftSlotIntegrationTest {
   private record Cast(long store, String id) {}
 
   private Cast enroll() {
-    long store =
+    return enrollIn(
         jdbc.queryForObject(
             "insert into t_stores(name,short_name,domain) values ('枠検証',?,?) returning id",
             Long.class,
             StoreShortNames.next(),
-            UUID.randomUUID() + ".example.test");
+            UUID.randomUUID() + ".example.test"));
+  }
+
+  private Cast enrollIn(long store) {
     String id = UUID.randomUUID().toString();
     jdbc.update(
         "insert into t_cast_enrollments(id,store_id,started_on) values (?,?,current_date)",
@@ -320,6 +347,10 @@ class ShiftSlotIntegrationTest {
   private String startTimeOf(String shift) {
     return jdbc.queryForObject(
         "select start_time::text from t_shifts where id=?", String.class, shift);
+  }
+
+  private String castOf(String shift) {
+    return jdbc.queryForObject("select cast_id from t_shifts where id=?", String.class, shift);
   }
 
   private long versionOf(String shift) {

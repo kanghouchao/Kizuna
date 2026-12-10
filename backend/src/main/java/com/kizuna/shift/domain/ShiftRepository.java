@@ -92,6 +92,13 @@ public interface ShiftRepository extends StoreScopedRepository<Shift> {
       @Param("workDate") LocalDate workDate);
 
   /**
+   * 押さえる前の下見として、シフトの今のキャストだけを読む。実体を永続化文脈に載せない射影なので、後に続く {@link #findByIdAndStoreIdForUpdate}
+   * がその取引での最初の読み込みのまま残る。
+   */
+  @Query("select s.castId from Shift s where s.id = :id and s.storeId = :storeId")
+  Optional<String> findCastIdByIdAndStoreId(@Param("id") String id, @Param("storeId") Long storeId);
+
+  /**
    * 指定店舗のシフト 1 件を、予実の交差を触る間だけ押さえて引く。
    *
    * <p>実績の記録・訂正はシフトの勤務日を読んで自分の営業日を物化し、シフトの更新・削除・変更申請の適用は 実績の有無を読んで可否を決める。互いに相手の行を書かないので、押さえずに読むと
