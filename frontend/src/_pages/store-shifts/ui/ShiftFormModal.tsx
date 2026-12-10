@@ -57,6 +57,11 @@ const STATUS_OPTIONS = [
   { value: 'CONFIRMED', label: '確定' },
 ];
 
+// 枠の重複は開始の欄に出るが、枠はキャスト・日付・開始・終了の組で決まる。組の他の欄が変わったら
+// 開始を検証し直し、もう当てはまらない重複の誤りを消す。
+const SLOT_ERROR_FIELD = 'start_time';
+const slotPeer = { deps: SLOT_ERROR_FIELD } as const;
+
 /** シフトの追加・編集モーダル。 */
 export function ShiftFormModal({
   open,
@@ -188,7 +193,7 @@ export function ShiftFormModal({
         <FormField
           control={control}
           name="cast_id"
-          rules={{ required: 'キャストを選択してください' }}
+          rules={{ required: 'キャストを選択してください', ...slotPeer }}
           render={({ field }) => (
             <FormItem>
               <FormLabel>キャスト</FormLabel>
@@ -221,7 +226,7 @@ export function ShiftFormModal({
         <FormField
           control={control}
           name="work_date"
-          rules={{ required: '日付を入力してください' }}
+          rules={{ required: '日付を入力してください', ...slotPeer }}
           render={({ field }) => (
             <FormItem>
               <FormLabel>日付</FormLabel>
@@ -250,7 +255,7 @@ export function ShiftFormModal({
           <FormField
             control={control}
             name="end_time"
-            rules={{ required: '終了時刻を入力してください' }}
+            rules={{ required: '終了時刻を入力してください', ...slotPeer }}
             render={({ field }) => (
               <FormItem>
                 <FormLabel>終了</FormLabel>
