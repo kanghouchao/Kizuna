@@ -97,7 +97,8 @@ public class ServiceIdentityService {
     Map<Long, String> roleNames = requireCustomRoles(command.roleIds());
     User user =
         User.builder()
-            .displayName(command.displayName())
+            // 前後の空白だけが違う用途名は見分けられないので、一意索引に同じ値として判定させる
+            .displayName(command.displayName().strip())
             .enabled(true)
             .userType(UserType.SERVICE)
             .roleIds(command.roleIds())

@@ -78,6 +78,17 @@ class ServiceIdentityNameIntegrationTest {
   }
 
   @Test
+  void surroundingWhitespaceDoesNotMakeADifferentName() {
+    String name = "空白-" + UUID.randomUUID();
+    identities.create(1L, create(name));
+
+    Throwable padded = catchThrowable(() -> identities.create(1L, create("\u3000" + name + " ")));
+
+    assertDuplicateDisplayName(padded);
+    assertThat(count(name)).isOne();
+  }
+
+  @Test
   void aStaffAccountWithTheSameDisplayNameDoesNotBlockTheServiceIdentity() {
     String name = "同名-" + UUID.randomUUID();
     jdbc.update(
