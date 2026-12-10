@@ -308,11 +308,11 @@ export function ShiftFormModal({
                   <FormDescription className="mt-1 text-xs">
                     内密の出勤はここで外してから追加します。
                   </FormDescription>
+                  <FormMessage className="mt-1" />
                 </div>
                 <FormControl>
                   <Switch checked={field.value} onCheckedChange={field.onChange} />
                 </FormControl>
-                <FormMessage />
               </FormItem>
             )}
           />
