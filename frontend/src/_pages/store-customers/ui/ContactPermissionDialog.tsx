@@ -19,6 +19,7 @@ import {
   FormLabel,
   FormMessage,
   Input,
+  RegionError,
   Textarea,
   Select,
   SelectTrigger,
@@ -34,6 +35,7 @@ export function ContactPermissionDialog({
   contact,
   current,
   listSettled,
+  listFailed,
   purpose,
   open,
   onClose,
@@ -46,6 +48,8 @@ export function ContactPermissionDialog({
   /** 一覧に今ある同じ行。送る版はこれから引くので、競合後に取り直した版で送り直せる */
   current: ContactResponse | undefined;
   listSettled: boolean;
+  /** 一覧の取り直しに失敗している間 true。モーダルの外は押せないため、再試行をダイアログの中にも置く */
+  listFailed: boolean;
   purpose: ContactPurpose;
   open: boolean;
   onClose: () => void;
@@ -178,6 +182,12 @@ export function ContactPermissionDialog({
                   </FormItem>
                 )}
               />
+              {listFailed && (
+                <RegionError
+                  message="連絡先を取得できませんでした"
+                  onRetry={() => void writer.reload()}
+                />
+              )}
             </>
           )}
         </DialogFrame>
