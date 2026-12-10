@@ -24,7 +24,6 @@ export interface WriteOptions<R> {
    * 応答を待つ間に値を書き換えた欄には出さない。
    */
   form?: FieldErrorTarget;
-  /** 応答を待つ間にここが名指す欄を書き換えたら、その誤りも欄に出さない。 */
   fieldErrorPeers?: FieldErrorPeers;
 }
 
