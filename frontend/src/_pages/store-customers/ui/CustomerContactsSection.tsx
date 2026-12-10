@@ -53,7 +53,8 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
   const contacts = useListPage(page => customerApi.contacts(customerId, page));
   const history = useListPage(page => customerApi.contactHistory(customerId, page));
   // 連絡先の版は一覧の行が持つ。優先の付け替えは名指さない行の版も進めるので、どの書き込みの後も
-  // 一覧ごと取り直す。書き込みは 1 つにまとめ、競合はその場で取り直して、送る版を行から引き直す
+  // 一覧ごと取り直す。書き込みは 1 つにまとめ、競合はその場で取り直して、送る版を行から引き直す。
+  // 入力は各ダイアログが持つので、取り直しでは消えない
   const refresh = async () => {
     await Promise.all([contacts.reload(), history.reload()]);
   };
@@ -95,7 +96,6 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
         onSuccess: refresh,
       })
     );
-  // 入力はダイアログが持ち、一覧の取り直しでは消えない。競合ではその場で取り直し、入力を残す
   const save = form.handleSubmit(async data => {
     if (editing && !editingNow) return;
     await resync(
@@ -133,7 +133,7 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
           {contacts.failed ? (
             <RegionError
               message="連絡先を取得できませんでした"
-              onRetry={() => void contacts.reload()}
+              onRetry={() => void writer.reload()}
             />
           ) : contacts.isLoading && contacts.rows.length === 0 ? (
             <p>読み込み中...</p>

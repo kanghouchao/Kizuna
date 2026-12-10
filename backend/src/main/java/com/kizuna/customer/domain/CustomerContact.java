@@ -45,8 +45,9 @@ public class CustomerContact extends StoreScopedEntity {
   private ContactPermissionStatus marketingStatus = ContactPermissionStatus.UNKNOWN;
 
   public void requireVersion(long expected) {
-    if (!getVersion().equals(expected))
+    if (!getVersion().equals(expected)) {
       throw new PreconditionFailedException("連絡先が他の操作で更新されています。最新の状態を取得してやり直してください");
+    }
   }
 
   public ContactPermissions permissions() {

@@ -74,7 +74,7 @@ export function StaffWithdrawalDialog({
       },
       onSuccess: () => {
         onClose();
-        return onReload();
+        void writer.reload();
       },
     });
 

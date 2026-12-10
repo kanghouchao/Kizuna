@@ -99,11 +99,12 @@ function MemberLinkContent({ customerId }: MemberLinkSectionProps) {
   const canWriteLink = isLinkReady && !isLoading && !failed && !writer.busy && !writer.conflict;
 
   // 入力は区画のフォームが持ち、現況の取り直しでは消えない。競合ではその場で取り直し、
-  // 入力を残したまま現況を確かめ直す案内を出す
-  const reconfirm = async (outcome: WriteOutcome) => {
-    if (outcome !== 'conflict') return;
-    setNeedsReconfirmation(true);
-    await writer.reload();
+  // 入力を残したまま現況を確かめ直す案内を出す。解除が名指した紐づけの 404 も同じ案内を出す
+  // （取り直しは writer が済ませている）。紐づけの 404 は会員コードの誤りなので含めない
+  const reconfirm = async (outcome: WriteOutcome, notFoundIsStale = false) => {
+    if (outcome === 'conflict' || (notFoundIsStale && outcome === 'notFound'))
+      setNeedsReconfirmation(true);
+    if (outcome === 'conflict') await writer.reload();
   };
 
   const handleLink = async () =>
@@ -148,9 +149,7 @@ function MemberLinkContent({ customerId }: MemberLinkSectionProps) {
         },
       }
     );
-    // 確認した紐づけがもう有効でない 404 は、writer が取り直した現況を確かめ直させる
-    if (outcome === 'notFound') setNeedsReconfirmation(true);
-    await reconfirm(outcome);
+    await reconfirm(outcome, true);
   };
 
   return (
@@ -213,7 +212,7 @@ function MemberLinkContent({ customerId }: MemberLinkSectionProps) {
           {linkFailure !== null && linkFailure !== 'notFound' && (
             <RegionError
               message="会員の関連状態の取得に失敗しました"
-              onRetry={() => void reloadLink()}
+              onRetry={() => void writer.reload()}
             />
           )}
           {needsReconfirmation && (
@@ -302,7 +301,7 @@ function MemberLinkContent({ customerId }: MemberLinkSectionProps) {
           // 読めなかった履歴を残すと「紐づけ履歴がありません」に化ける。区画自身が失敗を名乗る
           <RegionError
             message="会員紐づけの履歴取得に失敗しました"
-            onRetry={() => void reload()}
+            onRetry={() => void writer.reload()}
             className="justify-center p-8"
           />
         ) : history.length === 0 ? (

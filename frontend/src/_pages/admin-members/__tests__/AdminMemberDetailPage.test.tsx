@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AdminMemberDetail, adminMemberApi } from '@/entities/member';
 import { useMe } from '@/entities/user';
 import type { PermissionCode } from '@/entities/user';
@@ -193,6 +193,52 @@ it('理由が空のまま「退会」と打って押すと入力横に不備を�
 
   expect(await screen.findByText('退会理由を入力してください')).toBeInTheDocument();
   expect(api.withdraw).not.toHaveBeenCalled();
+});
+
+it('退会が成立したら、会員行と一緒に明細も取り直す', async () => {
+  meWith(['MEMBER_WITHDRAW']);
+  api.withdraw.mockResolvedValue(undefined);
+  render(<AdminMemberDetailPage />);
+  await screen.findByText('会員 花子');
+  await waitFor(() => expect(api.pointEntries).toHaveBeenCalledTimes(1));
+  await fillWithdrawal('本人からの電話依頼');
+
+  api.get.mockResolvedValue(
+    detail({
+      version: 5,
+      withdrawal: {
+        withdrawn_at: '2026-10-20T10:00:00+09:00',
+        reason: '本人からの電話依頼',
+        by_self: false,
+        withdrawn_by_name: '職員 太郎',
+      },
+    })
+  );
+  fireEvent.click(screen.getByRole('button', { name: '退会させる' }));
+
+  await screen.findByText('退会情報');
+  await waitFor(() => expect(api.pointEntries).toHaveBeenCalledTimes(2));
+});
+
+it('退会の成立ではダイアログを閉じてから詳細を取り直す', async () => {
+  meWith(['MEMBER_WITHDRAW']);
+  api.withdraw.mockResolvedValue(undefined);
+  render(<AdminMemberDetailPage />);
+  await screen.findByText('会員 花子');
+  await fillWithdrawal('本人からの電話依頼');
+
+  let settle: (value: AdminMemberDetail) => void = () => {};
+  api.get.mockReturnValue(new Promise(resolve => (settle = resolve)));
+  fireEvent.click(screen.getByRole('button', { name: '退会させる' }));
+
+  try {
+    // 取り直しの応答を待たずに閉じる。閉じる更新が取り直しの完了まで描かれないと、送り終えた入力が残って見える
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByLabelText('退会理由')).not.toBeInTheDocument());
+  } finally {
+    // 取り直しを残すと、書き込みの busy が次の試験まで持ち越される
+    await act(async () => settle(detail({ version: 5 })));
+  }
 });
 
 const fillWithdrawal = async (reason: string) => {

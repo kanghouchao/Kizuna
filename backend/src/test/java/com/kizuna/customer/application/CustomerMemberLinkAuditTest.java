@@ -186,8 +186,10 @@ class CustomerMemberLinkAuditTest {
             () -> service.link(STORE_ID, "customer", "秘密の会員コード", old.getId(), "理由", ACTOR_ID))
         .isInstanceOf(ConflictException.class);
     when(customers.isMerged(STORE_ID, "customer")).thenReturn(true);
-    assertThatThrownBy(() -> service.unlink(STORE_ID, "customer", old.getId(), 0L, "理由", ACTOR_ID))
-        .isInstanceOf(ConflictException.class);
+    assertThatThrownBy(
+            () -> service.link(STORE_ID, "customer", "秘密の会員コード", old.getId(), "理由", ACTOR_ID))
+        .isInstanceOf(ConflictException.class)
+        .hasMessageContaining("統合済みの顧客です");
     assertThat(audit).isEmpty();
   }
 

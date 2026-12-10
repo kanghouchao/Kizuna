@@ -101,8 +101,9 @@ public class CustomerMemberLink extends StoreScopedEntity {
   }
 
   public void requireVersion(long expected) {
-    if (!getVersion().equals(expected))
+    if (!getVersion().equals(expected)) {
       throw new PreconditionFailedException("会員の紐づけが他の操作で更新されています。最新の状態を取得してやり直してください");
+    }
   }
 
   /** 紐づけを解除する。解除済みの区間は再度解除できない。 */

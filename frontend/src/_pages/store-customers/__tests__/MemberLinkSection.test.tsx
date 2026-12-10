@@ -315,6 +315,53 @@ describe('MemberLinkSection', () => {
     }
   );
 
+  it('現況の再試行は、書き込みが相手にする現況・履歴・残高をまとめて取り直すこと', async () => {
+    mockedApi.memberLink.mockRejectedValueOnce(new Error('network'));
+    render(<MemberLinkSection customerId="c1" />);
+    const region = (await screen.findByText('会員の関連状態の取得に失敗しました')).closest(
+      '[role="alert"]'
+    ) as HTMLElement;
+    await waitFor(() => expect(mockedApi.memberLinkHistory).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(within(region).getByRole('button', { name: '再試行' }));
+
+    expect(await screen.findByText('未紐づけ')).toBeInTheDocument();
+    expect(mockedApi.memberLinkHistory).toHaveBeenCalledTimes(2);
+    expect(mockedApi.memberPointBalance).toHaveBeenCalledTimes(2);
+  });
+
+  it('履歴の再試行は現況も取り直すこと', async () => {
+    mockedApi.memberLinkHistory.mockRejectedValueOnce(new Error('network'));
+    render(<MemberLinkSection customerId="c1" />);
+    const region = (await screen.findByText('会員紐づけの履歴取得に失敗しました')).closest(
+      '[role="alert"]'
+    ) as HTMLElement;
+    await waitFor(() => expect(mockedApi.memberLink).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(within(region).getByRole('button', { name: '再試行' }));
+
+    expect(await screen.findByText('紐づけ履歴がありません')).toBeInTheDocument();
+    await waitFor(() => expect(mockedApi.memberLink).toHaveBeenCalledTimes(2));
+  });
+
+  it('紐づけの 404（会員コードの誤り）では関連状態の確かめ直しを案内しないこと', async () => {
+    mockedApi.linkMember.mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 404, data: { error: '会員コードに該当する会員が見つかりません' } },
+    });
+    render(<MemberLinkSection customerId="c1" />);
+    await screen.findByText('紐づけ履歴がありません');
+
+    fireEvent.change(screen.getByLabelText('会員コード'), { target: { value: '123456789012' } });
+    fireEvent.click(screen.getByRole('button', { name: '紐づける' }));
+
+    await waitFor(() =>
+      expect(mockedNotify.error).toHaveBeenCalledWith('会員コードに該当する会員が見つかりません')
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: '紐づける' })).toBeEnabled());
+    expect(screen.queryByText(/関連状態が変わりました/)).not.toBeInTheDocument();
+  });
+
   it('ページ送りで次のページの履歴を取り直すこと', async () => {
     mockedApi.memberLinkHistory
       .mockResolvedValueOnce(historyPage([activeRow], 0, 2))

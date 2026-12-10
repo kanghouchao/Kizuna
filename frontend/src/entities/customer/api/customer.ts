@@ -97,7 +97,7 @@ export const customerApi = {
   deleteContact: async (id: string, contactId: string, version: number): Promise<void> => {
     await apiClient.delete(contactPath(id, contactId), ifMatch(version));
   },
-  /** 同じ種類の優先をこの連絡先へ移す。前の優先も外れて版が進むので、呼出側は一覧を取り直す */
+  /** 同じ種類の優先をこの連絡先へ移す。前の優先も外れて版が進むので、呼び出し側は一覧を取り直す */
   preferContact: async (id: string, contactId: string, version: number): Promise<void> => {
     await apiClient.put(`${contactPath(id, contactId)}/preference`, undefined, ifMatch(version));
   },
@@ -232,7 +232,7 @@ export const customerApi = {
   },
   /**
    * 現に有効な会員紐づけを取得する。紐づいていない顧客では 404 で返る — 「紐づいていない」を
-   * 本体で表すと、呼出側が読んでからもう一度分岐することになる。
+   * 本体で表すと、呼び出し側が読んでからもう一度分岐することになる。
    */
   memberLink: async (id: string | undefined): Promise<CustomerMemberLinkResponse> => {
     const response = await apiClient.get(`/customers/${requireId(id, '顧客')}/member-link`);
