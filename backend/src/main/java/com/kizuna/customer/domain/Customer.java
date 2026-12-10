@@ -65,8 +65,9 @@ public class Customer extends StoreScopedEntity {
   }
 
   public void requireVersion(long expected) {
-    if (!getVersion().equals(expected))
+    if (!getVersion().equals(expected)) {
       throw new PreconditionFailedException("顧客が他の操作で更新されています。最新の状態を取得してやり直してください");
+    }
   }
 
   /** 部分更新コマンドを適用する。null のフィールドは変更しない。 */

@@ -58,7 +58,6 @@ export function ContactPermissionDialog({
   const form = useForm<ContactPermissionInput>({
     defaultValues: { status, source: '', reason: '' },
   });
-  // 入力はダイアログが持ち、一覧の取り直しでは消えない。競合ではその場で取り直し、入力を残す
   const save = form.handleSubmit(async data => {
     if (!current) return;
     const outcome = await writer.write(

@@ -58,6 +58,18 @@ test('取得失敗を空一覧と区別し、再試行で回復する', async ()
   expect(await screen.findByText('連絡先はありません')).toBeInTheDocument();
 });
 
+test('連絡先の再試行は、書き込みと同じく一覧と履歴をまとめて取り直す', async () => {
+  (customerApi.contacts as jest.Mock).mockRejectedValueOnce(new Error('unavailable'));
+  render(<CustomerContactsSection customerId="customer1" />);
+  await screen.findByText('連絡先を取得できませんでした');
+  await waitFor(() => expect(customerApi.contactHistory).toHaveBeenCalledTimes(1));
+
+  fireEvent.click(screen.getByRole('button', { name: '再試行' }));
+
+  expect(await screen.findByText('連絡先はありません')).toBeInTheDocument();
+  await waitFor(() => expect(customerApi.contactHistory).toHaveBeenCalledTimes(2));
+});
+
 test('保存失敗後も入力を保持し、修正して再送できる', async () => {
   (customerApi.addContact as jest.Mock)
     .mockRejectedValueOnce(new Error('conflict'))

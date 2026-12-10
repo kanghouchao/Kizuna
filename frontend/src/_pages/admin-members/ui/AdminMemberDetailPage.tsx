@@ -92,7 +92,8 @@ function MemberDetail({ id }: { id: number }) {
       <Points data={data} />
       <RankHistory data={data} />
       <Links data={data} />
-      <LedgerEntries id={id} />
+      {/* 明細は描いた時にだけ読む。会員行が変われば（退会等）明細も増えうるので、版を鍵にして読み直す */}
+      <LedgerEntries key={data.version} id={id} />
 
       {canWithdraw && (
         <StaffWithdrawalDialog

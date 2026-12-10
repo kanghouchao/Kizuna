@@ -154,6 +154,44 @@ describe('MemberWithdrawalPage', () => {
     }
   );
 
+  it('競合の後の読み込みに失敗しても、入力を見せたまま失敗を名乗り、再試行の後に送り直せる', async () => {
+    mockedWithdraw
+      .mockRejectedValueOnce({ response: { status: 412, data: {} } })
+      .mockResolvedValueOnce(undefined);
+    mockLogout.mockResolvedValue(undefined);
+    render(<MemberWithdrawalPage />);
+    typeReason('やめる');
+    acknowledge();
+    await waitFor(() => expect(submitButton()).toBeEnabled());
+    fireEvent.click(submitButton());
+    const notice = await screen.findByText(/他の操作で更新されたため、操作を止めています/);
+
+    mockedHome.mockRejectedValueOnce({ response: { status: 500 } });
+    fireEvent.click(
+      within(notice.closest('[role="alert"]') as HTMLElement).getByRole('button', {
+        name: '入力を破棄して最新の内容を読み込む',
+      })
+    );
+
+    const region = await screen.findByText('会員情報を取得できませんでした');
+    expect(screen.getByLabelText('退会理由')).toHaveValue('やめる');
+    expect(understood()).toBeChecked();
+    expect(submitButton()).toBeDisabled();
+
+    mockedHome.mockResolvedValue(home(4));
+    fireEvent.click(
+      within(region.closest('[role="alert"]') as HTMLElement).getByRole('button', {
+        name: '再試行',
+      })
+    );
+    await waitFor(() => expect(submitButton()).toBeEnabled());
+    expect(screen.queryByText('会員情報を取得できませんでした')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('退会理由')).toHaveValue('やめる');
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(mockedWithdraw).toHaveBeenLastCalledWith({ reason: 'やめる' }, 4));
+    await waitFor(() => expect(mockLogout).toHaveBeenCalledWith('member-withdrawn'));
+  });
+
   it.each([[423, '予約申請の確定処理と競合しました。しばらくしてからやり直してください']])(
     '%i で失敗したらサーバの文言で知らせ、ログアウトせず画面に入力を残して、もう一度押せる',
     async (status, message) => {

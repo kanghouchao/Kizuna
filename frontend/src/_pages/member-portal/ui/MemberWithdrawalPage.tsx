@@ -54,6 +54,9 @@ export function MemberWithdrawalPage() {
   const [withdrawn, setWithdrawn] = useState(false);
   const understood = useWatch({ control, name: 'understood' });
   const pending = busy || withdrawn;
+  // 一度読めた後は、取り直しに失敗しても手続きを隠さず失敗を並べる。入力は残し、版が読めるまで送らせない
+  const [loaded, setLoaded] = useState(false);
+  if (home.data && !loaded) setLoaded(true);
 
   const submit = (values: WithdrawalFormValues) => {
     if (!home.data) return;
@@ -92,13 +95,14 @@ export function MemberWithdrawalPage() {
           </ul>
         </CardContent>
       </Card>
-      {home.failure !== null ? (
+      {home.failure !== null && (
         <RegionError
           className="mt-4"
           message="会員情報を取得できませんでした"
           onRetry={() => void writer.reload()}
         />
-      ) : (
+      )}
+      {(home.failure === null || loaded) && (
         <Form {...form}>
           {/* noValidate: 原生制約が生きている限りブラウザが submit の手前で止め、我々の文言が描かれない。執行は rules が担う */}
           <form onSubmit={handleSubmit(submit)} noValidate>

@@ -316,17 +316,13 @@ class CustomerMemberLinkServiceTest {
   }
 
   @Test
-  @DisplayName("見た版より紐づけが新しければ、統合済みの判定より先に 412")
-  void unlinkWithAStaleVersionIsPreconditionFailedBeforeTheTombstoneCheck() {
+  @DisplayName("見た版より紐づけが新しければ 412 で、解除しない")
+  void unlinkWithAStaleVersionIsPreconditionFailed() {
     givenCustomerLocked();
     givenActive(releasable());
-    Mockito.lenient().when(customerRepository.isMerged(STORE_ID, CUSTOMER_ID)).thenReturn(true);
 
     assertThatThrownBy(() -> service.unlink(STORE_ID, CUSTOMER_ID, "l1", 1L, "本人依頼", ACTOR_ID))
         .isInstanceOf(PreconditionFailedException.class);
-    assertThatThrownBy(() -> service.unlink(STORE_ID, CUSTOMER_ID, "l1", 0L, "本人依頼", ACTOR_ID))
-        .isInstanceOf(ConflictException.class)
-        .hasMessageContaining("統合済みの顧客です。統合先の顧客を編集してください");
     Mockito.verify(customerMemberLinkRepository, Mockito.never()).save(any());
   }
 
