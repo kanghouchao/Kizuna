@@ -284,6 +284,56 @@ it('版の競合では入力を残して退会を止め、案内から読み込�
   await waitFor(() => expect(notify.success).toHaveBeenCalledWith('会員を退会させました'));
 });
 
+it('競合の後の読み込みに失敗しても、入力を残したまま失敗を名乗って送らせず、再試行の後に新しい版で送れる', async () => {
+  meWith(['MEMBER_WITHDRAW']);
+  api.withdraw
+    .mockRejectedValueOnce({ response: { status: 412, data: {} } })
+    .mockResolvedValueOnce(undefined);
+  render(<AdminMemberDetailPage />);
+  await screen.findByText('会員 花子');
+  await fillWithdrawal('本人からの電話依頼');
+  fireEvent.click(screen.getByRole('button', { name: '退会させる' }));
+  const notice = await screen.findByText(/他の操作で更新されたため、操作を止めています/);
+
+  api.get.mockRejectedValueOnce({ response: { status: 500 } });
+  fireEvent.click(
+    within(notice.closest('[role="alert"]') as HTMLElement).getByRole('button', {
+      name: '入力を破棄して最新の内容を読み込む',
+    })
+  );
+
+  const dialog = () => screen.getByRole('dialog');
+  const failure = await within(dialog()).findByText(
+    '会員情報を取得できません。閲覧権限を確認してください。'
+  );
+  expect(screen.getByLabelText('退会理由')).toHaveValue('本人からの電話依頼');
+  expect(screen.getByLabelText('確認のため「退会」と入力')).toHaveValue('退会');
+  expect(within(dialog()).getByRole('button', { name: '退会させる' })).toBeDisabled();
+  expect(api.withdraw).toHaveBeenCalledTimes(1);
+
+  api.get.mockResolvedValue(detail({ version: 5 }));
+  fireEvent.click(
+    within(failure.closest('[role="alert"]') as HTMLElement).getByRole('button', {
+      name: '再試行',
+    })
+  );
+  await waitFor(() =>
+    expect(within(dialog()).getByRole('button', { name: '退会させる' })).toBeEnabled()
+  );
+  expect(
+    screen.queryByText('会員情報を取得できません。閲覧権限を確認してください。')
+  ).not.toBeInTheDocument();
+  expect(screen.getByLabelText('退会理由')).toHaveValue('本人からの電話依頼');
+
+  fireEvent.click(within(dialog()).getByRole('button', { name: '退会させる' }));
+  await waitFor(() =>
+    expect(api.withdraw).toHaveBeenLastCalledWith(7, { reason: '本人からの電話依頼' }, 5)
+  );
+  await waitFor(() => expect(notify.success).toHaveBeenCalledWith('会員を退会させました'));
+  // 成立後の取り直しまで待つ。残すと書き込みの busy が次の試験へ持ち越される
+  await waitFor(() => expect(api.get).toHaveBeenCalledTimes(4));
+});
+
 it.each([412, 409])(
   '%i の後に読み込んだ会員が退会済みなら、ダイアログを閉じて退会情報を見せる',
   async status => {

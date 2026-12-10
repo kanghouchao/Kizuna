@@ -2,7 +2,7 @@
 
 import { useForm, useWatch } from 'react-hook-form';
 import { adminMemberApi } from '@/entities/member';
-import { getApiErrorMessage, useVersionedWrite } from '@/shared/lib';
+import { getApiErrorMessage, type useVersionedWrite } from '@/shared/lib';
 import { notify } from '@/shared/notify';
 import {
   Button,
@@ -15,6 +15,7 @@ import {
   FormLabel,
   FormMessage,
   Input,
+  RegionError,
   Textarea,
   VersionConflictNotice,
 } from '@/shared/ui';
@@ -30,12 +31,14 @@ interface FormValues {
 interface StaffWithdrawalDialogProps {
   open: boolean;
   memberId: number;
-  /** 詳細で読んだ会員行の版。 */
-  version: number;
+  /** 詳細で今読めている会員行の版。取り直しの途中と失敗の間は null で、退会を送らせない。 */
+  version: number | null;
   memberLabel: string;
   onClose: () => void;
-  /** 詳細を取り直す。退会の成立後と、版の競合の案内から読み込むときに呼ぶ。 */
-  onReload: () => Promise<void>;
+  /** 詳細の取り直しを束ねる writer。退会の成立後・競合の案内・失敗の再試行はすべてこの reload を通す */
+  writer: ReturnType<typeof useVersionedWrite>;
+  /** 詳細の取り直しに失敗している間の文言。モーダルの外は押せないため、再試行をダイアログの中にも置く */
+  loadFailure: string | null;
 }
 
 /**
@@ -50,33 +53,38 @@ export function StaffWithdrawalDialog({
   version,
   memberLabel,
   onClose,
-  onReload,
+  writer,
+  loadFailure,
 }: StaffWithdrawalDialogProps) {
   const form = useForm<FormValues>({ defaultValues: { reason: '', confirmation: '' } });
   const { control, handleSubmit, reset } = form;
   // 競合では入力を残して止め、案内から詳細を読み込ませる。読み込んだ会員が退会済みなら、
   // 呼び出し側がダイアログを閉じて退会情報を見せる
-  const writer = useVersionedWrite(onReload);
   const busy = writer.busy;
   const confirmed = useWatch({ control, name: 'confirmation' }) === CONFIRMATION_WORD;
 
-  const submit = (values: FormValues) =>
-    writer.write(() => adminMemberApi.withdraw(memberId, { reason: values.reason }, version), {
-      success: '会員を退会させました',
-      failure: (error, kind) => {
-        if (kind === 'conflict') {
-          notify.warning(
-            getApiErrorMessage(error, '他の操作で会員が更新されたため退会できませんでした')
-          );
-        } else {
-          notify.error(getApiErrorMessage(error, '退会の手続きに失敗しました'));
-        }
-      },
-      onSuccess: () => {
-        onClose();
-        void writer.reload();
-      },
-    });
+  const submit = (values: FormValues) => {
+    if (version === null) return;
+    return writer.write(
+      () => adminMemberApi.withdraw(memberId, { reason: values.reason }, version),
+      {
+        success: '会員を退会させました',
+        failure: (error, kind) => {
+          if (kind === 'conflict') {
+            notify.warning(
+              getApiErrorMessage(error, '他の操作で会員が更新されたため退会できませんでした')
+            );
+          } else {
+            notify.error(getApiErrorMessage(error, '退会の手続きに失敗しました'));
+          }
+        },
+        onSuccess: () => {
+          onClose();
+          void writer.reload();
+        },
+      }
+    );
+  };
 
   return (
     <Dialog
@@ -109,7 +117,7 @@ export function StaffWithdrawalDialog({
               <Button
                 type="submit"
                 variant="destructive"
-                disabled={!confirmed || busy || writer.conflict}
+                disabled={!confirmed || busy || writer.conflict || version === null}
               >
                 {busy ? '手続き中...' : '退会させる'}
               </Button>
@@ -147,6 +155,9 @@ export function StaffWithdrawalDialog({
           />
           {writer.conflict && (
             <VersionConflictNotice busy={busy} onLoad={() => void writer.reload()} />
+          )}
+          {loadFailure && (
+            <RegionError message={loadFailure} onRetry={() => void writer.reload()} />
           )}
         </DialogFrame>
       </Form>
