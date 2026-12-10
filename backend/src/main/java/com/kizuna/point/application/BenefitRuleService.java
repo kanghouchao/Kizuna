@@ -23,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 特典規則の管理。管理画面 限定の操作で、店舗自助の入口は持たない。
  *
- * <p>削除の口を持たないのは、後続の付与仕訳が規則を FK RESTRICT で指し返すためである。退場は停用で表し、停用は一方通行にする。
+ * <p>削除の口を持たないのは、後続の付与仕訳が規則を FK RESTRICT で指し返すためである。退場は廃止で表し、廃止は一方通行にする。
  */
 @Service
 @RequiredArgsConstructor
@@ -43,7 +43,7 @@ public class BenefitRuleService {
               DbConstraint.FK_T_BENEFIT_RULE_STORES_STORE,
               () -> new InvalidBenefitRuleException("指定された店舗が見つかりません。選択し直してください"));
 
-  /** 停用済みも含めた全規則を新しい順に返す。停用が退場を表すので、一覧から消えるものは無い。 */
+  /** 廃止済みも含めた全規則を新しい順に返す。廃止が退場を表すので、一覧から消えるものは無い。 */
   public Page<BenefitRule> list(Pageable pageable) {
     return benefitRuleRepository.findAllByOrderByCreatedAtDescIdDesc(pageable);
   }

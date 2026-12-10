@@ -37,7 +37,7 @@ import org.hibernate.annotations.BatchSize;
  *   <li>ログイン規則は一人一回限りか一日一回。毎回を許すと認証の反復で無限に受益できる。一日一回を取れるのはログイン規則だけ。
  * </ol>
  *
- * <p>規則は停用で退場し、削除しない（付与仕訳が FK RESTRICT で指し返す）。停用は一方通行で、停用済みは再定義も受け付けない。
+ * <p>規則は廃止で退場し、削除しない（付与仕訳が FK RESTRICT で指し返す）。廃止は一方通行で、廃止済みは再定義も受け付けない。
  */
 @Entity
 @Table(name = "t_benefit_rules")
@@ -105,7 +105,7 @@ public class BenefitRule extends BaseEntity {
   }
 
   /**
-   * 操作者が見た版との照合。全量置換も一方通行の停用も、見ていない内容を押し戻し・退場させないために要る。陳腐化した提出は再読込後の正当な更新に見えるので JPA の
+   * 操作者が見た版との照合。全量置換も一方通行の廃止も、見ていない内容を押し戻し・退場させないために要る。陳腐化した提出は再読込後の正当な更新に見えるので JPA の
    * {@code @Version} では捕まらない。
    */
   public void requireVersion(long expected) {
@@ -114,24 +114,24 @@ public class BenefitRule extends BaseEntity {
     }
   }
 
-  /** 種別以外の五要素を全量で置き換える。停用済みの規則は退場済みなので受け付けない。 */
+  /** 種別以外の五要素を全量で置き換える。廃止済みの規則は退場済みなので受け付けない。 */
   public void redefine(BenefitRuleDefinition definition) {
     if (!this.enabled) {
-      throw new InvalidBenefitRuleException("停用済みの規則は編集できません");
+      throw new InvalidBenefitRuleException("廃止済みの規則は編集できません");
     }
     assign(definition);
   }
 
-  /** 停用して退場させる。取り消せない操作なので、二度目を成功とみなさず保存済みの状態との衝突（409）として撥ねる。 */
+  /** 廃止して退場させる。取り消せない操作なので、二度目を成功とみなさず保存済みの状態との衝突（409）として撥ねる。 */
   public void deactivate() {
     if (!this.enabled) {
-      throw new ConflictException("停用済みの規則です");
+      throw new ConflictException("廃止済みの規則です");
     }
     this.enabled = false;
   }
 
   /**
-   * この規則が、指定店舗で起きた指定日の事象を拾うか。停用済み・適用期間の外・適用店舗の外はいずれも拾わない。
+   * この規則が、指定店舗で起きた指定日の事象を拾うか。廃止済み・適用期間の外・適用店舗の外はいずれも拾わない。
    *
    * <p>日付は<b>発火事象そのものの日</b>（受注条件なら根拠受注の営業日）で判じる。伝票トークンの事後申領は最大 90 日
    * 遅れるが、遅れているのは申領という行政手続きであって発火した事実ではない — 規則の適用期間が閉じた後も、窓内の受注に

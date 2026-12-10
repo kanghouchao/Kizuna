@@ -11,7 +11,7 @@ public interface BenefitRuleRepository extends JpaRepository<BenefitRule, Long> 
   Page<BenefitRule> findAllByOrderByCreatedAtDescIdDesc(Pageable pageable);
 
   /**
-   * 停用されていない指定種別の規則。
+   * 廃止されていない指定種別の規則。
    *
    * <p>適用期間と適用店舗まで問い合わせで絞らないのは、その判定が集約の不変条件の一部だからである（{@link
    * BenefitRule#firesFor}）。問い合わせ側に写すと、同じ規則が単体テストの届かない JPQL の中で二度表現される。 生きた規則は施策の数で、種別ごとに数件を超えない。

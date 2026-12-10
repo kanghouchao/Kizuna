@@ -328,7 +328,7 @@ class BenefitRuleTest {
   }
 
   @Test
-  @DisplayName("停用した規則は enabled が falseになり、二度目の停用は 409 で拒まれること")
+  @DisplayName("廃止した規則は enabled が false になり、二度目の廃止は 409 で拒まれること")
   void deactivationIsOneWayAndNotIdempotent() {
     BenefitRule rule = BenefitRule.define(BenefitRuleType.VISIT, definition().points(100).build());
 
@@ -337,7 +337,7 @@ class BenefitRuleTest {
     assertThat(rule.getEnabled()).isFalse();
     assertThatThrownBy(rule::deactivate)
         .isInstanceOf(ConflictException.class)
-        .hasMessage("停用済みの規則です");
+        .hasMessage("廃止済みの規則です");
   }
 
   @Test
@@ -352,14 +352,14 @@ class BenefitRuleTest {
   }
 
   @Test
-  @DisplayName("停用した規則は編集も受け付けないこと")
+  @DisplayName("廃止した規則は編集も受け付けないこと")
   void deactivatedRuleCannotBeRedefined() {
     BenefitRule rule = BenefitRule.define(BenefitRuleType.VISIT, definition().points(100).build());
     rule.deactivate();
 
     assertThatThrownBy(() -> rule.redefine(definition().points(200).build()))
         .isInstanceOf(InvalidBenefitRuleException.class)
-        .hasMessageContaining("停用済み");
+        .hasMessageContaining("廃止済み");
   }
 
   @Test
@@ -414,7 +414,7 @@ class BenefitRuleTest {
   }
 
   @Test
-  @DisplayName("停用した規則は窓の内側の事象でも拾わないこと")
+  @DisplayName("廃止した規則は窓の内側の事象でも拾わないこと")
   void aDeactivatedRuleNeverFires() {
     BenefitRule rule = BenefitRule.define(BenefitRuleType.VISIT, definition().points(100).build());
     rule.deactivate();

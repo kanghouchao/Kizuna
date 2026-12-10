@@ -79,16 +79,16 @@ describe('特典規則一覧ページ', () => {
     expect(screen.getByText('全店舗')).toBeInTheDocument();
   });
 
-  it('停用済みの規則も一覧に並び、編集・停用の入口を持たないこと', async () => {
+  it('廃止済みの規則も一覧に並び、編集・廃止の入口を持たないこと', async () => {
     mockedApi.list.mockResolvedValue(
       pageOf([rule({ id: 3, name: '終了した施策', enabled: false })])
     );
     render(<BenefitRulesPage />);
     await screen.findByText('終了した施策');
 
-    expect(screen.getByText('停用済み')).toBeInTheDocument();
+    expect(screen.getByText('廃止済み')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '編集' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '停用' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '廃止' })).not.toBeInTheDocument();
   });
 
   it('モーダルは開くまで mount しないこと', async () => {
@@ -101,22 +101,22 @@ describe('特典規則一覧ページ', () => {
     expect(screen.getByText('規則モーダル表示中')).toBeInTheDocument();
   });
 
-  it('停用は確認を挟んでから実行すること（再開の口が無い一方通行のため）', async () => {
+  it('廃止は確認を挟んでから実行すること（再開の口が無い一方通行のため）', async () => {
     mockedApi.deactivate.mockResolvedValue(undefined);
     render(<BenefitRulesPage />);
     await screen.findByText('来店ボーナス');
 
-    fireEvent.click(screen.getByRole('button', { name: '停用' }));
+    fireEvent.click(screen.getByRole('button', { name: '廃止' }));
     expect(mockedApi.deactivate).not.toHaveBeenCalled();
 
-    fireEvent.click(await screen.findByRole('button', { name: '停用する' }));
+    fireEvent.click(await screen.findByRole('button', { name: '廃止する' }));
     // 確認した行の版をそのまま運ぶ（見ていない規則を消させないため）
     await waitFor(() => expect(mockedApi.deactivate).toHaveBeenCalledWith(1, 4));
-    // 停用後は一覧を取り直す（停用済みバッジへ切り替わる）
+    // 廃止後は一覧を取り直す（廃止済みバッジへ切り替わる）
     await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(2));
   });
 
-  it('停用が競合したら警告を出し、取り直しの間は行を出さず、最新の版で停用し直せること', async () => {
+  it('廃止が競合したら警告を出し、取り直しの間は行を出さず、最新の版で廃止し直せること', async () => {
     let finish: (value: ReturnType<typeof pageOf>) => void = () => {};
     mockedApi.list
       .mockResolvedValueOnce(pageOf([rule({})]))
@@ -127,18 +127,18 @@ describe('特典規則一覧ページ', () => {
     render(<BenefitRulesPage />);
     await screen.findByText('来店ボーナス');
 
-    fireEvent.click(screen.getByRole('button', { name: '停用' }));
-    fireEvent.click(await screen.findByRole('button', { name: '停用する' }));
+    fireEvent.click(screen.getByRole('button', { name: '廃止' }));
+    fireEvent.click(await screen.findByRole('button', { name: '廃止する' }));
 
     expect(await screen.findByText('読み込み中...')).toBeInTheDocument();
     expect(notify.warning).toHaveBeenCalledWith(
       '他の管理者が更新しました。最新の内容を確認してください'
     );
-    expect(screen.queryByRole('button', { name: '停用' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '廃止' })).not.toBeInTheDocument();
 
     await act(async () => finish(pageOf([rule({ version: 5 })])));
-    fireEvent.click(await screen.findByRole('button', { name: '停用' }));
-    fireEvent.click(await screen.findByRole('button', { name: '停用する' }));
+    fireEvent.click(await screen.findByRole('button', { name: '廃止' }));
+    fireEvent.click(await screen.findByRole('button', { name: '廃止する' }));
     await waitFor(() => expect(mockedApi.deactivate).toHaveBeenLastCalledWith(1, 5));
   });
 });

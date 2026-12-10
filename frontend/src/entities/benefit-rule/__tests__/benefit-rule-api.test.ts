@@ -96,7 +96,7 @@ describe('benefitRuleApi', () => {
     );
   });
 
-  it('停用は名詞化した子リソースへ本文なしで POST して版を If-Match で送り、削除の口は持たない', async () => {
+  it('廃止は名詞化した子リソースへ本文なしで POST して版を If-Match で送り、削除の口は持たない', async () => {
     await benefitRuleApi.deactivate(7, 3);
 
     expect(mockedPost).toHaveBeenCalledWith('/benefit-rules/7/deactivation', undefined, {

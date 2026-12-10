@@ -25,7 +25,7 @@ export interface BenefitRuleSummaryResponse {
   referrer_points?: number;
   referred_points?: number;
   enabled: boolean;
-  // 停用の入口は一覧の行なので、要約も楽観ロック用 version を運ぶ
+  // 廃止の入口は一覧の行なので、要約も楽観ロック用 version を運ぶ
   version?: number;
 }
 

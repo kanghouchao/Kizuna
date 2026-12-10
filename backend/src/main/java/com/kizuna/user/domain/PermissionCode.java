@@ -263,7 +263,7 @@ public enum PermissionCode {
       "会員宛通知の送信・再試行", PermissionTree.GROUP, PermissionGroup.CUSTOMER, SystemRole.ADMIN),
 
   /**
-   * 特典規則の閲覧・登録・更新・停用（BenefitRuleController）。
+   * 特典規則の閲覧・登録・更新・廃止（BenefitRuleController）。
    *
    * <p>{@link #SYSTEM_CONFIG_MANAGE} へ同居させない。ポイントを発行する規則と SMTP ホストは監査上同類ではなく、
    * 共通設定を触れる者が黙って会員へポイントを配れる規則を建てられる形になるためである。

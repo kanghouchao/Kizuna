@@ -6,7 +6,7 @@ databaseChangeLog:
       # store_scope_type / t_benefit_rule_stores は発火側の絞り込み（どの店舗の事象を拾うか）であって
       # 付与されたポイントの利用範囲ではない（ポイントは常にプラットフォーム級 — ADR 0006）。
       # 取消方法は種別から導くため列を持たない（ログイン × 受注連動のような非法な組合せを作れなくする）。
-      # 規則は停用で退場し削除しないので、削除経路の DDL も持たない。
+      # 規則は廃止で退場し削除しないので、削除経路の DDL も持たない。
       preConditions:
         - dbms:
             type: postgresql
@@ -77,7 +77,7 @@ databaseChangeLog:
                   defaultValueBoolean: true
                   constraints:
                     nullable: false
-                  remarks: 停用標識。false が退場した規則で、再開の口は無い
+                  remarks: 有効標識。false が廃止された規則で、再開の口は無い
               - column:
                   name: created_at
                   type: TIMESTAMP WITH TIME ZONE
