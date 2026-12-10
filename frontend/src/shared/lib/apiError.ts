@@ -88,12 +88,24 @@ export function captureFieldValues(form: FieldErrorTarget): unknown {
 }
 
 /**
+ * 誤りの付く欄（details の path）ごとの、その誤りを一緒に決める他の欄。複数の欄の組が一つの誤りを作り、
+ * 応答がそれを 1 欄に集めて返すときに渡す。
+ */
+export type FieldErrorPeers = Readonly<Record<string, readonly string[]>>;
+
+/**
  * 400 と 409 の details を、同じ path の欄の誤りとして出し、出せた先頭の欄へフォーカスする。
  * すべてを欄に出せたときだけ true で、欄の誤りが失敗の案内を兼ねる。欄の無い path に残した誤りは送信の検証で
  * 消えず以後の送信をすべて止めるので、setError が欄の ref を結び付けなかった誤りは取り消して出せなかったものとする。
  * 送った後に値を書き換えた欄の誤りは今の値の誤りではないので、欄に出さず出せなかったものとする。
+ * peers が名指す欄を書き換えた場合も同じに扱う。
  */
-export function applyFieldErrors(error: unknown, form: FieldErrorTarget, sent: unknown): boolean {
+export function applyFieldErrors(
+  error: unknown,
+  form: FieldErrorTarget,
+  sent: unknown,
+  peers: FieldErrorPeers = {}
+): boolean {
   if (!isBadRequest(error) && !isConflict(error)) return false;
   const details = (error as { response?: { data?: { details?: unknown } } }).response?.data
     ?.details;
@@ -102,7 +114,10 @@ export function applyFieldErrors(error: unknown, form: FieldErrorTarget, sent: u
   let missed = false;
   const current = form.getValues();
   for (const [path, message] of Object.entries(details)) {
-    if (typeof message !== 'string' || !sameValue(get(sent, path), get(current, path))) {
+    const unchanged = [path, ...(peers[path] ?? [])].every(name =>
+      sameValue(get(sent, name), get(current, name))
+    );
+    if (typeof message !== 'string' || !unchanged) {
       missed = true;
       continue;
     }

@@ -65,10 +65,14 @@ const setup = () => {
   }
   render(<Harness />);
   // 既定では送った値と今の値が同じ。送信後に書き換える試験は書き換える前に写し取った値を渡す
-  const apply = (error: unknown, sent = captureFieldValues(form!)) => {
+  const apply = (
+    error: unknown,
+    sent = captureFieldValues(form!),
+    peers?: Record<string, readonly string[]>
+  ) => {
     let applied = false;
     act(() => {
-      applied = applyFieldErrors(error, form!, sent);
+      applied = applyFieldErrors(error, form!, sent, peers);
     });
     return applied;
   };
@@ -177,6 +181,30 @@ describe('applyFieldErrors', () => {
     expect(screen.queryByText('名前が重複しています')).not.toBeInTheDocument();
     expect(screen.getByText('コードの誤り')).toBeVisible();
     expect(screen.getByLabelText('コード')).toHaveFocus();
+  });
+
+  it('誤りを一緒に決める欄を送った後に書き換えていたら、誤りの付く欄が送った値のままでも出さない', () => {
+    const { form, apply } = setup();
+    const sent = captureFieldValues(form());
+    act(() => form().setValue('nested.code', 'B'));
+
+    expect(
+      apply(rejected(409, { name: '組が重複しています' }), sent, { name: ['nested.code'] })
+    ).toBe(false);
+
+    expect(form().getFieldState('name').error).toBeUndefined();
+  });
+
+  it('誤りを一緒に決める欄が送った値のままなら出し、名指しの無い欄の書き換えは見ない', () => {
+    const { form, apply } = setup();
+    const sent = captureFieldValues(form());
+    act(() => form().setValue('tags', ['a']));
+
+    expect(
+      apply(rejected(409, { name: '組が重複しています' }), sent, { name: ['nested.code'] })
+    ).toBe(true);
+
+    expect(screen.getByText('組が重複しています')).toBeVisible();
   });
 
   it('送った後に書き換えた入れ子の欄にも出さない', () => {

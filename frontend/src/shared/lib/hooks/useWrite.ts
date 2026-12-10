@@ -6,6 +6,7 @@ import {
   applyFieldErrors,
   captureFieldValues,
   getApiErrorMessage,
+  type FieldErrorPeers,
   type FieldErrorTarget,
 } from '../apiError';
 
@@ -23,6 +24,8 @@ export interface WriteOptions<R> {
    * 応答を待つ間に値を書き換えた欄には出さない。
    */
   form?: FieldErrorTarget;
+  /** 応答を待つ間にここが名指す欄を書き換えたら、その誤りも欄に出さない。 */
+  fieldErrorPeers?: FieldErrorPeers;
 }
 
 /** 失敗の案内。文言ならサーバが返した理由を優先してエラーの案内を出し、関数なら案内を任せる。 */
@@ -69,7 +72,7 @@ export function useWrite() {
 
   const run = async <R>(
     send: () => Promise<R>,
-    { success, failure, onSuccess, onFailure, form }: WriteOptions<R>
+    { success, failure, onSuccess, onFailure, form, fieldErrorPeers }: WriteOptions<R>
   ): Promise<'success' | 'failed'> => {
     const sent = form && captureFieldValues(form);
     let result: R;
@@ -77,7 +80,7 @@ export function useWrite() {
       result = await send();
     } catch (error) {
       // 外れた画面の欄は誰にも見えないので、欄に出さずに案内する
-      if (!(form && mounted.current && applyFieldErrors(error, form, sent)))
+      if (!(form && mounted.current && applyFieldErrors(error, form, sent, fieldErrorPeers)))
         announceFailure(failure, error);
       await reflect(onFailure && (() => onFailure(error)));
       return 'failed';
