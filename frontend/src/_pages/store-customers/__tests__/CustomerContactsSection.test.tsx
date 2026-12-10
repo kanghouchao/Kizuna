@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ContactPermissionDialog } from '../ui/ContactPermissionDialog';
 import { CustomerContactsSection } from '../ui/CustomerContactsSection';
 import { customerApi, type ContactResponse } from '@/entities/customer';
@@ -441,6 +441,7 @@ test('応答の前に可否のダイアログが外れても、保存の後に�
         contact={contact}
         current={contact}
         listSettled
+        listFailed={false}
         purpose="BUSINESS"
         open
         onClose={onClose}
@@ -461,4 +462,60 @@ test('応答の前に可否のダイアログが外れても、保存の後に�
 
   expect(onSaved).toHaveBeenCalledTimes(1);
   expect(onClose).not.toHaveBeenCalled();
+});
+
+test('競合後の取り直しに失敗しても、ダイアログの中から再試行して入力を残したまま送り直せる', async () => {
+  const row = { id: 'phone1', type: 'PHONE', value: '+819012345678', preferred: false };
+  (customerApi.contacts as jest.Mock)
+    .mockResolvedValueOnce(pageOf([{ ...row, version: 1 }]))
+    .mockRejectedValueOnce(new Error('unavailable'))
+    .mockResolvedValue(pageOf([{ ...row, version: 3 }]));
+  (customerApi.updateContact as jest.Mock)
+    .mockRejectedValueOnce({ response: { status: 412, data: {} } })
+    .mockResolvedValue({ id: 'phone1' });
+  render(<CustomerContactsSection customerId="customer1" />);
+  fireEvent.click(await screen.findByRole('button', { name: '編集' }));
+  fireEvent.change(screen.getByLabelText('連絡先の値'), { target: { value: '09011112222' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.click(await within(dialog).findByRole('button', { name: '再試行' }));
+
+  await waitFor(() => expect(screen.getByRole('button', { name: '保存する' })).toBeEnabled());
+  expect(screen.getByLabelText('連絡先の値')).toHaveValue('09011112222');
+  fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+  await waitFor(() =>
+    expect(customerApi.updateContact).toHaveBeenLastCalledWith(
+      'customer1',
+      'phone1',
+      { type: 'PHONE', value: '09011112222' },
+      3
+    )
+  );
+});
+
+test('保存の後の取り直しが終わるまで、古い版を持つ行の操作を塞ぐ', async () => {
+  const row = { id: 'phone1', type: 'PHONE', value: '+819012345678', preferred: false };
+  let respond: (page: unknown) => void = () => {};
+  (customerApi.contacts as jest.Mock)
+    .mockResolvedValueOnce(pageOf([{ ...row, version: 1 }]))
+    .mockReturnValueOnce(
+      new Promise(resolve => {
+        respond = resolve;
+      })
+    );
+  (customerApi.updateContact as jest.Mock).mockResolvedValue({ id: 'phone1' });
+  render(<CustomerContactsSection customerId="customer1" />);
+  fireEvent.click(await screen.findByRole('button', { name: '編集' }));
+  fireEvent.change(screen.getByLabelText('連絡先の値'), { target: { value: '09011112222' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+
+  await waitFor(() => expect(customerApi.contacts).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(screen.getByRole('button', { name: '削除' })).toBeDisabled();
+
+  await act(async () => {
+    respond(pageOf([{ ...row, version: 2 }]));
+  });
+  await waitFor(() => expect(screen.getByRole('button', { name: '削除' })).toBeEnabled());
 });

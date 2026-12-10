@@ -59,7 +59,8 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
     await Promise.all([contacts.reload(), history.reload()]);
   };
   const writer = useVersionedWrite(refresh);
-  const locked = writer.busy || writer.conflict;
+  // 取り直しの途中は行が古い版を持つので、終わるまで行の操作も塞ぐ
+  const locked = writer.busy || writer.conflict || contacts.isLoading;
   const resync = async (outcome: WriteOutcome) => {
     if (outcome === 'conflict') await writer.reload();
   };
@@ -335,6 +336,13 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
                     </FormItem>
                   )}
                 />
+                {/* モーダルの外は押せないため、一覧の取り直しの再試行をダイアログの中にも置く */}
+                {contacts.failed && (
+                  <RegionError
+                    message="連絡先を取得できませんでした"
+                    onRetry={() => void writer.reload()}
+                  />
+                )}
               </>
             )}
           </DialogFrame>
@@ -347,6 +355,7 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
           contact={permission.contact}
           current={contacts.rows.find(row => row.id === permission.contact.id)}
           listSettled={!contacts.isLoading && !contacts.failed}
+          listFailed={contacts.failed}
           purpose={permission.purpose}
           open={permissionOpen}
           onClose={() => setPermissionOpen(false)}
