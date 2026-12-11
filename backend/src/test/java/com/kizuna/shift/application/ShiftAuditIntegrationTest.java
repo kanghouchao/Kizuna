@@ -44,6 +44,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -433,6 +434,36 @@ class ShiftAuditIntegrationTest {
     assertThat(jdbc.queryForMap("select status,version from t_shift_requests where id=?", id))
         .containsEntry("status", "DECLINED")
         .containsEntry("version", 1L);
+  }
+
+  /** 同じ版を送った二つの承認は申請行で直列になり、後から押さえた方は 412 で何も書かない。 */
+  @Test
+  void twoApprovalsOfTheSameVersionCommitOnlyOneDerivedShift() throws Exception {
+    var id = submit();
+    long rows = count("t_shifts"), audits = count("t_audit_events");
+    var start = new CountDownLatch(1);
+    try (var pool = Executors.newFixedThreadPool(2)) {
+      Callable<Boolean> approve =
+          () -> {
+            start.await(10, TimeUnit.SECONDS);
+            try {
+              decisions.approve(1L, id, 0L, false, 9L);
+              return true;
+            } catch (PreconditionFailedException ex) {
+              return false;
+            }
+          };
+      var first = pool.submit(approve);
+      var second = pool.submit(approve);
+      start.countDown();
+      assertThat(List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)))
+          .containsExactlyInAnyOrder(true, false);
+    }
+    assertThat(count("t_shifts")).isEqualTo(rows + 1);
+    assertThat(count("t_audit_events")).isEqualTo(audits + 2);
+    assertThat(
+            jdbc.queryForObject("select version from t_shift_requests where id=?", Long.class, id))
+        .isEqualTo(1L);
   }
 
   /** 別の接続が表の行ロックを待ち始めるまで待つ。 */
