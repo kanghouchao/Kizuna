@@ -112,7 +112,7 @@ class ApplicantEnrollmentIntegrationTest {
   void enrollmentCreatesUnpublishedCastWithoutInvitationOrApplicantPii() {
     String applicant = hiredApplicant(storeId);
     long enrollments = count("t_cast_enrollments where store_id=?", storeId);
-    var response = applicants.enroll(storeId, applicant, request(0L), actorId);
+    var response = applicants.enroll(storeId, applicant, 0L, request(), actorId);
     String enrollment = response.enrollmentId();
     assertThat(enrollment).isNotNull();
     assertThat(response.version()).isEqualTo(1L);
@@ -146,7 +146,7 @@ class ApplicantEnrollmentIntegrationTest {
               assertThat(row.get("after").toString()).contains(enrollment, "\"version\": \"1\"");
               assertThat(row.values().toString()).doesNotContain("非公開", "090-0000-0000", "面接");
             });
-    assertThatThrownBy(() -> applicants.enroll(storeId, applicant, request(1L), actorId))
+    assertThatThrownBy(() -> applicants.enroll(storeId, applicant, 1L, request(), actorId))
         .isInstanceOf(ConflictException.class);
     assertThat(count("t_cast_enrollments where store_id=?", storeId)).isEqualTo(enrollments + 1);
   }
@@ -168,7 +168,7 @@ class ApplicantEnrollmentIntegrationTest {
             any(),
             anyMap(),
             any());
-    assertThatThrownBy(() -> applicants.enroll(storeId, applicant, request(0L), actorId))
+    assertThatThrownBy(() -> applicants.enroll(storeId, applicant, 0L, request(), actorId))
         .isInstanceOf(IllegalStateException.class);
     assertThat(count("t_cast_enrollments where store_id=?", storeId)).isEqualTo(enrollments);
     assertThat(count("t_cast_profiles where store_id=?", storeId)).isEqualTo(enrollments);
@@ -183,7 +183,7 @@ class ApplicantEnrollmentIntegrationTest {
   @Test
   void oneEnrollmentCannotBeHeldByTwoApplicants() {
     String first = hiredApplicant(storeId);
-    String enrollment = applicants.enroll(storeId, first, request(0L), actorId).enrollmentId();
+    String enrollment = applicants.enroll(storeId, first, 0L, request(), actorId).enrollmentId();
     String second = hiredApplicant(storeId);
     assertThatThrownBy(
             () ->
@@ -198,7 +198,7 @@ class ApplicantEnrollmentIntegrationTest {
     String enrollment =
         context
             .getBean(CastService.class)
-            .create(otherStoreId, request(0L).cast(), actorId)
+            .create(otherStoreId, request(), actorId)
             .enrollment()
             .getId();
     String local = hiredApplicant(storeId);
@@ -237,7 +237,8 @@ class ApplicantEnrollmentIntegrationTest {
   @Test
   void deletingAnEnrollmentHeldByAnApplicantIsRefusedWithConflict() {
     String applicant = hiredApplicant(storeId);
-    String enrollment = applicants.enroll(storeId, applicant, request(0L), actorId).enrollmentId();
+    String enrollment =
+        applicants.enroll(storeId, applicant, 0L, request(), actorId).enrollmentId();
     assertThat(context.getBean(CastService.class).get(storeId, enrollment).deletable()).isFalse();
     assertThatThrownBy(
             () -> context.getBean(CastService.class).delete(storeId, enrollment, actorId))
@@ -246,21 +247,19 @@ class ApplicantEnrollmentIntegrationTest {
     assertThat(count("t_cast_enrollments where id=?", enrollment)).isEqualTo(1);
   }
 
-  private static ApplicantCommands.Enrollment request(long version) {
-    return new ApplicantCommands.Enrollment(
-        version,
-        new CastCreateCommand(
-            "源氏名",
-            null,
-            LocalDate.of(2026, 11, 1),
-            null,
-            "操作者の紹介文",
-            null,
-            null,
-            null,
-            null,
-            null,
-            null));
+  private static CastCreateCommand request() {
+    return new CastCreateCommand(
+        "源氏名",
+        null,
+        LocalDate.of(2026, 11, 1),
+        null,
+        "操作者の紹介文",
+        null,
+        null,
+        null,
+        null,
+        null,
+        null);
   }
 
   private long store() {

@@ -41,7 +41,7 @@ export default function ApplicantDetailPage() {
   };
   const writer = useVersionedWrite(resource.reload);
   const saving = writer.busy;
-  // 競合中は取り直すまでどのフォームも送らせない。古い version の再送は同じ 409 を繰り返す
+  // 競合中は取り直すまでどのフォームも送らせない。古い version の再送は同じ 412 を繰り返す
   const locked = saving || writer.conflict;
   const [formDirty, setFormDirty] = useState(false);
   const [decisionDirty, setDecisionDirty] = useState(false);

@@ -1,9 +1,11 @@
 package com.kizuna.recruitment.application;
 
+import com.kizuna.cast.application.CastCreateCommand;
 import com.kizuna.cast.application.CastService;
 import com.kizuna.medium.lookup.MediumLookup;
 import com.kizuna.recruitment.domain.Applicant;
 import com.kizuna.recruitment.domain.ApplicantIntake;
+import com.kizuna.recruitment.domain.ApplicantInterview;
 import com.kizuna.recruitment.domain.ApplicantRepository;
 import com.kizuna.recruitment.domain.ApplicantStatus;
 import com.kizuna.recruitment.domain.ApplicantStatusHistory;
@@ -102,10 +104,9 @@ public class ApplicantService {
 
   @Transactional
   public ApplicantViews.Detail update(
-      Long storeId, String id, ApplicantCommands.IntakeUpdate command, long actorId) {
-    Applicant applicant = locked(storeId, id, command.version());
+      Long storeId, String id, long version, ApplicantIntake intake, long actorId) {
+    Applicant applicant = locked(storeId, id, version);
     var before = auditValues(applicant);
-    var intake = command.intake();
     requireSelectable(storeId, intake.mediumId(), applicant.getMediumId());
     applicant.replaceIntake(intake);
     applicant.recordEditor(actorId);
@@ -116,10 +117,10 @@ public class ApplicantService {
 
   @Transactional
   public ApplicantViews.Detail interview(
-      Long storeId, String id, ApplicantCommands.InterviewRecord command, long actorId) {
-    Applicant applicant = locked(storeId, id, command.version());
+      Long storeId, String id, long version, ApplicantInterview interview, long actorId) {
+    Applicant applicant = locked(storeId, id, version);
     var before = auditValues(applicant);
-    applicant.recordInterview(command.interview());
+    applicant.recordInterview(interview);
     applicant.recordEditor(actorId);
     applicants.flush();
     recordAudit(applicant, "APPLICANT_INTERVIEW_UPDATED", before, actorId);
@@ -128,8 +129,8 @@ public class ApplicantService {
 
   @Transactional
   public ApplicantViews.Detail transition(
-      Long storeId, String id, ApplicantCommands.StatusChange command, long actorId) {
-    Applicant applicant = locked(storeId, id, command.version());
+      Long storeId, String id, long version, ApplicantCommands.StatusChange command, long actorId) {
+    Applicant applicant = locked(storeId, id, version);
     var before = auditValues(applicant);
     ApplicantStatus previous = applicant.getStatus();
     applicant.transition(command.status(), command.reason());
@@ -142,8 +143,8 @@ public class ApplicantService {
 
   @Transactional
   public ApplicantViews.Detail decide(
-      Long storeId, String id, ApplicantCommands.StatusChange command, long actorId) {
-    Applicant applicant = locked(storeId, id, command.version());
+      Long storeId, String id, long version, ApplicantCommands.StatusChange command, long actorId) {
+    Applicant applicant = locked(storeId, id, version);
     var before = auditValues(applicant);
     ApplicantStatus previous = applicant.getStatus();
     applicant.decide(command.status(), command.reason());
@@ -157,11 +158,11 @@ public class ApplicantService {
   /** 在籍の作成・応募者の更新・双方の監査を一つのトランザクションで確定する。招待は発行しない（在籍側で手動発行する）。 */
   @Transactional
   public ApplicantViews.Detail enroll(
-      Long storeId, String id, ApplicantCommands.Enrollment command, long actorId) {
-    Applicant applicant = locked(storeId, id, command.version());
+      Long storeId, String id, long version, CastCreateCommand cast, long actorId) {
+    Applicant applicant = locked(storeId, id, version);
     applicant.requireEnrollable();
     var before = enrollmentAuditValues(applicant);
-    applicant.recordEnrollment(casts.create(storeId, command.cast(), actorId).enrollment().getId());
+    applicant.recordEnrollment(casts.create(storeId, cast, actorId).enrollment().getId());
     applicant.recordEditor(actorId);
     applicants.flush();
     audit.record(
@@ -230,7 +231,7 @@ public class ApplicantService {
         .orElseThrow(() -> new NotFoundException("応募者が見つかりません"));
   }
 
-  private Applicant locked(Long storeId, String id, Long version) {
+  private Applicant locked(Long storeId, String id, long version) {
     Applicant applicant =
         applicants
             .findByIdAndStoreIdForUpdate(id, storeId)

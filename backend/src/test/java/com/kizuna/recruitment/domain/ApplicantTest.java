@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
@@ -141,8 +142,8 @@ class ApplicantTest {
     var applicant = Applicant.receive(7L, intake());
     ReflectionTestUtils.setField(applicant, "version", 2L);
     applicant.requireVersion(2L);
-    assertThatThrownBy(() -> applicant.requireVersion(1L)).isInstanceOf(ConflictException.class);
-    assertThatThrownBy(() -> applicant.requireVersion(null)).isInstanceOf(ConflictException.class);
+    assertThatThrownBy(() -> applicant.requireVersion(1L))
+        .isInstanceOf(PreconditionFailedException.class);
     applicant.recordEditor(10L);
     applicant.recordEditor(11L);
     assertThat(applicant.getEditSequence()).isEqualTo(2);

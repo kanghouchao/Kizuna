@@ -131,9 +131,9 @@ test('保存中に別編集へ移動させず失敗時の入力を保持する',
   expect(screen.getByLabelText('氏名')).toHaveValue('保存待ちの応募者');
   expect(screen.getByRole('button', { name: '面接記録を編集' })).toBeEnabled();
 });
-test('409 は入力を残したまま送信を止め、読み直した版で送り直させる', async () => {
+test('412 は入力を残したまま送信を止め、読み直した版で送り直させる', async () => {
   (applicantApi.update as jest.Mock).mockRejectedValueOnce({
-    response: { status: 409, data: { error: '応募者情報が更新されています' } },
+    response: { status: 412, data: { error: '応募者情報が更新されています' } },
   });
   render(<ApplicantDetailPage />);
   fireEvent.click(await screen.findByRole('button', { name: '受付情報を編集' }));
@@ -174,8 +174,8 @@ test('状態変更の未保存理由も編集切替前に確認する', async ()
   fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }));
   expect(screen.getByLabelText('変更理由')).toHaveValue('保存前の理由');
 });
-test('選考状態の変更の 409 は理由を残し、押した変更のボタンのそばに案内を出して、読み込むと理由を捨てる', async () => {
-  (applicantApi.transition as jest.Mock).mockRejectedValueOnce({ response: { status: 409 } });
+test('選考状態の変更の 412 は理由を残し、押した変更のボタンのそばに案内を出して、読み込むと理由を捨てる', async () => {
+  (applicantApi.transition as jest.Mock).mockRejectedValueOnce({ response: { status: 412 } });
   render(<ApplicantDetailPage />);
   fireEvent.click(await screen.findByLabelText('変更先'));
   fireEvent.click(await screen.findByRole('option', { name: '選考中' }));
