@@ -61,6 +61,7 @@ const cast: CastResponse = {
   invitation_status: 'NOT_INVITED',
   created_at: '2026-07-01T00:00:00Z',
   updated_at: '2026-07-01T00:00:00Z',
+  version: 0,
 };
 
 const toPage = (rows: CastResponse[]) => ({
@@ -296,5 +297,34 @@ describe('キャスト一覧のページ送りと検索', () => {
         search: '花',
       })
     );
+  });
+});
+
+describe('キャスト草稿の削除', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    meWith(['CAST_MANAGE']);
+  });
+
+  it('行の版で削除し、412 なら一覧を取り直して新しい版で送り直せること', async () => {
+    mockedCastApi.list
+      .mockResolvedValueOnce(toPage([{ ...cast, deletable: true, version: 7 }]))
+      .mockResolvedValue(toPage([{ ...cast, deletable: true, version: 8 }]));
+    mockedCastApi.delete
+      .mockRejectedValueOnce({ response: { status: 412, data: { error: '更新されています' } } })
+      .mockResolvedValueOnce(undefined);
+    render(<CastListPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '草稿を削除' }));
+    fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
+    await waitFor(() => expect(mockedCastApi.list).toHaveBeenCalledTimes(2));
+
+    fireEvent.click(await screen.findByRole('button', { name: '草稿を削除' }));
+    fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
+    await waitFor(() => expect(mockedCastApi.delete).toHaveBeenCalledTimes(2));
+    expect(mockedCastApi.delete.mock.calls).toEqual([
+      ['cast-1', 7],
+      ['cast-1', 8],
+    ]);
   });
 });

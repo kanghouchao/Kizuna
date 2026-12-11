@@ -1,5 +1,7 @@
 package com.kizuna.cast.domain;
 
+import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import io.hypersistence.utils.hibernate.type.json.JsonBinaryType;
@@ -51,14 +53,30 @@ public class CastEnrollment extends StoreScopedEntity {
     this.castId = Objects.requireNonNull(castId);
   }
 
-  public void suspend() {
-    if (status != CastEnrollmentStatus.ENROLLED) throw new ServiceException("在籍中のキャストのみ停止できます");
-    status = CastEnrollmentStatus.SUSPENDED;
+  /** 在籍とプロフィールを一つの対象として見せるので、この版が両方の版を代表する。 */
+  public void requireVersion(long expected) {
+    if (!getVersion().equals(expected))
+      throw new PreconditionFailedException("キャストが他の操作で更新されています。最新の状態を取得してやり直してください");
   }
 
-  public void resume() {
+  /** プロフィールだけの変更でも在籍の版を進め、古い画面からの書き込みを 412 で止める。 */
+  public void noteProfileChanged() {
+    touch();
+  }
+
+  /** 停止と再開は状態の指定だけを持つ操作なので、既にその状態なら成功として何も変えない。戻り値は状態が変わったか。 */
+  public boolean suspend() {
+    if (status == CastEnrollmentStatus.SUSPENDED) return false;
+    if (status != CastEnrollmentStatus.ENROLLED) throw new ServiceException("在籍中のキャストのみ停止できます");
+    status = CastEnrollmentStatus.SUSPENDED;
+    return true;
+  }
+
+  public boolean resume() {
+    if (status == CastEnrollmentStatus.ENROLLED) return false;
     if (status != CastEnrollmentStatus.SUSPENDED) throw new ServiceException("在籍停止中のキャストのみ再開できます");
     status = CastEnrollmentStatus.ENROLLED;
+    return true;
   }
 
   public boolean isMembershipActive() {
@@ -69,8 +87,9 @@ public class CastEnrollment extends StoreScopedEntity {
     return castId == null && isMembershipActive();
   }
 
+  /** 退店は取り消せない遷移なので、繰り返しを成功にせず拒む。 */
   public void withdraw(OffsetDateTime now) {
-    if (status == CastEnrollmentStatus.WITHDRAWN) throw new ServiceException("退店済みの在籍は変更できません");
+    if (status == CastEnrollmentStatus.WITHDRAWN) throw new ConflictException("既に退店済みです");
     status = CastEnrollmentStatus.WITHDRAWN;
     endedAt = Objects.requireNonNull(now);
   }

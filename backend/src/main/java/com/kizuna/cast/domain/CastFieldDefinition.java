@@ -1,5 +1,6 @@
 package com.kizuna.cast.domain;
 
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import jakarta.persistence.Column;
@@ -35,6 +36,11 @@ public class CastFieldDefinition extends StoreScopedEntity {
 
   @Column(name = "is_public", nullable = false, updatable = false)
   private Boolean isPublic;
+
+  public void requireVersion(long expected) {
+    if (!getVersion().equals(expected))
+      throw new PreconditionFailedException("カスタムフィールド定義が他の操作で更新されています。最新の状態を取得してやり直してください");
+  }
 
   /** 部分更新コマンドを適用する。null のフィールドは変更しない。key は不変（Patch に含まれない）。 */
   public void apply(CastFieldDefinitionPatch patch) {

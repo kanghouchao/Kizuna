@@ -3,6 +3,7 @@ import { notify } from '@/shared/notify';
 import CastCreatePage from '../ui/CastCreatePage';
 import CastEditPage from '../ui/CastEditPage';
 import { castApi, castFieldDefinitionApi } from '@/entities/cast';
+import { LOAD_LATEST_LABEL } from '@/shared/ui';
 
 const mockPush = jest.fn();
 
@@ -13,6 +14,7 @@ jest.mock('@/entities/cast', () => ({
     update: jest.fn(),
     changePublication: jest.fn(),
     resume: jest.fn(),
+    suspend: jest.fn(),
     statusHistories: jest.fn(async () => ({ rows: [], page: 0, pageCount: 0, total: 0 })),
     snapshots: jest.fn(async () => ({ rows: [], page: 0, pageCount: 0, total: 0 })),
   },
@@ -59,21 +61,23 @@ describe('キャスト登録・更新の送信ペイロード', () => {
       name: '花子',
       status: 'ENROLLED',
       publication_status: 'UNPUBLISHED',
+      version: 3,
     });
     mockedFieldApi.list.mockResolvedValue([]);
     mockedCastApi.changePublication
-      .mockResolvedValueOnce({ publication_status: 'PUBLISHED' })
-      .mockResolvedValueOnce({ publication_status: 'UNPUBLISHED' });
+      .mockResolvedValueOnce({ publication_status: 'PUBLISHED', version: 4 })
+      .mockResolvedValueOnce({ publication_status: 'UNPUBLISHED', version: 5 });
     const { container } = render(<CastEditPage />);
     await screen.findByRole('button', { name: '公開する' });
     fireEvent.change(inputByName(container, 'name'), { target: { value: '未保存の源氏名' } });
     fireEvent.click(screen.getByRole('button', { name: '公開する' }));
     await screen.findByRole('button', { name: '非公開にする' });
     expect(inputByName(container, 'name').value).toBe('未保存の源氏名');
-    expect(mockedCastApi.changePublication).toHaveBeenLastCalledWith('cast-1', 'PUBLISHED');
+    expect(mockedCastApi.changePublication).toHaveBeenLastCalledWith('cast-1', 'PUBLISHED', 3);
     fireEvent.click(screen.getByRole('button', { name: '非公開にする' }));
     await screen.findByRole('button', { name: '公開する' });
-    expect(mockedCastApi.changePublication).toHaveBeenLastCalledWith('cast-1', 'UNPUBLISHED');
+    // 一度目の応答の版で送る。開いたときの版のままだと自分の切り替えに 412 で負ける
+    expect(mockedCastApi.changePublication).toHaveBeenLastCalledWith('cast-1', 'UNPUBLISHED', 4);
     expect(mockedCastApi.get).toHaveBeenCalledTimes(1);
   });
 
@@ -160,6 +164,7 @@ describe('キャスト登録・更新の送信ペイロード', () => {
       invitation_status: 'NOT_INVITED',
       created_at: '2026-07-01T00:00:00Z',
       updated_at: '2026-07-01T00:00:00Z',
+      version: 2,
     });
     mockedCastApi.update.mockResolvedValue({} as never);
     mockedFieldApi.list.mockResolvedValue([
@@ -171,6 +176,7 @@ describe('キャスト登録・更新の送信ペイロード', () => {
         is_public: false,
         created_at: '2026-07-01T00:00:00Z',
         updated_at: '2026-07-01T00:00:00Z',
+        version: 0,
       },
     ]);
 
@@ -183,6 +189,7 @@ describe('キャスト登録・更新の送信ペイロード', () => {
 
     await waitFor(() => expect(mockedCastApi.update).toHaveBeenCalledTimes(1));
     expect(mockedCastApi.update.mock.calls[0][0]).toBe('cast-1');
+    expect(mockedCastApi.update.mock.calls[0][2]).toBe(2);
     const body = mockedCastApi.update.mock.calls[0][1] as unknown as Record<string, unknown>;
     expect(body).toHaveProperty('name', '花子');
     expect(body).not.toHaveProperty('status');
@@ -201,6 +208,7 @@ describe('キャスト登録・更新の送信ペイロード', () => {
       id: 'cast-1',
       name: '花子',
       status: 'WITHDRAWN',
+      version: 0,
     });
     mockedCastApi.update.mockResolvedValue({} as never);
     mockedFieldApi.list.mockResolvedValue([]);
@@ -215,8 +223,15 @@ describe('キャスト登録・更新の送信ペイロード', () => {
   });
 
   it('再開操作は専用 API を使い、未保存の資料入力を維持する', async () => {
-    mockedCastApi.get.mockResolvedValue({ id: 'cast-1', name: '花子', status: 'SUSPENDED' });
-    mockedCastApi.resume.mockResolvedValue({ id: 'cast-1', status: 'ENROLLED' });
+    mockedCastApi.get.mockResolvedValue({
+      id: 'cast-1',
+      name: '花子',
+      status: 'SUSPENDED',
+      version: 6,
+    });
+    mockedCastApi.resume.mockResolvedValue({ id: 'cast-1', status: 'ENROLLED', version: 7 });
+    mockedCastApi.suspend.mockResolvedValue({ id: 'cast-1', status: 'SUSPENDED', version: 8 });
+    mockedCastApi.update.mockResolvedValue({} as never);
     mockedFieldApi.list.mockResolvedValue([]);
     const { container } = render(<CastEditPage />);
     await screen.findByRole('button', { name: '再開する' });
@@ -224,8 +239,71 @@ describe('キャスト登録・更新の送信ペイロード', () => {
     fireEvent.click(screen.getByRole('button', { name: '再開する' }));
     await screen.findByRole('button', { name: '停止する' });
     expect(inputByName(container, 'name').value).toBe('未保存の源氏名');
-    expect(mockedCastApi.resume).toHaveBeenCalledWith('cast-1');
+    expect(mockedCastApi.resume).toHaveBeenCalledWith('cast-1', 6);
     expect(mockedCastApi.update).not.toHaveBeenCalled();
+    // 再開の応答の版で、続く停止と保存を送る
+    fireEvent.click(screen.getByRole('button', { name: '停止する' }));
+    await screen.findByRole('button', { name: '再開する' });
+    expect(mockedCastApi.suspend).toHaveBeenCalledWith('cast-1', 7);
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+    await waitFor(() => expect(mockedCastApi.update).toHaveBeenCalledTimes(1));
+    expect(mockedCastApi.update.mock.calls[0][2]).toBe(8);
+  });
+
+  it('保存の 412 は入力を残し、保存のそばにだけ案内を出し、読み込むと最新の版で送り直せる', async () => {
+    mockedCastApi.get
+      .mockResolvedValueOnce({ id: 'cast-1', name: '花子', status: 'ENROLLED', version: 1 })
+      .mockResolvedValueOnce({
+        id: 'cast-1',
+        name: '別の人の名前',
+        status: 'ENROLLED',
+        version: 2,
+      });
+    mockedCastApi.update
+      .mockRejectedValueOnce({ response: { status: 412, data: { error: '更新されています' } } })
+      .mockResolvedValueOnce({} as never);
+    mockedFieldApi.list.mockResolvedValue([]);
+    const { container } = render(<CastEditPage />);
+    await screen.findByRole('button', { name: '保存する' });
+    fireEvent.change(inputByName(container, 'name'), { target: { value: '入力中の名前' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+
+    const banner = await screen.findByRole('alert');
+    expect(notify.warning).toHaveBeenCalledWith('更新されています');
+    expect(inputByName(container, 'name').value).toBe('入力中の名前');
+    const save = screen.getByRole('button', { name: '保存する' });
+    expect(save).toBeDisabled();
+    expect(save.compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('button', { name: '公開する' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '停止する' })).toBeDisabled();
+    expect(mockedCastApi.get).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(banner).getByRole('button', { name: LOAD_LATEST_LABEL }));
+    await waitFor(() => expect(inputByName(container, 'name')?.value).toBe('別の人の名前'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+    await waitFor(() => expect(mockedCastApi.update).toHaveBeenCalledTimes(2));
+    expect(mockedCastApi.update.mock.calls[1][2]).toBe(2);
+  });
+
+  it('在籍操作の 412 は在籍の区画にだけ案内を出すこと', async () => {
+    mockedCastApi.get.mockResolvedValue({
+      id: 'cast-1',
+      name: '花子',
+      status: 'ENROLLED',
+      version: 1,
+    });
+    mockedCastApi.suspend.mockRejectedValueOnce({ response: { status: 412 } });
+    mockedFieldApi.list.mockResolvedValue([]);
+    render(<CastEditPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '停止する' }));
+
+    const banner = await screen.findByRole('alert');
+    expect(within(screen.getByRole('region', { name: '在籍操作' })).getByRole('alert')).toBe(
+      banner
+    );
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
   });
 });
 
@@ -254,6 +332,7 @@ describe('キャスト編集の取得失敗', () => {
       invitation_status: 'NOT_INVITED',
       created_at: '2026-07-01T00:00:00Z',
       updated_at: '2026-07-01T00:00:00Z',
+      version: 0,
     });
     fireEvent.click(within(region).getByRole('button', { name: '再試行' }));
 
@@ -297,11 +376,12 @@ it('公開切替が失敗しても元の状態と入力を保持し、再試行�
     name: '花子',
     status: 'ENROLLED',
     publication_status: 'UNPUBLISHED',
+    version: 0,
   });
   mockedFieldApi.list.mockResolvedValue([]);
   mockedCastApi.changePublication
     .mockRejectedValueOnce(new Error('network'))
-    .mockResolvedValueOnce({ publication_status: 'PUBLISHED' });
+    .mockResolvedValueOnce({ publication_status: 'PUBLISHED', version: 1 });
   render(<CastEditPage />);
   fireEvent.change(await screen.findByLabelText('源氏名 *'), { target: { value: '未保存' } });
   fireEvent.click(screen.getByRole('button', { name: '公開する' }));

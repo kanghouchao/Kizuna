@@ -160,7 +160,7 @@ class CastDeleteAuditIntegrationTest {
     long snapshots = count("t_cast_enrollment_snapshots", id);
     assertThat(count("t_cast_invitations", "cast_id", id)).isEqualTo(1);
 
-    casts.delete(storeId, id, ordinaryId);
+    casts.delete(storeId, id, 0L, ordinaryId);
 
     assertThat(
             jdbc.queryForObject(
@@ -196,7 +196,7 @@ class CastDeleteAuditIntegrationTest {
     jdbc.update("insert into t_orders(cast_id) values (?)", id);
     long audits = deleteAudits();
 
-    assertThatThrownBy(() -> casts.delete(storeId, id, ordinaryId))
+    assertThatThrownBy(() -> casts.delete(storeId, id, 0L, ordinaryId))
         .isInstanceOf(ConflictException.class);
 
     assertThat(deleteAudits()).isEqualTo(audits);
@@ -215,7 +215,7 @@ class CastDeleteAuditIntegrationTest {
     jdbc.execute(
         "alter table t_audit_events add constraint ck_cast_delete_audit_test check(action <> 'CAST_ENROLLMENT_DELETED') not valid");
     try {
-      assertThatThrownBy(() -> casts.delete(storeId, id, ordinaryId))
+      assertThatThrownBy(() -> casts.delete(storeId, id, 0L, ordinaryId))
           .isInstanceOf(DataIntegrityViolationException.class);
     } finally {
       jdbc.execute("alter table t_audit_events drop constraint ck_cast_delete_audit_test");

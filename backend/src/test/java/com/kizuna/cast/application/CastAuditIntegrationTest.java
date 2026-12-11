@@ -13,6 +13,8 @@ import com.kizuna.cast.domain.CastFieldDefinitionRepository;
 import com.kizuna.cast.domain.CastProfilePatch;
 import com.kizuna.cast.domain.CastPublicationStatus;
 import com.kizuna.cast.domain.OrderReferenceCheck;
+import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
@@ -37,6 +39,7 @@ import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -164,21 +167,22 @@ class CastAuditIntegrationTest {
     String profile = profileId(id);
     assertVersions(id, 0, 0);
     var request = command(null, Map.of("private-key", "秘密の内部値"));
-    casts.update(storeId, id, request, ordinaryId);
+    casts.update(storeId, id, version(id), request, ordinaryId);
     assertVersions(id, 1, 0);
-    casts.update(storeId, id, request, ordinaryId);
-    casts.update(storeId, id, command(null, null), ordinaryId);
+    casts.update(storeId, id, version(id), request, ordinaryId);
+    casts.update(storeId, id, version(id), command(null, null), ordinaryId);
     assertVersions(id, 1, 0);
     assertThat(auditCount(id, profile)).isEqualTo(2);
     casts.update(
         storeId,
         id,
+        version(id),
         command("秘密の変更名", Map.of("private-key", "秘密の内部値", "public-key", "秘密の公開値")),
         ordinaryId);
-    assertVersions(id, 1, 1);
-    casts.changePublication(storeId, id, CastPublicationStatus.PUBLISHED, ordinaryId);
-    casts.changePublication(storeId, id, CastPublicationStatus.PUBLISHED, ordinaryId);
-    assertVersions(id, 1, 2);
+    assertVersions(id, 2, 1);
+    casts.changePublication(storeId, id, version(id), CastPublicationStatus.PUBLISHED, ordinaryId);
+    casts.changePublication(storeId, id, version(id), CastPublicationStatus.PUBLISHED, ordinaryId);
+    assertVersions(id, 3, 2);
     var events =
         jdbc.queryForList(
             "select action,before_values ->> 'enrollment_version' as old_e,after_values ->> 'enrollment_version' as new_e,before_values ->> 'profile_version' as old_p,after_values ->> 'profile_version' as new_p,after_values ->> 'redacted_fields_changed' as fields from t_audit_events where target_id=? order by id",
@@ -193,7 +197,7 @@ class CastAuditIntegrationTest {
         .containsEntry("fields", "internal_custom_fields");
     assertThat(events.get(2))
         .containsEntry("old_e", "1")
-        .containsEntry("new_e", "1")
+        .containsEntry("new_e", "2")
         .containsEntry("old_p", "0")
         .containsEntry("new_p", "1")
         .containsEntry("fields", "name,public_custom_fields");
@@ -260,7 +264,7 @@ class CastAuditIntegrationTest {
     var request = command("秘密の更新名", Map.of("private-key", "内部更新値", "public-key", "公開更新値"));
     rejectAudit("CAST_ENROLLMENT_UPDATED");
     try {
-      assertThatThrownBy(() -> casts.update(storeId, id, request, ordinaryId))
+      assertThatThrownBy(() -> casts.update(storeId, id, version(id), request, ordinaryId))
           .isInstanceOf(DataIntegrityViolationException.class);
       assertThat(storedState(id)).isEqualTo(before);
       assertThat(tableCounts()).isEqualTo(counts);
@@ -279,7 +283,8 @@ class CastAuditIntegrationTest {
     try {
       assertThatThrownBy(
               () ->
-                  casts.changePublication(storeId, id, CastPublicationStatus.PUBLISHED, ordinaryId))
+                  casts.changePublication(
+                      storeId, id, version(id), CastPublicationStatus.PUBLISHED, ordinaryId))
           .isInstanceOf(DataIntegrityViolationException.class);
       assertThat(storedState(id)).isEqualTo(before);
       assertThat(tableCounts()).isEqualTo(counts);
@@ -292,7 +297,7 @@ class CastAuditIntegrationTest {
   @ValueSource(strings = {"SUSPENDED", "RESUMED", "WITHDRAWN"})
   void lifecycleAuditFailureRestoresEnrollmentAndHistory(String action) {
     String id = create();
-    if (action.equals("RESUMED")) lifecycle.suspend(storeId, id, ordinaryId);
+    if (action.equals("RESUMED")) lifecycle.suspend(storeId, id, version(id), ordinaryId);
     var before = storedState(id);
     var counts = tableCounts();
     rejectAudit("CAST_ENROLLMENT_" + action);
@@ -315,9 +320,15 @@ class CastAuditIntegrationTest {
         status -> {
           var request =
               command("外側rollbackの秘密", Map.of("private-key", "戻す内部値", "public-key", "戻す公開値"));
-          casts.update(storeId, id, request, ordinaryId);
-          casts.changePublication(storeId, id, CastPublicationStatus.PUBLISHED, ordinaryId);
-          lifecycle.suspend(storeId, id, ordinaryId);
+          var updated = casts.update(storeId, id, version(id), request, ordinaryId);
+          var published =
+              casts.changePublication(
+                  storeId,
+                  id,
+                  updated.enrollment().getVersion(),
+                  CastPublicationStatus.PUBLISHED,
+                  ordinaryId);
+          lifecycle.suspend(storeId, id, published.version(), ordinaryId);
           status.setRollbackOnly();
         });
     assertThat(storedState(id)).isEqualTo(before);
@@ -326,9 +337,9 @@ class CastAuditIntegrationTest {
 
   private void transition(String id, String action, long actor) {
     switch (action) {
-      case "SUSPENDED" -> lifecycle.suspend(storeId, id, actor);
-      case "RESUMED" -> lifecycle.resume(storeId, id, actor);
-      case "WITHDRAWN" -> lifecycle.withdraw(storeId, id, actor);
+      case "SUSPENDED" -> lifecycle.suspend(storeId, id, version(id), actor);
+      case "RESUMED" -> lifecycle.resume(storeId, id, version(id), actor);
+      case "WITHDRAWN" -> lifecycle.withdraw(storeId, id, version(id), actor);
       default -> throw new IllegalArgumentException(action);
     }
   }
@@ -338,12 +349,12 @@ class CastAuditIntegrationTest {
     String id = create();
     String profile = profileId(id);
     var request = command("別担当で変更する秘密名", null);
-    casts.update(storeId, id, request, secondId);
-    casts.changePublication(storeId, id, CastPublicationStatus.PUBLISHED, secondId);
-    lifecycle.suspend(storeId, id, secondId);
-    lifecycle.resume(storeId, id, secondId);
-    lifecycle.withdraw(storeId, id, secondId);
-    assertVersions(id, 3, 2);
+    casts.update(storeId, id, version(id), request, secondId);
+    casts.changePublication(storeId, id, version(id), CastPublicationStatus.PUBLISHED, secondId);
+    lifecycle.suspend(storeId, id, version(id), secondId);
+    lifecycle.resume(storeId, id, version(id), secondId);
+    lifecycle.withdraw(storeId, id, version(id), secondId);
+    assertVersions(id, 5, 2);
     var actors =
         jdbc.queryForList(
             "select actor_id,actor_type,originating_store_id from t_audit_events where target_id in (?,?) order by id",
@@ -364,8 +375,8 @@ class CastAuditIntegrationTest {
     assertThat(history).hasSize(3);
     for (int i = 0; i < history.size(); i++) {
       assertThat(history.get(i))
-          .containsEntry("old", Integer.toString(i))
-          .containsEntry("new", Integer.toString(i + 1))
+          .containsEntry("old", Integer.toString(i + 2))
+          .containsEntry("new", Integer.toString(i + 3))
           .containsEntry("enrollment_id", id)
           .containsEntry("source_type", "CAST_ENROLLMENT_STATUS_HISTORY")
           .containsEntry("actor_id", secondId);
@@ -375,12 +386,13 @@ class CastAuditIntegrationTest {
         .containsExactly("SUSPENDED", "ENROLLED", "WITHDRAWN");
     assertThat(history.getLast().get("ended")).isNotNull().isNotEqualTo("");
     assertThat(lifecycle.history(storeId, id, PageRequest.of(0, 20)).getContent()).hasSize(4);
-    assertThatThrownBy(() -> lifecycle.suspend(storeId, id, secondId))
+    long withdrawn = version(id);
+    assertThatThrownBy(() -> lifecycle.suspend(storeId, id, withdrawn, secondId))
         .isInstanceOf(ServiceException.class);
-    assertThatThrownBy(() -> lifecycle.resume(storeId, id, secondId))
+    assertThatThrownBy(() -> lifecycle.resume(storeId, id, withdrawn, secondId))
         .isInstanceOf(ServiceException.class);
-    assertThatThrownBy(() -> lifecycle.withdraw(storeId, id, secondId))
-        .isInstanceOf(ServiceException.class);
+    assertThatThrownBy(() -> lifecycle.withdraw(storeId, id, withdrawn, secondId))
+        .isInstanceOf(ConflictException.class);
     assertThat(auditCount(id, profile)).isEqualTo(6);
   }
 
@@ -412,10 +424,82 @@ class CastAuditIntegrationTest {
     ready.countDown();
     if (!start.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("同時操作が開始されませんでした");
     try {
-      lifecycle.suspend(storeId, id, ordinaryId);
+      lifecycle.suspend(storeId, id, 0L, ordinaryId);
       return true;
-    } catch (ServiceException conflict) {
-      assertThat(conflict).hasMessage("在籍中のキャストのみ停止できます");
+    } catch (PreconditionFailedException stale) {
+      return false;
+    }
+  }
+
+  @Test
+  @DisplayName("プロフィールだけの変更でも在籍の版が進み、変更前の版による書き込みは 412 で止まること")
+  void profileOnlyWritesAdvanceTheEnrollmentVersionAndStaleWritesAreRejected() {
+    String id = create();
+    long seen = version(id);
+    var published =
+        casts.changePublication(storeId, id, seen, CastPublicationStatus.PUBLISHED, ordinaryId);
+    assertThat(published.version()).isEqualTo(seen + 1).isEqualTo(version(id));
+    assertThatThrownBy(() -> casts.update(storeId, id, seen, command("古い画面の名前", null), ordinaryId))
+        .isInstanceOf(PreconditionFailedException.class);
+    long current = version(id);
+    var renamed = casts.update(storeId, id, current, command("新しい名前", null), ordinaryId);
+    assertThat(renamed.enrollment().getVersion()).isEqualTo(current + 1).isEqualTo(version(id));
+    assertThatThrownBy(() -> lifecycle.suspend(storeId, id, current, ordinaryId))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(
+            () ->
+                casts.changePublication(
+                    storeId, id, current, CastPublicationStatus.UNPUBLISHED, ordinaryId))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThat(storedState(id))
+        .containsEntry("name", "新しい名前")
+        .containsEntry("status", "ENROLLED")
+        .containsEntry("publication_status", "PUBLISHED");
+  }
+
+  @Test
+  @DisplayName("同じ版を見た公開の切り替えとプロフィールの編集が重なると、後の方は 412 で止まること")
+  void concurrentProfileOnlyWritesFromTheSameVersionLetOnlyOneThrough() throws Exception {
+    String id = create();
+    long seen = version(id);
+    var ready = new CountDownLatch(2);
+    var start = new CountDownLatch(1);
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      var publication =
+          executor.submit(
+              () ->
+                  concurrently(
+                      ready,
+                      start,
+                      () ->
+                          casts.changePublication(
+                              storeId, id, seen, CastPublicationStatus.PUBLISHED, ordinaryId)));
+      var edit =
+          executor.submit(
+              () ->
+                  concurrently(
+                      ready,
+                      start,
+                      () -> casts.update(storeId, id, seen, command("同時の編集", null), ordinaryId)));
+      try {
+        assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+      } finally {
+        start.countDown();
+      }
+      assertThat(List.of(publication.get(15, TimeUnit.SECONDS), edit.get(15, TimeUnit.SECONDS)))
+          .containsExactlyInAnyOrder(true, false);
+    }
+    assertThat(version(id)).isEqualTo(seen + 1);
+  }
+
+  private static boolean concurrently(CountDownLatch ready, CountDownLatch start, Runnable write)
+      throws InterruptedException {
+    ready.countDown();
+    if (!start.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("同時操作が開始されませんでした");
+    try {
+      write.run();
+      return true;
+    } catch (PreconditionFailedException stale) {
       return false;
     }
   }
@@ -447,6 +531,10 @@ class CastAuditIntegrationTest {
 
   private void allowAudit() {
     jdbc.execute("alter table t_audit_events drop constraint ck_cast_audit_test");
+  }
+
+  private long version(String id) {
+    return jdbc.queryForObject("select version from t_cast_enrollments where id=?", Long.class, id);
   }
 
   private String profileId(String id) {

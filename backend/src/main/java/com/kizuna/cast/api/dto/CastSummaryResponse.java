@@ -32,4 +32,7 @@ public class CastSummaryResponse {
   private Integer hip;
   private Integer displayOrder;
   private CastInvitationStatus invitationStatus;
+
+  /** 在籍の版。プロフィールの版ではない。 */
+  private Long version;
 }

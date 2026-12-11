@@ -352,6 +352,20 @@ export async function createEnrolledHire(
   return (await response.json()).enrollment_id;
 }
 
+/** キャストの書き込みが If-Match に載せる在籍の版。プロフィールだけの変更でも進む。 */
+export async function castVersion(
+  request: APIRequestContext,
+  token: string,
+  id: string,
+  storeId: string = STORE1_ID,
+): Promise<number> {
+  const response = await request.get(`/api/casts/${id}`, {
+    headers: { ...STORE_HEADERS, "X-Store-ID": storeId, Authorization: `Bearer ${token}` },
+  });
+  expect(response.status(), await response.text()).toBe(200);
+  return (await response.json()).version;
+}
+
 export async function setCastPublication(
   request: APIRequestContext,
   token: string,
@@ -359,8 +373,14 @@ export async function setCastPublication(
   publicationStatus: "PUBLISHED" | "UNPUBLISHED",
   storeId: string = STORE1_ID,
 ): Promise<void> {
+  const version = await castVersion(request, token, id, storeId);
   const response = await request.patch(`/api/casts/${id}/publication`, {
-    headers: { ...STORE_HEADERS, "X-Store-ID": storeId, Authorization: `Bearer ${token}` },
+    headers: {
+      ...STORE_HEADERS,
+      "X-Store-ID": storeId,
+      Authorization: `Bearer ${token}`,
+      ...ifMatch(version),
+    },
     data: { publication_status: publicationStatus },
   });
   expect(response.status(), await response.text()).toBe(200);
@@ -378,15 +398,17 @@ export async function createCast(
 }
 
 export async function renameCast(request: APIRequestContext, token: string, id: string, name: string): Promise<void> {
+  const version = await castVersion(request, token, id);
   const response = await request.put(`/api/casts/${id}`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` }, data: { name },
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}`, ...ifMatch(version) }, data: { name },
   });
   expect(response.status(), await response.text()).toBe(200);
 }
 
 export async function resumeCast(request: APIRequestContext, token: string, id: string): Promise<void> {
+  const version = await castVersion(request, token, id);
   const response = await request.post(`/api/casts/${id}/resumption`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}`, ...ifMatch(version) },
   });
   expect(response.status(), await response.text()).toBe(200);
 }
@@ -406,11 +428,13 @@ export async function deleteCast(
   id: string,
   storeId: string = STORE1_ID,
 ): Promise<void> {
+  const version = await castVersion(request, token, id, storeId);
   const res = await request.delete(`/api/casts/${id}`, {
     headers: {
       ...STORE_HEADERS,
       "X-Store-ID": storeId,
       Authorization: `Bearer ${token}`,
+      ...ifMatch(version),
     },
   });
   if (!res.ok()) {
@@ -445,8 +469,9 @@ export async function deleteCastFieldDefinition(
   token: string,
   id: string,
 ): Promise<void> {
+  const version = await castFieldDefinitionVersion(request, token, id);
   const res = await request.delete(`/api/casts/fields/${id}`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}`, ...ifMatch(version) },
   });
   expect(res.status(), await res.text()).toBe(204);
 }
@@ -457,7 +482,22 @@ export type CastFieldDefinition = {
   label: string;
   is_public: boolean;
   display_order: number;
+  version: number;
 };
+
+/** 定義の書き込みが If-Match に載せる定義の版。単体の読み口が無いので一覧から引く。 */
+export async function castFieldDefinitionVersion(
+  request: APIRequestContext,
+  token: string,
+  id: string,
+  storeId: string = STORE1_ID,
+): Promise<number> {
+  const definition = (await listCastFieldDefinitions(request, token, storeId)).find(
+    (row) => row.id === id,
+  );
+  if (!definition) throw new Error(`cast field definition not found: ${id}`);
+  return definition.version;
+}
 
 export async function listCastFieldDefinitions(
   request: APIRequestContext,
@@ -476,16 +516,18 @@ export async function listCastFieldDefinitions(
 }
 
 export async function updateCastFieldDefinition(request: APIRequestContext, token: string, id: string, data: { label?: string; display_order?: number; is_public?: boolean }): Promise<CastFieldDefinition> {
+  const version = await castFieldDefinitionVersion(request, token, id);
   const response = await request.put(`/api/casts/fields/${id}`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` }, data,
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}`, ...ifMatch(version) }, data,
   });
   expect(response.status(), await response.text()).toBe(200);
   return response.json();
 }
 
 export async function setCastCustomFields(request: APIRequestContext, token: string, id: string, values: Record<string, string>): Promise<void> {
+  const version = await castVersion(request, token, id);
   const response = await request.put(`/api/casts/${id}`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` }, data: { custom_fields: values },
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}`, ...ifMatch(version) }, data: { custom_fields: values },
   });
   expect(response.status(), await response.text()).toBe(200);
 }
@@ -1061,11 +1103,13 @@ export async function withdrawCast(
   castId: string,
   storeId: string = STORE1_ID,
 ): Promise<void> {
+  const version = await castVersion(request, token, castId, storeId);
   const response = await request.post(`/api/casts/${castId}/withdrawal`, {
     headers: {
       ...STORE_HEADERS,
       "X-Store-ID": storeId,
       Authorization: `Bearer ${token}`,
+      ...ifMatch(version),
     },
   });
   expect(response.status(), await response.text()).toBe(200);
@@ -1077,8 +1121,14 @@ export async function suspendCast(
   castId: string,
   storeId: string = STORE1_ID,
 ): Promise<void> {
+  const version = await castVersion(request, token, castId, storeId);
   const response = await request.post(`/api/casts/${castId}/suspension`, {
-    headers: { ...STORE_HEADERS, "X-Store-ID": storeId, Authorization: `Bearer ${token}` },
+    headers: {
+      ...STORE_HEADERS,
+      "X-Store-ID": storeId,
+      Authorization: `Bearer ${token}`,
+      ...ifMatch(version),
+    },
   });
   expect(response.status()).toBe(200);
 }

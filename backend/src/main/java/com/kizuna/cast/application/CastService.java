@@ -129,6 +129,15 @@ public class CastService {
         .orElseThrow(() -> new NotFoundException("キャストが見つかりません"));
   }
 
+  private CastEnrollment requireLocked(Long storeId, String id, long version) {
+    CastEnrollment enrollment =
+        castRepository
+            .findByIdAndStoreIdForUpdate(id, storeId)
+            .orElseThrow(() -> new NotFoundException("キャストが見つかりません"));
+    enrollment.requireVersion(version);
+    return enrollment;
+  }
+
   private CastProfile requireProfile(Long storeId, String id) {
     return profileRepository
         .findByEnrollmentIdAndStoreId(id, storeId)
@@ -192,12 +201,10 @@ public class CastService {
   }
 
   @Transactional
-  public CastDetail update(Long storeId, String id, CastUpdateCommand command, long actorId) {
+  public CastDetail update(
+      Long storeId, String id, long version, CastUpdateCommand command, long actorId) {
     storeRepository.lockCastFields(storeId);
-    CastEnrollment enrollment =
-        castRepository
-            .findByIdAndStoreIdForUpdate(id, storeId)
-            .orElseThrow(() -> new NotFoundException("キャストが見つかりません"));
+    CastEnrollment enrollment = requireLocked(storeId, id, version);
     CastProfile profile = requireProfile(storeId, id);
     var before = snapshot(enrollment, profile);
     var privateBefore = privateValues(enrollment, profile);
@@ -226,6 +233,7 @@ public class CastService {
           if (!Objects.equals(privateBefore.get(key), value)) changedFields.add(key);
         });
     boolean changed = !before.equals(snapshot(enrollment, profile)) || !changedFields.isEmpty();
+    if (changed) enrollment.noteProfileChanged();
     profileRepository.flush();
     if (changed) {
       var after = new HashMap<>(snapshot(enrollment, profile));
@@ -263,13 +271,14 @@ public class CastService {
   }
 
   @Transactional
-  public CastPublicationStatus changePublication(
-      Long storeId, String id, CastPublicationStatus status, long actorId) {
-    requireEnrollment(storeId, id);
+  public CastPublication changePublication(
+      Long storeId, String id, long version, CastPublicationStatus status, long actorId) {
+    CastEnrollment enrollment = requireLocked(storeId, id, version);
     CastProfile profile = requireProfile(storeId, id);
     var before = profileSnapshot(profile);
     profile.changePublication(status);
     boolean changed = !before.equals(profileSnapshot(profile));
+    if (changed) enrollment.noteProfileChanged();
     profileRepository.flush();
     if (changed) {
       audit.record(
@@ -283,7 +292,7 @@ public class CastService {
           before,
           profileSnapshot(profile));
     }
-    return profile.getPublicationStatus();
+    return new CastPublication(profile.getPublicationStatus(), enrollment.getVersion());
   }
 
   private static Map<String, String> profileSnapshot(CastProfile profile) {
@@ -313,11 +322,8 @@ public class CastService {
 
   /** 本人未紐づけの草稿のみ削除できる。受注・実績の参照は履歴の根拠なので維持する。 */
   @Transactional
-  public void delete(Long storeId, String id, long actorId) {
-    CastEnrollment enrollment =
-        castRepository
-            .findByIdAndStoreIdForUpdate(id, storeId)
-            .orElseThrow(() -> new NotFoundException("キャストが見つかりません"));
+  public void delete(Long storeId, String id, long version, long actorId) {
+    CastEnrollment enrollment = requireLocked(storeId, id, version);
     if (!enrollment.isDeletable()) {
       throw new ConflictException("本人紐づけ済み・退店済みの在籍は削除できません");
     }

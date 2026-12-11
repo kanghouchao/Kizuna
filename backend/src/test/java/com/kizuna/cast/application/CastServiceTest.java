@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.kizuna.cast.domain.ApplicantReferenceCheck;
@@ -25,6 +27,7 @@ import com.kizuna.cast.domain.CastPublicationStatus;
 import com.kizuna.cast.domain.OrderReferenceCheck;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.store.domain.StoreRepository;
 import com.kizuna.user.application.BusinessAudit;
@@ -35,6 +38,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -45,10 +49,12 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class CastServiceTest {
   private static final Long STORE_ID = 1L;
+  private static final long VERSION = 4L;
 
   @Mock CastEnrollmentRepository enrollments;
   @Mock CastProfileRepository profiles;
@@ -80,13 +86,18 @@ class CastServiceTest {
   }
 
   private void existing() {
-    CastEnrollment enrollment = CastEnrollment.builder().build();
-    enrollment.setId("e1");
-    enrollment.setStoreId(STORE_ID);
+    CastEnrollment enrollment = enrollment(CastEnrollment.builder().build());
     when(enrollments.findByIdAndStoreIdForUpdate("e1", STORE_ID))
         .thenReturn(Optional.of(enrollment));
     when(profiles.findByEnrollmentIdAndStoreId("e1", STORE_ID))
         .thenReturn(Optional.of(CastProfile.builder().name("花").enrollmentId("e1").build()));
+  }
+
+  private static CastEnrollment enrollment(CastEnrollment enrollment) {
+    enrollment.setId("e1");
+    enrollment.setStoreId(STORE_ID);
+    ReflectionTestUtils.setField(enrollment, "version", VERSION);
+    return enrollment;
   }
 
   private static CastUpdateCommand customFields(Map<String, String> values) {
@@ -146,7 +157,7 @@ class CastServiceTest {
                 CastFieldDefinition.builder().key("memo").isPublic(false).build(),
                 CastFieldDefinition.builder().key("hobby").isPublic(true).build()));
     var values = Map.of("memo", "内部", "hobby", "読書");
-    assertThat(combined(service.update(STORE_ID, "e1", customFields(values), 1L)))
+    assertThat(combined(service.update(STORE_ID, "e1", VERSION, customFields(values), 1L)))
         .containsExactlyInAnyOrderEntriesOf(values);
     assertThat(
             enrollments.findByIdAndStoreIdForUpdate("e1", STORE_ID).orElseThrow().getCustomFields())
@@ -154,14 +165,15 @@ class CastServiceTest {
     assertThat(
             profiles.findByEnrollmentIdAndStoreId("e1", STORE_ID).orElseThrow().getCustomFields())
         .containsOnlyKeys("hobby");
-    assertThat(combined(service.update(STORE_ID, "e1", customFields(Map.of()), 1L))).isEmpty();
+    assertThat(combined(service.update(STORE_ID, "e1", VERSION, customFields(Map.of()), 1L)))
+        .isEmpty();
   }
 
   @Test
   void unknownFieldIsRejected() {
     existing();
     var command = customFields(Map.of("unknown", "値"));
-    assertThatThrownBy(() -> service.update(STORE_ID, "e1", command, 1L))
+    assertThatThrownBy(() -> service.update(STORE_ID, "e1", VERSION, command, 1L))
         .isInstanceOf(ServiceException.class);
   }
 
@@ -171,18 +183,52 @@ class CastServiceTest {
     when(definitions.findAllByStoreIdOrderByDisplayOrderAsc(STORE_ID))
         .thenReturn(List.of(CastFieldDefinition.builder().key("memo").isPublic(false).build()));
     var command = customFields(Map.of("memo", "x".repeat(501)));
-    assertThatThrownBy(() -> service.update(STORE_ID, "e1", command, 1L))
+    assertThatThrownBy(() -> service.update(STORE_ID, "e1", VERSION, command, 1L))
         .isInstanceOf(ServiceException.class);
   }
 
   @Test
   void publicationChanges() {
-    CastEnrollment enrollment = CastEnrollment.builder().build();
-    when(enrollments.findByIdAndStoreId("e1", STORE_ID)).thenReturn(Optional.of(enrollment));
-    when(profiles.findByEnrollmentIdAndStoreId("e1", STORE_ID))
-        .thenReturn(Optional.of(CastProfile.builder().name("花").enrollmentId("e1").build()));
-    assertThat(service.changePublication(STORE_ID, "e1", CastPublicationStatus.PUBLISHED, 1L))
+    existing();
+    assertThat(
+            service
+                .changePublication(STORE_ID, "e1", VERSION, CastPublicationStatus.PUBLISHED, 1L)
+                .publicationStatus())
         .isEqualTo(CastPublicationStatus.PUBLISHED);
+  }
+
+  @Test
+  @DisplayName("見た版と在籍の版が違えば、更新・公開切替・削除は中身を見る前に 412 で止まること")
+  void staleVersionIsRejectedBeforeAnyBusinessCheck() {
+    when(enrollments.findByIdAndStoreIdForUpdate("e1", STORE_ID))
+        .thenReturn(Optional.of(enrollment(CastEnrollment.builder().castId(9L).build())));
+    var unknown = customFields(Map.of("unknown", "値"));
+    assertThatThrownBy(() -> service.update(STORE_ID, "e1", VERSION - 1, unknown, 1L))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(
+            () ->
+                service.changePublication(
+                    STORE_ID, "e1", VERSION - 1, CastPublicationStatus.PUBLISHED, 1L))
+        .isInstanceOf(PreconditionFailedException.class);
+    // 本人紐づけ済みは削除の 409 だが、版の照合が先に立つ
+    assertThatThrownBy(() -> service.delete(STORE_ID, "e1", VERSION - 1, 1L))
+        .isInstanceOf(PreconditionFailedException.class);
+    verify(profiles, never()).findByEnrollmentIdAndStoreId(any(), any());
+    verifyNoInteractions(definitions, attendance, audit);
+  }
+
+  @Test
+  @DisplayName("在籍が無ければ版を見る前に 404 になること")
+  void missingEnrollmentIsNotFoundBeforeVersion() {
+    assertThatThrownBy(() -> service.update(STORE_ID, "e1", VERSION, customFields(null), 1L))
+        .isInstanceOf(NotFoundException.class);
+    assertThatThrownBy(
+            () ->
+                service.changePublication(
+                    STORE_ID, "e1", VERSION, CastPublicationStatus.PUBLISHED, 1L))
+        .isInstanceOf(NotFoundException.class);
+    assertThatThrownBy(() -> service.delete(STORE_ID, "e1", VERSION, 1L))
+        .isInstanceOf(NotFoundException.class);
   }
 
   @Test
@@ -236,15 +282,16 @@ class CastServiceTest {
   void updateReturnsReferenceAwareDeletability() {
     existing();
     when(orders.findReferencedCastIds(Set.of("e1"))).thenReturn(Set.of("e1"));
-    assertThat(service.update(STORE_ID, "e1", customFields(null), 1L).deletable()).isFalse();
+    assertThat(service.update(STORE_ID, "e1", VERSION, customFields(null), 1L).deletable())
+        .isFalse();
   }
 
   @Test
   void attendancePreventsDeletion() {
     when(enrollments.findByIdAndStoreIdForUpdate("e1", STORE_ID))
-        .thenReturn(Optional.of(CastEnrollment.builder().build()));
+        .thenReturn(Optional.of(enrollment(CastEnrollment.builder().build())));
     when(attendance.findReferencedCastIds(List.of("e1"))).thenReturn(Set.of("e1"));
-    assertThatThrownBy(() -> service.delete(STORE_ID, "e1", 1L))
+    assertThatThrownBy(() -> service.delete(STORE_ID, "e1", VERSION, 1L))
         .isInstanceOf(ConflictException.class);
   }
 }

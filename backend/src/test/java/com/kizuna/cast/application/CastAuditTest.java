@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -16,6 +17,7 @@ import com.kizuna.cast.domain.CastEnrollment;
 import com.kizuna.cast.domain.CastEnrollmentRepository;
 import com.kizuna.cast.domain.CastEnrollmentSnapshot;
 import com.kizuna.cast.domain.CastEnrollmentSnapshotRepository;
+import com.kizuna.cast.domain.CastEnrollmentStatus;
 import com.kizuna.cast.domain.CastEnrollmentStatusHistoryRepository;
 import com.kizuna.cast.domain.CastFieldDefinition;
 import com.kizuna.cast.domain.CastFieldDefinitionRepository;
@@ -42,6 +44,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -153,19 +156,19 @@ class CastAuditTest {
   @Test
   void privateOnlyEditIsAuditedButRepeatedAndEmptyInputsAreNot() {
     existing();
-    service.update(STORE_ID, "enrollment", customFields(null), 9L);
+    service.update(STORE_ID, "enrollment", 0L, customFields(null), 9L);
     assertThat(recorded).isEmpty();
     var request =
         new CastUpdateCommand(
             new CastProfilePatch("変更後の非公開名", null, null, null, null, null, null, null, null), null);
-    service.update(STORE_ID, "enrollment", request, 9L);
+    service.update(STORE_ID, "enrollment", 0L, request, 9L);
     assertThat(recorded).hasSize(1);
     var event = recorded.getFirst();
     assertThat(event.getAction()).isEqualTo("CAST_ENROLLMENT_UPDATED");
     assertThat(event.getAfterValues()).containsEntry("redacted_fields_changed", "name");
     assertThat(event.getBeforeValues().toString() + event.getAfterValues())
         .doesNotContain("非公開", "変更後");
-    service.update(STORE_ID, "enrollment", request, 9L);
+    service.update(STORE_ID, "enrollment", 0L, request, 9L);
     assertThat(recorded).hasSize(1);
   }
 
@@ -177,9 +180,9 @@ class CastAuditTest {
   @Test
   void publicationChangeOnlyAuditsTheProfileAndSameValueIsSilent() {
     existing();
-    service.changePublication(STORE_ID, "enrollment", CastPublicationStatus.UNPUBLISHED, 9L);
+    service.changePublication(STORE_ID, "enrollment", 0L, CastPublicationStatus.UNPUBLISHED, 9L);
     assertThat(recorded).isEmpty();
-    service.changePublication(STORE_ID, "enrollment", CastPublicationStatus.PUBLISHED, 9L);
+    service.changePublication(STORE_ID, "enrollment", 0L, CastPublicationStatus.PUBLISHED, 9L);
     assertThat(recorded).hasSize(1);
     var event = recorded.getFirst();
     assertThat(event.getAction()).isEqualTo("CAST_PROFILE_PUBLICATION_CHANGED");
@@ -191,16 +194,16 @@ class CastAuditTest {
     assertThat(event.getAfterValues())
         .containsEntry("publication_status", "PUBLISHED")
         .containsOnlyKeys("enrollment_id", "version", "publication_status");
-    service.changePublication(STORE_ID, "enrollment", CastPublicationStatus.PUBLISHED, 9L);
+    service.changePublication(STORE_ID, "enrollment", 0L, CastPublicationStatus.PUBLISHED, 9L);
     assertThat(recorded).hasSize(1);
   }
 
   @Test
   void lifecycleAuditsOnlyEnrollmentAndReferencesEachExistingHistory() {
     existing();
-    lifecycle.suspend(STORE_ID, "enrollment", 9L);
-    lifecycle.resume(STORE_ID, "enrollment", 9L);
-    lifecycle.withdraw(STORE_ID, "enrollment", 9L);
+    lifecycle.suspend(STORE_ID, "enrollment", 0L, 9L);
+    lifecycle.resume(STORE_ID, "enrollment", 0L, 9L);
+    lifecycle.withdraw(STORE_ID, "enrollment", 0L, 9L);
     assertThat(recorded)
         .extracting(AuditEvent::getAction)
         .containsExactly(
@@ -220,8 +223,8 @@ class CastAuditTest {
     assertThat(recorded.get(1).getAfterValues()).containsEntry("status", "ENROLLED");
     assertThat(recorded.get(2).getAfterValues()).containsEntry("status", "WITHDRAWN");
     assertThat(recorded.get(2).getAfterValues().get("ended_at")).isNotBlank();
-    assertThatThrownBy(() -> lifecycle.withdraw(STORE_ID, "enrollment", 9L))
-        .isInstanceOf(ServiceException.class);
+    assertThatThrownBy(() -> lifecycle.withdraw(STORE_ID, "enrollment", 0L, 9L))
+        .isInstanceOf(ConflictException.class);
     assertThat(recorded).hasSize(3);
     assertThat(
             profiles
@@ -240,7 +243,7 @@ class CastAuditTest {
                 CastFieldDefinition.builder().key("private-key").isPublic(false).build(),
                 CastFieldDefinition.builder().key("public-key").isPublic(true).build()));
     var request = customFields(Map.of("private-key", "秘密の内部値", "public-key", "秘密の公開値"));
-    service.update(STORE_ID, "enrollment", request, 9L);
+    service.update(STORE_ID, "enrollment", 0L, request, 9L);
     assertThat(recorded).hasSize(1);
     assertThat(recorded.getFirst().getAfterValues())
         .containsEntry("redacted_fields_changed", "internal_custom_fields,public_custom_fields");
@@ -257,9 +260,9 @@ class CastAuditTest {
             "redacted_fields_changed");
     assertThat(recorded.getFirst().getAfterValues().toString())
         .doesNotContain("private-key", "public-key", "秘密");
-    service.update(STORE_ID, "enrollment", request, 9L);
+    service.update(STORE_ID, "enrollment", 0L, request, 9L);
     assertThat(recorded).hasSize(1);
-    service.update(STORE_ID, "enrollment", customFields(Map.of()), 9L);
+    service.update(STORE_ID, "enrollment", 0L, customFields(Map.of()), 9L);
     assertThat(recorded).hasSize(2);
     assertThat(recorded.getLast().getAfterValues())
         .containsEntry("redacted_fields_changed", "internal_custom_fields,public_custom_fields");
@@ -278,18 +281,24 @@ class CastAuditTest {
   }
 
   @Test
-  void sinkMetadataComesFromArgumentsAndRefusedTransitionAddsNothing() {
+  @DisplayName("既に停止中・在籍中への停止・再開は履歴も監査も残さず、拒んだ更新も何も残さないこと")
+  void sinkMetadataComesFromArgumentsAndRepeatedOrRefusedWritesAddNothing() {
     existing();
-    lifecycle.suspend(STORE_ID, "enrollment", 9L);
+    lifecycle.suspend(STORE_ID, "enrollment", 0L, 9L);
     assertThat(recorded).hasSize(1);
     assertThat(recorded.getFirst().getActorId()).isEqualTo(9L);
     assertThat(recorded.getFirst().getOriginatingStoreId()).isEqualTo(1L);
-    assertThatThrownBy(() -> lifecycle.suspend(STORE_ID, "enrollment", 9L))
-        .isInstanceOf(ServiceException.class);
+    assertThat(lifecycle.suspend(STORE_ID, "enrollment", 0L, 9L).getStatus())
+        .isEqualTo(CastEnrollmentStatus.SUSPENDED);
+    lifecycle.resume(STORE_ID, "enrollment", 0L, 9L);
+    assertThat(lifecycle.resume(STORE_ID, "enrollment", 0L, 9L).getStatus())
+        .isEqualTo(CastEnrollmentStatus.ENROLLED);
+    assertThat(recorded).hasSize(2);
+    verify(histories, times(2)).save(any());
     var request = customFields(Map.of("unknown-private-key", "秘密"));
-    assertThatThrownBy(() -> service.update(STORE_ID, "enrollment", request, 9L))
+    assertThatThrownBy(() -> service.update(STORE_ID, "enrollment", 0L, request, 9L))
         .isInstanceOf(ServiceException.class);
-    assertThat(recorded).hasSize(1);
+    assertThat(recorded).hasSize(2);
   }
 
   @Test
@@ -297,7 +306,7 @@ class CastAuditTest {
     existing();
     when(enrollments.countCascade("enrollment", STORE_ID))
         .thenReturn(new CastCascadeCounts(3, 2, 1));
-    service.delete(STORE_ID, "enrollment", 9L);
+    service.delete(STORE_ID, "enrollment", 0L, 9L);
     verify(enrollments).delete(any());
     assertThat(recorded).hasSize(1);
     var event = recorded.getFirst();
@@ -331,13 +340,13 @@ class CastAuditTest {
     when(enrollments.countCascade("enrollment", STORE_ID))
         .thenReturn(new CastCascadeCounts(0, 0, 0));
     doThrow(new DataIntegrityViolationException("fk")).when(enrollments).flush();
-    assertThatThrownBy(() -> service.delete(STORE_ID, "enrollment", 9L))
+    assertThatThrownBy(() -> service.delete(STORE_ID, "enrollment", 0L, 9L))
         .isInstanceOf(RuntimeException.class);
     assertThat(recorded).isEmpty();
     var linked = persisted(CastEnrollment.builder().castId(5L).build(), "linked");
     when(enrollments.findByIdAndStoreIdForUpdate("linked", STORE_ID))
         .thenReturn(Optional.of(linked));
-    assertThatThrownBy(() -> service.delete(STORE_ID, "linked", 9L))
+    assertThatThrownBy(() -> service.delete(STORE_ID, "linked", 0L, 9L))
         .isInstanceOf(ConflictException.class);
     assertThat(recorded).isEmpty();
   }

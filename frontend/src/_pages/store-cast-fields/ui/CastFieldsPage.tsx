@@ -29,9 +29,11 @@ export default function CastFieldsPage() {
   } = useManagedList<CastFieldDefinitionResponse>(() => castFieldDefinitionApi.list());
   const [createOpen, setCreateOpen] = useState(false);
   const [editingOpen, setEditingOpen] = useState(false);
+  // 開いた時点の写し。版は送信時に一覧の今の行から引くので、競合後に取り直した版で送り直せる
   const [editing, setEditing] = useState<CastFieldDefinitionResponse | null>(null);
+  const editingNow = editing && definitions.find(row => row.id === editing.id);
   const deletion = useDeleteAction<CastFieldDefinitionResponse>({
-    remove: definition => castFieldDefinitionApi.delete(definition.id),
+    remove: definition => castFieldDefinitionApi.delete(definition.id, definition.version),
     successMessage: 'フィールドを削除しました',
     errorMessage: 'フィールドの削除に失敗しました',
     reload: refetch,
@@ -124,8 +126,9 @@ export default function CastFieldsPage() {
       <CastFieldEditModal
         open={editingOpen}
         definition={editing}
+        version={editingNow?.version}
         onClose={() => setEditingOpen(false)}
-        onUpdated={refetch}
+        onReload={refetch}
       />
       <ConfirmDialog
         open={deletion.open}

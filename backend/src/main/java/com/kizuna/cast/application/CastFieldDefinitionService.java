@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -88,12 +89,8 @@ public class CastFieldDefinitionService {
 
   @Transactional
   public CastFieldDefinition update(
-      Long storeId, String id, CastFieldDefinitionPatch patch, long actorId) {
-    storeRepository.lockCastFields(storeId);
-    CastFieldDefinition definition =
-        repository
-            .findByIdAndStoreId(id, storeId)
-            .orElseThrow(() -> new NotFoundException("カスタムフィールド定義が見つかりません"));
+      Long storeId, String id, long version, CastFieldDefinitionPatch patch, long actorId) {
+    CastFieldDefinition definition = requireLocked(storeId, id, version);
     var before = snapshot(definition);
     String previousLabel = definition.getLabel();
     definition.apply(patch);
@@ -118,16 +115,13 @@ public class CastFieldDefinitionService {
   }
 
   @Transactional
-  public void delete(Long storeId, String id, long actorId) {
-    storeRepository.lockCastFields(storeId);
-    CastFieldDefinition definition =
-        repository
-            .findByIdAndStoreId(id, storeId)
-            .orElseThrow(() -> new NotFoundException("カスタムフィールド定義が見つかりません"));
+  public void delete(Long storeId, String id, long version, long actorId) {
+    CastFieldDefinition definition = requireLocked(storeId, id, version);
     var before = snapshot(definition);
     String key = definition.getKey();
+    var lockedEnrollments = enrollmentRepository.findAllByStoreIdForUpdate(storeId);
     var affectedEnrollments =
-        enrollmentRepository.findAllByStoreIdForUpdate(storeId).stream()
+        lockedEnrollments.stream()
             .filter(enrollment -> enrollment.getCustomFields().containsKey(key))
             .toList();
     var enrollmentBefore = new HashMap<String, Map<String, String>>();
@@ -144,6 +138,11 @@ public class CastFieldDefinitionService {
           profileBefore.put(profile.getId(), snapshot(profile));
           profile.removeCustomField(key);
         });
+    var profileOwners =
+        affectedProfiles.stream().map(CastProfile::getEnrollmentId).collect(Collectors.toSet());
+    lockedEnrollments.stream()
+        .filter(enrollment -> profileOwners.contains(enrollment.getId()))
+        .forEach(CastEnrollment::noteProfileChanged);
     repository.delete(definition);
     repository.flush();
     audit.record(
@@ -187,6 +186,16 @@ public class CastFieldDefinitionService {
           profileBefore.get(profile.getId()),
           after);
     }
+  }
+
+  private CastFieldDefinition requireLocked(Long storeId, String id, long version) {
+    storeRepository.lockCastFields(storeId);
+    CastFieldDefinition definition =
+        repository
+            .findByIdAndStoreId(id, storeId)
+            .orElseThrow(() -> new NotFoundException("カスタムフィールド定義が見つかりません"));
+    definition.requireVersion(version);
+    return definition;
   }
 
   private static Map<String, String> snapshot(CastEnrollment enrollment) {

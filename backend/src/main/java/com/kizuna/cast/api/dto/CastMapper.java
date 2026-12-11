@@ -23,6 +23,7 @@ public interface CastMapper {
   @Mapping(target = "endedAt", source = "enrollment.endedAt")
   @Mapping(target = "createdAt", source = "enrollment.createdAt")
   @Mapping(target = "updatedAt", source = "enrollment.updatedAt")
+  @Mapping(target = "version", source = "enrollment.version")
   @Mapping(
       target = "customFields",
       expression = "java(combine(detail.enrollment(), detail.profile()))")
@@ -32,6 +33,7 @@ public interface CastMapper {
   @Mapping(target = "id", source = "enrollment.id")
   @Mapping(target = "status", source = "enrollment.status")
   @Mapping(target = "startedOn", source = "enrollment.startedOn")
+  @Mapping(target = "version", source = "enrollment.version")
   CastSummaryResponse toSummaryResponse(CastDetail detail);
 
   CastCreateCommand toCommand(CastCreateRequest request);

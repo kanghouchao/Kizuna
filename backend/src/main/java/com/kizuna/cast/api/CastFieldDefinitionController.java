@@ -6,6 +6,7 @@ import com.kizuna.cast.api.dto.CastFieldDefinitionResponse;
 import com.kizuna.cast.api.dto.CastFieldDefinitionUpdateRequest;
 import com.kizuna.cast.application.CastFieldDefinitionService;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.validation.Valid;
 import java.security.Principal;
@@ -57,18 +58,23 @@ public class CastFieldDefinitionController {
   public ResponseEntity<CastFieldDefinitionResponse> update(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody CastFieldDefinitionUpdateRequest request,
       Principal principal) {
     return ResponseEntity.ok(
         mapper.toResponse(
-            service.update(storeId, id, mapper.toPatch(request), JwtClaims.userIdOf(principal))));
+            service.update(
+                storeId, id, version, mapper.toPatch(request), JwtClaims.userIdOf(principal))));
   }
 
   @DeleteMapping("/{id}")
   @PreAuthorize("hasAuthority('PERM_CAST_FIELD_DEF_MANAGE')")
   public ResponseEntity<Void> delete(
-      @CurrentStore Long storeId, @PathVariable String id, Principal principal) {
-    service.delete(storeId, id, JwtClaims.userIdOf(principal));
+      @CurrentStore Long storeId,
+      @PathVariable String id,
+      @IfMatchVersion long version,
+      Principal principal) {
+    service.delete(storeId, id, version, JwtClaims.userIdOf(principal));
     return ResponseEntity.noContent().build();
   }
 }

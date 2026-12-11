@@ -8,6 +8,7 @@ jest.mock('@/shared/api/client', () => ({
     get: jest.fn(async (_url: string) => ({ data: { ok: true, url: _url } })),
     post: jest.fn(async (url: string) => ({ data: { ok: true, url } })),
     put: jest.fn(async (url: string) => ({ data: { ok: true, url } })),
+    patch: jest.fn(async (url: string) => ({ data: { ok: true, url } })),
     delete: jest.fn(async () => ({ data: undefined })),
   },
 }));
@@ -45,11 +46,27 @@ describe('castApi', () => {
       url: '/casts',
     });
   });
-  it('update は /casts/:id を PUT する', async () => {
-    expect(await castApi.update('c1', {})).toEqual({ ok: true, url: '/casts/c1' });
+  it('update は /casts/:id を在籍の版の If-Match 付きで PUT する', async () => {
+    expect(await castApi.update('c1', { name: '花' }, 3)).toEqual({ ok: true, url: '/casts/c1' });
+    expect(apiClient.put).toHaveBeenLastCalledWith(
+      '/casts/c1',
+      { name: '花' },
+      { headers: { 'If-Match': '"3"' } }
+    );
   });
-  it('delete は /casts/:id を DELETE する', async () => {
-    await expect(castApi.delete('c1')).resolves.toBeUndefined();
+  it('delete は /casts/:id を在籍の版の If-Match 付きで DELETE する', async () => {
+    await expect(castApi.delete('c1', 4)).resolves.toBeUndefined();
+    expect(apiClient.delete).toHaveBeenLastCalledWith('/casts/c1', {
+      headers: { 'If-Match': '"4"' },
+    });
+  });
+  it('changePublication は公開状態を本文に、在籍の版を If-Match に載せて PATCH する', async () => {
+    await castApi.changePublication('c1', 'PUBLISHED', 5);
+    expect(apiClient.patch).toHaveBeenLastCalledWith(
+      '/casts/c1/publication',
+      { publication_status: 'PUBLISHED' },
+      { headers: { 'If-Match': '"5"' } }
+    );
   });
   it('listPublic は /casts/public を GET する', async () => {
     expect(await castApi.listPublic()).toEqual({ ok: true, url: '/casts/public' });
@@ -75,14 +92,22 @@ describe('castFieldDefinitionApi', () => {
       url: '/casts/fields',
     });
   });
-  it('update は /casts/fields/:id を PUT する', async () => {
-    expect(await castFieldDefinitionApi.update('f1', {})).toEqual({
+  it('update は /casts/fields/:id を定義の版の If-Match 付きで PUT する', async () => {
+    expect(await castFieldDefinitionApi.update('f1', { label: '血液型' }, 2)).toEqual({
       ok: true,
       url: '/casts/fields/f1',
     });
+    expect(apiClient.put).toHaveBeenLastCalledWith(
+      '/casts/fields/f1',
+      { label: '血液型' },
+      { headers: { 'If-Match': '"2"' } }
+    );
   });
-  it('delete は /casts/fields/:id を DELETE する', async () => {
-    await expect(castFieldDefinitionApi.delete('f1')).resolves.toBeUndefined();
+  it('delete は /casts/fields/:id を定義の版の If-Match 付きで DELETE する', async () => {
+    await expect(castFieldDefinitionApi.delete('f1', 6)).resolves.toBeUndefined();
+    expect(apiClient.delete).toHaveBeenLastCalledWith('/casts/fields/f1', {
+      headers: { 'If-Match': '"6"' },
+    });
   });
 });
 
@@ -94,15 +119,19 @@ describe('castFieldDefinitionApi', () => {
 describe('識別子を欠いた castApi / castFieldDefinitionApi', () => {
   const calls: [string, () => Promise<unknown>, string][] = [
     ['castApi.get', () => castApi.get(undefined), 'キャスト'],
-    ['castApi.update', () => castApi.update(undefined, {}), 'キャスト'],
-    ['castApi.delete', () => castApi.delete(undefined), 'キャスト'],
+    ['castApi.update', () => castApi.update(undefined, {}, 0), 'キャスト'],
+    ['castApi.delete', () => castApi.delete(undefined, 0), 'キャスト'],
     ['castApi.issueInvitation', () => castApi.issueInvitation(undefined), 'キャスト'],
     [
       'castFieldDefinitionApi.update',
-      () => castFieldDefinitionApi.update(undefined, { label: 'x', display_order: 1 }),
+      () => castFieldDefinitionApi.update(undefined, { label: 'x', display_order: 1 }, 0),
       'フィールド',
     ],
-    ['castFieldDefinitionApi.delete', () => castFieldDefinitionApi.delete(undefined), 'フィールド'],
+    [
+      'castFieldDefinitionApi.delete',
+      () => castFieldDefinitionApi.delete(undefined, 0),
+      'フィールド',
+    ],
   ];
 
   it.each(calls)('%s は要求を出さず、名乗る失敗を投げる', async (_name, call, label) => {
@@ -121,9 +150,11 @@ it.each([
   ['suspend', 'suspension'],
   ['resume', 'resumption'],
   ['withdraw', 'withdrawal'],
-] as const)('%s は専用状態操作を POST する', async (method, path) => {
-  await castApi[method]('c1');
-  expect(apiClient.post).toHaveBeenLastCalledWith(`/casts/c1/${path}`);
+] as const)('%s は在籍の版の If-Match 付きで専用状態操作を POST する', async (method, path) => {
+  await castApi[method]('c1', 7);
+  expect(apiClient.post).toHaveBeenLastCalledWith(`/casts/c1/${path}`, undefined, {
+    headers: { 'If-Match': '"7"' },
+  });
 });
 
 it.each([

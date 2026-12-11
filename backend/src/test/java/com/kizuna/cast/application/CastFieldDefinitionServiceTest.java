@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.kizuna.cast.domain.CastEnrollmentRepository;
@@ -15,10 +16,12 @@ import com.kizuna.cast.domain.CastFieldDefinitionRepository;
 import com.kizuna.cast.domain.CastProfileRepository;
 import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.store.domain.StoreRepository;
 import com.kizuna.user.application.BusinessAudit;
 import java.util.Optional;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -26,6 +29,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class CastFieldDefinitionServiceTest {
@@ -140,10 +144,11 @@ class CastFieldDefinitionServiceTest {
             .displayOrder(1)
             .isPublic(false)
             .build();
+    ReflectionTestUtils.setField(existing, "version", 2L);
     when(repository.findByIdAndStoreId("d1", STORE_ID)).thenReturn(Optional.of(existing));
     when(repository.save(any())).thenAnswer(i -> i.getArgument(0));
 
-    service.update(STORE_ID, "d1", new CastFieldDefinitionPatch("血液型（更新）", null, null), 9L);
+    service.update(STORE_ID, "d1", 2L, new CastFieldDefinitionPatch("血液型（更新）", null, null), 9L);
 
     assertThat(existing.getLabel()).isEqualTo("血液型（更新）");
     // null フィールドは変更なし
@@ -159,7 +164,7 @@ class CastFieldDefinitionServiceTest {
     assertThatThrownBy(
             () ->
                 service.update(
-                    STORE_ID, "missing", new CastFieldDefinitionPatch(null, null, null), 9L))
+                    STORE_ID, "missing", 0L, new CastFieldDefinitionPatch(null, null, null), 9L))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("見つかりません");
   }
@@ -167,9 +172,10 @@ class CastFieldDefinitionServiceTest {
   @Test
   void delete_hardDeletesById() {
     CastFieldDefinition definition = CastFieldDefinition.builder().key("memo").build();
+    ReflectionTestUtils.setField(definition, "version", 0L);
     when(repository.findByIdAndStoreId("d1", STORE_ID)).thenReturn(Optional.of(definition));
 
-    service.delete(STORE_ID, "d1", 9L);
+    service.delete(STORE_ID, "d1", 0L, 9L);
 
     verify(repository).delete(definition);
   }
@@ -178,10 +184,30 @@ class CastFieldDefinitionServiceTest {
   void delete_throwsWhenNotFound() {
     when(repository.findByIdAndStoreId("missing", STORE_ID)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.delete(STORE_ID, "missing", 9L))
+    assertThatThrownBy(() -> service.delete(STORE_ID, "missing", 0L, 9L))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("見つかりません");
 
     verify(repository, never()).delete(any());
+  }
+
+  @Test
+  @DisplayName("定義の版が見た版と違えば、公開区分の変更の拒否より先に 412 になり、削除もしないこと")
+  void staleVersionIsRejectedBeforeBusinessChecks() {
+    CastFieldDefinition definition =
+        CastFieldDefinition.builder().key("memo").label("メモ").isPublic(false).build();
+    ReflectionTestUtils.setField(definition, "version", 3L);
+    when(repository.findByIdAndStoreId("d1", STORE_ID)).thenReturn(Optional.of(definition));
+
+    assertThatThrownBy(
+            () ->
+                service.update(
+                    STORE_ID, "d1", 2L, new CastFieldDefinitionPatch(null, null, true), 9L))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(() -> service.delete(STORE_ID, "d1", 2L, 9L))
+        .isInstanceOf(PreconditionFailedException.class);
+
+    verify(repository, never()).delete(any());
+    verifyNoInteractions(enrollmentRepository, profileRepository, audit);
   }
 }

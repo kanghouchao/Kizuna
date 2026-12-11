@@ -28,6 +28,7 @@ const definitions = [
     label: '血液型',
     display_order: 1,
     is_public: true,
+    version: 3,
   },
   {
     id: 'def-2',
@@ -35,6 +36,7 @@ const definitions = [
     label: '趣味',
     display_order: 2,
     is_public: false,
+    version: 4,
   },
 ] as CastFieldDefinitionResponse[];
 
@@ -76,9 +78,30 @@ describe('カスタムフィールド定義の管理ページ', () => {
     fireEvent.click(screen.getAllByRole('button', { name: '削除' })[1]);
     fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
 
-    await waitFor(() => expect(mockedApi.delete).toHaveBeenCalledWith('def-2'));
+    await waitFor(() => expect(mockedApi.delete).toHaveBeenCalledWith('def-2', 4));
     await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(2));
     expect(mockedNotify.success).toHaveBeenCalledWith('フィールドを削除しました');
+  });
+
+  it('削除の 412 は一覧を取り直し、取り直した行の版で送り直せること', async () => {
+    mockedApi.delete
+      .mockRejectedValueOnce({ response: { status: 412, data: { error: '更新されています' } } })
+      .mockResolvedValueOnce(undefined);
+    render(<CastFieldsPage />);
+    await screen.findByText('hobby');
+    mockedApi.list.mockResolvedValue([definitions[0], { ...definitions[1], version: 9 }]);
+
+    fireEvent.click(screen.getAllByRole('button', { name: '削除' })[1]);
+    fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
+    await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(2));
+
+    fireEvent.click(screen.getAllByRole('button', { name: '削除' })[1]);
+    fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
+    await waitFor(() => expect(mockedApi.delete).toHaveBeenCalledTimes(2));
+    expect(mockedApi.delete.mock.calls).toEqual([
+      ['def-2', 4],
+      ['def-2', 9],
+    ]);
   });
 
   it('識別子を欠いた失敗は、汎用文言に潰さずそのまま名乗ること', async () => {
@@ -119,6 +142,28 @@ describe('カスタムフィールド定義の管理ページ', () => {
 
     expect(await screen.findByText('フィールドを編集')).toBeInTheDocument();
     expect(screen.getByLabelText('label')).toHaveValue('趣味');
+  });
+
+  it('編集の 412 は入力を残して一覧を取り直し、取り直した行の版で送り直すこと', async () => {
+    mockedApi.update
+      .mockRejectedValueOnce({ response: { status: 412, data: { error: '更新されています' } } })
+      .mockResolvedValueOnce({} as never);
+    render(<CastFieldsPage />);
+    await screen.findByText('hobby');
+    mockedApi.list.mockResolvedValue([definitions[0], { ...definitions[1], version: 9 }]);
+
+    fireEvent.click(screen.getAllByRole('button', { name: '編集' })[1]);
+    fireEvent.change(await screen.findByLabelText('label'), { target: { value: '休日の趣味' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+
+    await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(2));
+    expect(mockedNotify.warning).toHaveBeenCalledWith('更新されています');
+    expect(screen.getByLabelText('label')).toHaveValue('休日の趣味');
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存する' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+
+    await waitFor(() => expect(mockedApi.update).toHaveBeenCalledTimes(2));
+    expect(mockedApi.update.mock.calls.map(call => call[2])).toEqual([4, 9]);
   });
 
   it('行そのものをクリックしても編集モーダルは開かないこと', async () => {

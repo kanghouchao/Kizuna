@@ -9,6 +9,8 @@ import {
   createStaffFixture,
   authorizedStoreIds,
   createUnpublishedCast,
+  castVersion,
+  ifMatch,
   renameCast,
   setCastPublication,
   suspendCast,
@@ -166,10 +168,11 @@ When(
         { path: `/api/casts/${id}/withdrawal`, method: "POST" },
       ];
       for (const mutation of mutations) {
+        // 版の欠落（428）は権限の判定より先に答えるので、形の正しい版を付けて権限だけを試す
         const denied = await request.fetch(mutation.path, {
           method: mutation.method,
           data: mutation.data,
-          headers: headers(limited),
+          headers: { ...headers(limited), ...ifMatch(0) },
         });
         expect(denied.status(), await denied.text()).toBe(403);
       }
@@ -177,31 +180,32 @@ When(
         const hidden = await request.fetch(mutation.path, {
           method: mutation.method,
           data: mutation.data,
-          headers: headers(token, otherStore),
+          headers: { ...headers(token, otherStore), ...ifMatch(0) },
         });
         expect(hidden.status(), await hidden.text()).toBe(404);
       }
       await renameCast(request, token, id, `${secret}-更新`);
       await setCastPublication(request, token, id, "PUBLISHED");
       await setCastPublication(request, token, id, "PUBLISHED");
+      // 停止・再開は状態だけを指す操作なので、既にその状態なら何も変えずに 200。退店は取り消せないので繰り返しを 409 で拒む
       await suspendCast(request, token, id);
       const repeatedSuspend = await request.post(
         `/api/casts/${id}/suspension`,
-        { headers: headers(token) },
+        { headers: { ...headers(token), ...ifMatch(await castVersion(request, token, id)) } },
       );
-      expect(repeatedSuspend.status()).toBe(400);
+      expect(repeatedSuspend.status()).toBe(200);
       await resumeCast(request, token, id);
       const repeatedResume = await request.post(
         `/api/casts/${id}/resumption`,
-        { headers: headers(token) },
+        { headers: { ...headers(token), ...ifMatch(await castVersion(request, token, id)) } },
       );
-      expect(repeatedResume.status()).toBe(400);
+      expect(repeatedResume.status()).toBe(200);
       await withdrawCast(request, token, id);
       const repeatedWithdrawal = await request.post(
         `/api/casts/${id}/withdrawal`,
-        { headers: headers(token) },
+        { headers: { ...headers(token), ...ifMatch(await castVersion(request, token, id)) } },
       );
-      expect(repeatedWithdrawal.status()).toBe(400);
+      expect(repeatedWithdrawal.status()).toBe(409);
       const histories = (await castStatusHistory(request, token, id)).content;
       expect(histories).toHaveLength(4);
       expect(histories.every((row) => row.actor_id === actorId)).toBe(true);
@@ -263,7 +267,8 @@ Then(
           expect(before.profile_id).toBe(profileId);
           expect(after.profile_id).toBe(profileId);
           expect(before.enrollment_version).toBe("0");
-          expect(after.enrollment_version).toBe("0");
+          // プロフィールだけの変更でも、画面が持つ在籍の版を進める
+          expect(after.enrollment_version).toBe("1");
           expect(before.profile_version).toBe("0");
           expect(after.profile_version).toBe("1");
           expect(after.redacted_fields_changed).toBe("name");
@@ -285,8 +290,9 @@ Then(
           );
           expect(history).toBeDefined();
           expect(history!.new_status).toBe(after.status);
-          expect(before.version).toBe(String(index - 3));
-          expect(after.version).toBe(String(index - 2));
+          // 名前の変更と公開の切り替えで在籍の版は 2 まで進んでいる
+          expect(before.version).toBe(String(index - 1));
+          expect(after.version).toBe(String(index));
           expect(before.status).toBe(index === 4 ? "SUSPENDED" : "ENROLLED");
           expect(after.status).toBe(
             index === 3 ? "SUSPENDED" : index === 4 ? "ENROLLED" : "WITHDRAWN",

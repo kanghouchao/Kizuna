@@ -18,4 +18,5 @@ public class CastFieldDefinitionResponse {
   private Boolean isPublic;
   private OffsetDateTime createdAt;
   private OffsetDateTime updatedAt;
+  private Long version;
 }
