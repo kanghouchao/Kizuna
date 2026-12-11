@@ -275,7 +275,7 @@ export default function StaffPage() {
                               variant="ghost"
                               size="sm"
                               className="text-primary-strong"
-                              disabled={resumption.busy}
+                              disabled={resumption.busy || resumption.conflict}
                               onClick={() => void resume(member)}
                             >
                               再開

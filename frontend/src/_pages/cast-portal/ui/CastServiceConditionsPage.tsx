@@ -142,7 +142,7 @@ function Conditions({ storeId, storeName }: { storeId: string; storeName: string
       }
     );
     if (outcome === 'refused') return;
-    // 409 でもシートは閉じる。シートは表示時の条件を復唱しており、開いたままでは古い条件に同意させる
+    // 競合でもシートは閉じる。シートは表示時の条件を復唱しており、開いたままでは古い条件に同意させる
     setSheetOpen(false);
     if (outcome === 'success') await reload();
     else if (outcome === 'notFound')

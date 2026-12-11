@@ -178,7 +178,7 @@ export default function ServiceIdentitiesPage() {
                       variant="ghost"
                       size="sm"
                       className="text-primary-strong"
-                      disabled={resumption.busy}
+                      disabled={resumption.busy || resumption.conflict}
                       onClick={() => void resume(identity)}
                     >
                       再開
