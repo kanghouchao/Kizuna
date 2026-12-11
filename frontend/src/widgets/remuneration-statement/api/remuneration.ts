@@ -1,5 +1,5 @@
 import type { AxiosRequestConfig } from 'axios';
-import { apiClient, type Page } from '@/shared/api';
+import { apiClient, ifMatch, type Page } from '@/shared/api';
 import type {
   StatementScope,
   Statement,
@@ -14,6 +14,11 @@ import type {
 } from '../model/types';
 const guaranteeBase = '/remuneration-guarantees';
 const bonusBase = '/bonus-awards';
+// 操作の店舗を名指した設定に、URL が指す資源の版を If-Match として重ねる。
+const versioned = (version: number, config?: AxiosRequestConfig): AxiosRequestConfig => ({
+  ...config,
+  headers: { ...config?.headers, ...ifMatch(version).headers },
+});
 export const remunerationApi = {
   async statement(
     scope: StatementScope,
@@ -55,31 +60,53 @@ export const remunerationApi = {
       })
     ).data;
   },
-  async createGuarantee(personId: number, body: GuaranteeInput, config?: AxiosRequestConfig) {
-    await apiClient.post(guaranteeBase, { ...body, person_id: personId }, config);
+  /** timelineVersion は一覧が返す本人の時間線の版。 */
+  async createGuarantee(
+    personId: number,
+    timelineVersion: number,
+    body: GuaranteeInput,
+    config?: AxiosRequestConfig
+  ) {
+    await apiClient.post(
+      `/cast-persons/${personId}/remuneration-guarantees`,
+      body,
+      versioned(timelineVersion, config)
+    );
   },
   async correctGuarantee(
     id: string,
+    version: number,
     body: GuaranteeInput & { correction_reason: string },
     config?: AxiosRequestConfig
   ) {
-    await apiClient.post(`${guaranteeBase}/${id}/corrections`, body, config);
+    await apiClient.post(`${guaranteeBase}/${id}/corrections`, body, versioned(version, config));
   },
-  async cancelGuarantee(id: string, body: CancellationInput, config?: AxiosRequestConfig) {
-    await apiClient.post(`${guaranteeBase}/${id}/cancellation`, body, config);
+  async cancelGuarantee(
+    id: string,
+    version: number,
+    body: CancellationInput,
+    config?: AxiosRequestConfig
+  ) {
+    await apiClient.post(`${guaranteeBase}/${id}/cancellation`, body, versioned(version, config));
   },
   async createBonus(personId: number, body: BonusInput, config?: AxiosRequestConfig) {
     await apiClient.post(bonusBase, { ...body, person_id: personId }, config);
   },
   async correctBonus(
     id: string,
-    body: BonusInput & { expected_version: number; correction_reason: string },
+    version: number,
+    body: BonusInput & { correction_reason: string },
     config?: AxiosRequestConfig
   ) {
-    await apiClient.post(`${bonusBase}/${id}/corrections`, body, config);
+    await apiClient.post(`${bonusBase}/${id}/corrections`, body, versioned(version, config));
   },
-  async cancelBonus(id: string, body: CancellationInput, config?: AxiosRequestConfig) {
-    await apiClient.post(`${bonusBase}/${id}/cancellation`, body, config);
+  async cancelBonus(
+    id: string,
+    version: number,
+    body: CancellationInput,
+    config?: AxiosRequestConfig
+  ) {
+    await apiClient.post(`${bonusBase}/${id}/cancellation`, body, versioned(version, config));
   },
   async changes(kind: 'guarantee' | 'bonus', id: string, page = 0): Promise<Changes> {
     return (

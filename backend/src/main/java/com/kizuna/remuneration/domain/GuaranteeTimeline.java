@@ -1,6 +1,6 @@
 package com.kizuna.remuneration.domain;
 
-import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -27,8 +27,14 @@ public class GuaranteeTimeline extends StoreScopedEntity {
     this.personId = personId;
   }
 
-  public void advance(long expected) {
-    if (expected != revision) throw new ConflictException("保証条件が更新されています。再読み込みしてください");
+  /** 登録は本人の時間線を前提に組むので、読んだ時間線の版を照合する。 */
+  public void requireRevision(long expected) {
+    if (expected != revision)
+      throw new PreconditionFailedException("保証条件が他の操作で更新されています。最新の状態を取得してやり直してください");
+  }
+
+  /** 時間線を変える書き込みは版によらず進め、読んだ版で登録しようとする要求に変化を知らせる。 */
+  public void advance() {
     revision++;
   }
 }

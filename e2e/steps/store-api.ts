@@ -1750,8 +1750,8 @@ export async function cancelBonusAward(
   requestId: string = crypto.randomUUID(),
 ): Promise<void> {
   const response = await request.post(`/api/bonus-awards/${id}/cancellation`, {
-    headers: { 'X-Store-ID': storeId, Authorization: `Bearer ${token}` },
-    data: { expected_version: expectedVersion, reason, request_id: requestId },
+    headers: { 'X-Store-ID': storeId, Authorization: `Bearer ${token}`, ...ifMatch(expectedVersion) },
+    data: { reason, request_id: requestId },
   });
   expect(response.status(), await response.text()).toBe(200);
 }
@@ -1835,13 +1835,14 @@ export async function getRemunerationCandidates(
   return response.json();
 }
 
+/** timelineVersion は保証条件の一覧が返す本人の時間線の版。 */
 export async function createRemunerationGuarantee(
-  request: APIRequestContext, token: string,
-  data: { person_id: number; effective_from: string; state: 'ACTIVE'; daily_amount: number; reason: string; expected_version: number },
+  request: APIRequestContext, token: string, personId: number, timelineVersion: number,
+  data: { effective_from: string; state: 'ACTIVE'; daily_amount: number; reason: string },
   storeId = STORE1_ID,
 ): Promise<void> {
-  const response = await request.post('/api/remuneration-guarantees', {
-    headers: { 'X-Store-ID': storeId, Authorization: `Bearer ${token}` },
+  const response = await request.post(`/api/cast-persons/${personId}/remuneration-guarantees`, {
+    headers: { 'X-Store-ID': storeId, Authorization: `Bearer ${token}`, ...ifMatch(timelineVersion) },
     data: { ...data, request_id: crypto.randomUUID() },
   });
   expect(response.status(), await response.text()).toBe(201);

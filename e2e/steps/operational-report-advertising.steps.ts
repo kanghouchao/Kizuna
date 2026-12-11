@@ -102,9 +102,8 @@ Given('広告費帳票用の二店舗に受注と保証と賞与と月次費用�
     actual_start_at: `${year}-02-15T10:00:00`, actual_end_at: `${year}-02-15T14:00:00` })).id;
   const candidates = await getRemunerationCandidates(request, full, `広告帳票本人-${suffix}`);
   person = candidates.content[0].person_id;
-  await createRemunerationGuarantee(request, full, {
-    person_id: person, effective_from: `${year}-02-01`, state: 'ACTIVE', daily_amount: 10000,
-    reason: secret, expected_version: 0,
+  await createRemunerationGuarantee(request, full, person, 0, {
+    effective_from: `${year}-02-01`, state: 'ACTIVE', daily_amount: 10000, reason: secret,
   });
   course = await createCourse(request, manager, '広告帳票コース');
   order = await createAgreedOrder(request, manager, cast, course, secret, { businessDate: `${year}-02-15` });

@@ -27,12 +27,14 @@ import com.kizuna.remuneration.domain.DailyGuarantee.Status;
 import com.kizuna.remuneration.domain.GuaranteeState;
 import com.kizuna.remuneration.domain.RemunerationChange;
 import com.kizuna.remuneration.domain.RemunerationChangeRepository;
+import com.kizuna.remuneration.domain.RemunerationCommand;
 import com.kizuna.remuneration.infrastructure.RemunerationRecords;
 import com.kizuna.settings.application.BusinessDateService;
 import com.kizuna.settings.application.SystemConfigService;
 import com.kizuna.shared.config.AppProperties;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
 import com.kizuna.shared.storescope.StoreScopeHolder;
@@ -62,6 +64,7 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -188,14 +191,13 @@ class RemunerationIntegrationTest {
     var clock = context.getBean(Clock.class);
     when(clock.instant()).thenReturn(Instant.parse("2026-09-30T12:00:00Z"));
     var request = guarantee(10000, 0, UUID.randomUUID());
-    var original = management.createGuarantee(storeId, request.command(), actorId, false);
+    var original = management.createGuarantee(storeId, request, actorId, false);
     when(clock.instant()).thenReturn(Instant.parse("2026-10-01T12:00:00Z"));
-    assertThat(management.createGuarantee(storeId, request.command(), actorId, false))
-        .isEqualTo(original);
+    assertThat(management.createGuarantee(storeId, request, actorId, false)).isEqualTo(original);
     assertThatThrownBy(
             () ->
                 management.createGuarantee(
-                    storeId, guarantee(10000, 1, UUID.randomUUID()).command(), actorId, false))
+                    storeId, guarantee(10000, 1, UUID.randomUUID()), actorId, false))
         .isInstanceOf(AccessDeniedException.class);
     assertThat(
             management
@@ -205,15 +207,14 @@ class RemunerationIntegrationTest {
         .isEqualTo(1);
   }
 
-  private GuaranteeCreateRequest guarantee(long amount, long version, UUID id) {
-    return new GuaranteeCreateRequest(
-        personId, DAY, GuaranteeState.ACTIVE, amount, "保証条件", version, id);
+  private RemunerationCommand.CreateGuarantee guarantee(long amount, long version, UUID id) {
+    return new GuaranteeCreateRequest(DAY, GuaranteeState.ACTIVE, amount, "保証条件", id)
+        .command(personId, version);
   }
 
   @Test
   void dailyUnionAndBonusAreVisibleAcrossHistoricalEnrollments() {
-    management.createGuarantee(
-        storeId, guarantee(10000, 0, UUID.randomUUID()).command(), actorId, true);
+    management.createGuarantee(storeId, guarantee(10000, 0, UUID.randomUUID()), actorId, true);
     management.createBonus(
         storeId,
         new BonusCreateRequest(personId, DAY, 1500, "付与", UUID.randomUUID()).command(),
@@ -237,8 +238,7 @@ class RemunerationIntegrationTest {
 
   @Test
   void cancelledAttendanceAndStoppedTermRecalculateWithoutBlockingTheMonth() {
-    management.createGuarantee(
-        storeId, guarantee(10000, 0, UUID.randomUUID()).command(), actorId, true);
+    management.createGuarantee(storeId, guarantee(10000, 0, UUID.randomUUID()), actorId, true);
     jdbc.update("update t_attendances set actual_end_at=null where id=?", attendanceId);
     assertThat(
             statements
@@ -254,8 +254,8 @@ class RemunerationIntegrationTest {
     management.correctGuarantee(
         storeId,
         new GuaranteeCorrectionRequest(
-                DAY, GuaranteeState.STOPPED, null, "停止", "停止日訂正", 1L, UUID.randomUUID())
-            .command(term.id()),
+                DAY, GuaranteeState.STOPPED, null, "停止", "停止日訂正", UUID.randomUUID())
+            .command(term.id(), term.version()),
         actorId);
     var stopped =
         statements.store(
@@ -268,32 +268,26 @@ class RemunerationIntegrationTest {
   @Test
   void guaranteeTimelineAndBonusCorrectionsRetainHistoryAndRejectStaleVersions() {
     var created =
-        management.createGuarantee(
-            storeId, guarantee(10000, 0, UUID.randomUUID()).command(), actorId, true);
+        management.createGuarantee(storeId, guarantee(10000, 0, UUID.randomUUID()), actorId, true);
     assertThatThrownBy(
             () ->
                 management.createGuarantee(
                     storeId,
                     new GuaranteeCreateRequest(
-                            personId,
-                            DAY.plusDays(1),
-                            GuaranteeState.STOPPED,
-                            null,
-                            "停止",
-                            0L,
-                            UUID.randomUUID())
-                        .command(),
+                            DAY.plusDays(1), GuaranteeState.STOPPED, null, "停止", UUID.randomUUID())
+                        .command(personId, 0L),
                     actorId,
                     true))
-        .isInstanceOf(ConflictException.class);
+        .isInstanceOf(PreconditionFailedException.class);
     var corrected =
         management.correctGuarantee(
             storeId,
             new GuaranteeCorrectionRequest(
-                    DAY, GuaranteeState.ACTIVE, 12000L, "日額", "転記訂正", 1L, UUID.randomUUID())
-                .command(created.guarantee().id()),
+                    DAY, GuaranteeState.ACTIVE, 12000L, "日額", "転記訂正", UUID.randomUUID())
+                .command(created.guarantee().id(), created.guarantee().version()),
             actorId);
     assertThat(corrected.version()).isEqualTo(2);
+    assertThat(corrected.guarantee().version()).isEqualTo(created.guarantee().version() + 1);
     assertThat(
             management
                 .guaranteeChanges(storeId, created.guarantee().id(), NEWEST_FIRST)
@@ -310,15 +304,14 @@ class RemunerationIntegrationTest {
         management
             .correctBonus(
                 storeId,
-                new BonusCorrectionRequest(
-                        DAY, 2000, "付与", "金額訂正", bonus.version(), UUID.randomUUID())
-                    .command(bonus.id()),
+                new BonusCorrectionRequest(DAY, 2000, "付与", "金額訂正", UUID.randomUUID())
+                    .command(bonus.id(), bonus.version()),
                 actorId)
             .bonus();
     management.cancelBonus(
         storeId,
-        new CancellationRequest("誤記取消", changed.version(), UUID.randomUUID())
-            .bonusCommand(changed.id()),
+        new CancellationRequest("誤記取消", UUID.randomUUID())
+            .bonusCommand(changed.id(), changed.version()),
         actorId);
     assertThat(management.bonusChanges(storeId, bonus.id(), NEWEST_FIRST).getContent()).hasSize(3);
     assertThat(
@@ -328,8 +321,8 @@ class RemunerationIntegrationTest {
         .isZero();
     management.cancelGuarantee(
         storeId,
-        new CancellationRequest("誤記取消", 2L, UUID.randomUUID())
-            .guaranteeCommand(created.guarantee().id()),
+        new CancellationRequest("誤記取消", UUID.randomUUID())
+            .guaranteeCommand(created.guarantee().id(), corrected.guarantee().version()),
         actorId);
     assertThat(
             statements
@@ -341,14 +334,13 @@ class RemunerationIntegrationTest {
   @Test
   void cancellationResponsesCarryTheTimesThatAReadReturns() {
     var guarantee =
-        management.createGuarantee(
-            storeId, guarantee(10000, 0, UUID.randomUUID()).command(), actorId, true);
+        management.createGuarantee(storeId, guarantee(10000, 0, UUID.randomUUID()), actorId, true);
     var cancelledGuarantee =
         management
             .cancelGuarantee(
                 storeId,
-                new CancellationRequest("誤記取消", 1L, UUID.randomUUID())
-                    .guaranteeCommand(guarantee.guarantee().id()),
+                new CancellationRequest("誤記取消", UUID.randomUUID())
+                    .guaranteeCommand(guarantee.guarantee().id(), guarantee.guarantee().version()),
                 actorId)
             .guarantee();
     assertThat(cancelledGuarantee.cancelledAt()).isNotNull();
@@ -367,8 +359,8 @@ class RemunerationIntegrationTest {
         management
             .cancelBonus(
                 storeId,
-                new CancellationRequest("誤記取消", bonus.version(), UUID.randomUUID())
-                    .bonusCommand(bonus.id()),
+                new CancellationRequest("誤記取消", UUID.randomUUID())
+                    .bonusCommand(bonus.id(), bonus.version()),
                 actorId)
             .bonus();
     assertThat(cancelledBonus.cancelledAt()).isNotNull();
@@ -383,9 +375,8 @@ class RemunerationIntegrationTest {
     var corrected =
         management.correctBonus(
             storeId,
-            new BonusCorrectionRequest(
-                    DAY, 2000, "付与", "金額訂正", created.bonus().version(), UUID.randomUUID())
-                .command(created.bonus().id()),
+            new BonusCorrectionRequest(DAY, 2000, "付与", "金額訂正", UUID.randomUUID())
+                .command(created.bonus().id(), created.bonus().version()),
             actorId);
 
     var replay = management.createBonus(storeId, request.command(), actorId);
@@ -405,8 +396,7 @@ class RemunerationIntegrationTest {
             .bonus();
     var term =
         management
-            .createGuarantee(
-                storeId, guarantee(10000, 0, UUID.randomUUID()).command(), actorId, true)
+            .createGuarantee(storeId, guarantee(10000, 0, UUID.randomUUID()), actorId, true)
             .guarantee();
     assertThatThrownBy(
             () ->
@@ -426,8 +416,8 @@ class RemunerationIntegrationTest {
             () ->
                 management.cancelBonus(
                     storeId + 100000,
-                    new CancellationRequest("取消", bonus.version(), UUID.randomUUID())
-                        .bonusCommand(bonus.id()),
+                    new CancellationRequest("取消", UUID.randomUUID())
+                        .bonusCommand(bonus.id(), bonus.version()),
                     actorId))
         .isInstanceOf(NotFoundException.class);
     assertThatThrownBy(
@@ -479,6 +469,82 @@ class RemunerationIntegrationTest {
   }
 
   @Test
+  @DisplayName("保証条件の訂正は時間線を進め、訂正の前に読んだ時間線の版での登録を 412 にすること")
+  void aCorrectionMakesACreationOnTheRevisionReadBeforeItStale() {
+    var created =
+        management.createGuarantee(storeId, guarantee(10000, 0, UUID.randomUUID()), actorId, true);
+    var read = management.guarantees(storeId, personId, PageRequest.of(0, 20));
+    var term = read.entries().getContent().getFirst();
+    management.correctGuarantee(
+        storeId,
+        new GuaranteeCorrectionRequest(
+                DAY, GuaranteeState.ACTIVE, 12000L, "日額", "転記訂正", UUID.randomUUID())
+            .command(term.id(), term.version()),
+        actorId);
+    assertThatThrownBy(
+            () ->
+                management.createGuarantee(
+                    storeId,
+                    new GuaranteeCreateRequest(
+                            DAY.plusDays(1), GuaranteeState.STOPPED, null, "停止", UUID.randomUUID())
+                        .command(personId, read.version()),
+                    actorId,
+                    true))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(
+            () ->
+                management.cancelGuarantee(
+                    storeId,
+                    new CancellationRequest("誤記取消", UUID.randomUUID())
+                        .guaranteeCommand(created.guarantee().id(), term.version()),
+                    actorId))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThat(management.guarantees(storeId, personId, PageRequest.of(0, 20)).version())
+        .isEqualTo(read.version() + 1);
+  }
+
+  @Test
+  @DisplayName("同じキーの再送は、行が先へ進んでいても受領を返し、版を照合しないこと")
+  void aReplayAnswersFromTheReceiptBeforeTheVersionIsCompared() {
+    var term =
+        management
+            .createGuarantee(storeId, guarantee(10000, 0, UUID.randomUUID()), actorId, true)
+            .guarantee();
+    var guaranteeCorrection =
+        new GuaranteeCorrectionRequest(
+                DAY, GuaranteeState.ACTIVE, 12000L, "日額", "転記訂正", UUID.randomUUID())
+            .command(term.id(), term.version());
+    var first = management.correctGuarantee(storeId, guaranteeCorrection, actorId);
+    management.correctGuarantee(
+        storeId,
+        new GuaranteeCorrectionRequest(
+                DAY, GuaranteeState.ACTIVE, 13000L, "日額", "再訂正", UUID.randomUUID())
+            .command(term.id(), first.guarantee().version()),
+        actorId);
+    assertThat(management.correctGuarantee(storeId, guaranteeCorrection, actorId).changeId())
+        .isEqualTo(first.changeId());
+
+    var bonus =
+        management
+            .createBonus(
+                storeId,
+                new BonusCreateRequest(personId, DAY, 1000, "付与", UUID.randomUUID()).command(),
+                actorId)
+            .bonus();
+    var bonusCorrection =
+        new BonusCorrectionRequest(DAY, 2000, "付与", "金額訂正", UUID.randomUUID())
+            .command(bonus.id(), bonus.version());
+    var corrected = management.correctBonus(storeId, bonusCorrection, actorId);
+    management.cancelBonus(
+        storeId,
+        new CancellationRequest("誤記取消", UUID.randomUUID())
+            .bonusCommand(bonus.id(), corrected.bonus().version()),
+        actorId);
+    assertThat(management.correctBonus(storeId, bonusCorrection, actorId).changeId())
+        .isEqualTo(corrected.changeId());
+  }
+
+  @Test
   void competingFirstTermsCannotBothConsumeVersionZero() throws Exception {
     try (var pool = Executors.newFixedThreadPool(2)) {
       var start = new CountDownLatch(1);
@@ -496,10 +562,9 @@ class RemunerationIntegrationTest {
   private boolean attemptFirst(CountDownLatch start) throws Exception {
     start.await();
     try {
-      management.createGuarantee(
-          storeId, guarantee(10000, 0, UUID.randomUUID()).command(), actorId, true);
+      management.createGuarantee(storeId, guarantee(10000, 0, UUID.randomUUID()), actorId, true);
       return true;
-    } catch (ConflictException e) {
+    } catch (PreconditionFailedException e) {
       return false;
     }
   }
@@ -510,8 +575,7 @@ class RemunerationIntegrationTest {
       throws Exception {
     var term =
         management
-            .createGuarantee(
-                storeId, guarantee(10000, 0, UUID.randomUUID()).command(), actorId, true)
+            .createGuarantee(storeId, guarantee(10000, 0, UUID.randomUUID()), actorId, true)
             .guarantee();
     var facts = context.getBean(SnapshotFacts.class);
     facts.reached = new CountDownLatch(1);

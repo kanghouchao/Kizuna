@@ -3,8 +3,10 @@ import { remunerationApi } from '../api';
 import type { Bonus, Guarantee } from './types';
 import { memoryOperationStore, useOperation } from '@/shared/lib';
 
+// 登録は本人の時間線の版、訂正・取消は記録の行の版（item.version）を If-Match に送る。
 export type EditTarget =
-  | { kind: 'guarantee'; item?: Guarantee; version: number; cancel?: boolean }
+  | { kind: 'guarantee'; item?: undefined; cancel?: undefined; timelineVersion: number }
+  | { kind: 'guarantee'; item: Guarantee; cancel?: boolean }
   | { kind: 'bonus'; item?: Bonus; cancel?: boolean };
 export interface EditValues {
   date: string;
@@ -34,46 +36,40 @@ async function send(
   requestId: string,
   config: AxiosRequestConfig
 ) {
+  const reason = values.reason.trim();
   if (target.cancel && target.item) {
-    const body = {
-      reason: values.reason.trim(),
-      request_id: requestId,
-      expected_version: target.kind === 'guarantee' ? target.version : target.item.version,
-    };
+    const body = { reason, request_id: requestId };
     if (target.kind === 'guarantee')
-      await remunerationApi.cancelGuarantee(target.item.id, body, config);
-    else await remunerationApi.cancelBonus(target.item.id, body, config);
+      await remunerationApi.cancelGuarantee(target.item.id, target.item.version, body, config);
+    else await remunerationApi.cancelBonus(target.item.id, target.item.version, body, config);
   } else if (target.kind === 'guarantee') {
     const body = {
       effective_from: values.date,
       state: values.stopped ? ('STOPPED' as const) : ('ACTIVE' as const),
       daily_amount: values.stopped ? null : (values.amount ?? 0),
-      reason: values.reason.trim(),
+      reason,
       request_id: requestId,
-      expected_version: target.version,
     };
     if (target.item)
       await remunerationApi.correctGuarantee(
         target.item.id,
+        target.item.version,
         { ...body, correction_reason: values.correction_reason.trim() },
         config
       );
-    else await remunerationApi.createGuarantee(personId, body, config);
+    else await remunerationApi.createGuarantee(personId, target.timelineVersion, body, config);
   } else {
     const body = {
       award_date: values.date,
       amount: values.amount ?? 0,
-      reason: values.reason.trim(),
+      reason,
       request_id: requestId,
     };
     if (target.item)
       await remunerationApi.correctBonus(
         target.item.id,
-        {
-          ...body,
-          expected_version: target.item.version,
-          correction_reason: values.correction_reason.trim(),
-        },
+        target.item.version,
+        { ...body, correction_reason: values.correction_reason.trim() },
         config
       );
     else await remunerationApi.createBonus(personId, body, config);

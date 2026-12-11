@@ -12,6 +12,7 @@ public record GuaranteeResponse(
     GuaranteeState state,
     Long dailyAmount,
     String reason,
+    long version,
     OffsetDateTime cancelledAt,
     OffsetDateTime createdAt,
     OffsetDateTime updatedAt) {
@@ -23,6 +24,7 @@ public record GuaranteeResponse(
         v.state(),
         v.dailyAmount(),
         v.reason(),
+        v.version(),
         v.cancelledAt(),
         v.createdAt(),
         v.updatedAt());

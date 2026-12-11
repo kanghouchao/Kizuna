@@ -8,6 +8,8 @@ export interface Guarantee {
   state: 'ACTIVE' | 'STOPPED';
   daily_amount?: number;
   reason: string;
+  /** 条件の行の版。訂正・取消の If-Match に使う。 */
+  version: number;
   cancelled_at?: string;
 }
 export interface Bonus {
@@ -21,6 +23,7 @@ export interface Bonus {
   cancelled_at?: string;
 }
 export interface GuaranteeList {
+  /** 本人の時間線の版。登録の If-Match に使う。 */
   version: number;
   entries: Page<Guarantee>;
 }
@@ -97,7 +100,6 @@ export interface GuaranteeInput {
   state: 'ACTIVE' | 'STOPPED';
   daily_amount: number | null;
   reason: string;
-  expected_version: number;
   request_id: string;
 }
 export interface BonusInput {
@@ -108,6 +110,5 @@ export interface BonusInput {
 }
 export interface CancellationInput {
   reason: string;
-  expected_version: number;
   request_id: string;
 }

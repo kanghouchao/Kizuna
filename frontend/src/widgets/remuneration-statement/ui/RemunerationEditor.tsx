@@ -7,6 +7,8 @@ import {
   type EditValues,
   type Operation,
 } from '../model/operation';
+import { getApiErrorMessage, isPreconditionFailed } from '@/shared/lib';
+import { notify } from '@/shared/notify';
 import {
   Button,
   Checkbox,
@@ -20,7 +22,24 @@ import {
   FormLabel,
   FormMessage,
   Input,
+  VersionConflictNotice,
 } from '@/shared/ui';
+
+function defaultsOf(target: EditTarget): EditValues {
+  return {
+    date:
+      target.kind === 'guarantee'
+        ? (target.item?.effective_from ?? '')
+        : (target.item?.award_date ?? ''),
+    amount: target.kind === 'guarantee' ? target.item?.daily_amount : target.item?.amount,
+    stopped: target.kind === 'guarantee' && target.item?.state === 'STOPPED',
+    reason: target.cancel ? '' : (target.item?.reason ?? ''),
+    correction_reason: '',
+  };
+}
+// conflict: 訂正・取消の 412 で送信を止めた。refreshed: 登録の 412 で時間線の版を読み直した。
+// gone: 読み直した一覧に、送信できる対象の記録が無い。
+type Stale = 'conflict' | 'refreshed' | 'gone' | null;
 
 export function RemunerationEditor({
   target,
@@ -29,6 +48,7 @@ export function RemunerationEditor({
   personName,
   storeId,
   recovery,
+  onLatest,
   onClose,
   onSaved,
 }: {
@@ -38,37 +58,52 @@ export function RemunerationEditor({
   personName: string;
   storeId: string | undefined;
   recovery?: Operation;
+  /** 一覧を取り直し、同じ対象の最新の行（登録なら時間線の版）を返す。送信できる対象が無ければ null。 */
+  onLatest: (target: EditTarget) => Promise<EditTarget | null>;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const [confirm, setConfirm] = useState(false);
   const [pending, setPending] = useState<EditValues | null>(null);
+  const [current, setCurrent] = useState(target);
+  const [stale, setStale] = useState<Stale>(null);
+  const [loading, setLoading] = useState(false);
   const operation = useRemunerationOperation(storeId);
   const outstanding = operation.pending;
   // 応答の後も閉じるまで送信中として扱い、応答と反映の間に閉じさせない
   const sending = operation.busy;
   const locked = outstanding !== null;
-  const correcting = !!target.item;
-  const form = useForm<EditValues>({
-    defaultValues: recovery?.values ?? {
-      date:
-        target.kind === 'guarantee'
-          ? (target.item?.effective_from ?? '')
-          : (target.item?.award_date ?? ''),
-      amount: target.kind === 'guarantee' ? target.item?.daily_amount : target.item?.amount,
-      stopped: target.kind === 'guarantee' && target.item?.state === 'STOPPED',
-      reason: target.cancel ? '' : (target.item?.reason ?? ''),
-      correction_reason: '',
-    },
-  });
+  const halted = loading || stale === 'conflict' || stale === 'gone';
+  const correcting = !!current.item;
+  const form = useForm<EditValues>({ defaultValues: recovery?.values ?? defaultsOf(current) });
+  // 訂正・取消の入力は読み込みで初めて最新の行に置き換える。登録は入力を残し、版だけを替える。
+  const loadLatest = async (target: EditTarget) => {
+    setLoading(true);
+    try {
+      const latest = await onLatest(target);
+      if (!latest) return setStale('gone');
+      setCurrent(latest);
+      if (latest.item) form.reset(defaultsOf(latest));
+      setStale(latest.item ? null : 'refreshed');
+    } catch (error) {
+      notify.error(getApiErrorMessage(error, LOAD_FAILURE));
+    } finally {
+      setLoading(false);
+    }
+  };
   const stopped = useWatch({ control: form.control, name: 'stopped' });
   const save = (values?: EditValues) => {
     const options = {
-      success: target.cancel ? '記録を取り消しました' : '記録を保存しました',
+      success: current.cancel ? '記録を取り消しました' : '記録を保存しました',
       failure: '保存結果を確認できませんでした。元の内容で結果を確認してください。',
       onSuccess: () => {
         onSaved();
         onClose();
+      },
+      onFailure: (error: unknown) => {
+        if (!isPreconditionFailed(error)) return;
+        if (current.item) setStale('conflict');
+        else return loadLatest(current);
       },
     };
     // 結果不明の操作は保持した元の内容で再送する。フォームの値は送らない。
@@ -79,8 +114,8 @@ export function RemunerationEditor({
             personId,
             personName,
             target: {
-              ...target,
-              ...(target.item ? { item: { ...target.item } } : {}),
+              ...current,
+              ...(current.item ? { item: { ...current.item } } : {}),
             } as EditTarget,
             values: { ...values! },
           },
@@ -88,13 +123,13 @@ export function RemunerationEditor({
         );
   };
   const submit = form.handleSubmit(async values => {
-    if (locked) return;
-    if (target.cancel) {
+    if (locked || halted) return;
+    if (current.cancel) {
       setPending(values);
       setConfirm(true);
     } else await save(values);
   });
-  const title = `${target.kind === 'guarantee' ? '日額保証' : 'ボーナス'}${target.cancel ? 'の取消' : correcting ? 'の訂正' : 'の登録'}`;
+  const title = `${current.kind === 'guarantee' ? '日額保証' : 'ボーナス'}${current.cancel ? 'の取消' : correcting ? 'の訂正' : 'の登録'}`;
   return (
     <>
       <Dialog
@@ -124,8 +159,8 @@ export function RemunerationEditor({
                     {sending ? '送信中...' : '元の内容で結果を確認'}
                   </Button>
                 ) : (
-                  <Button type="submit" disabled={sending}>
-                    {target.cancel ? '取消内容を確認' : '保存する'}
+                  <Button type="submit" disabled={sending || halted}>
+                    {current.cancel ? '取消内容を確認' : '保存する'}
                   </Button>
                 )}
               </>
@@ -140,7 +175,7 @@ export function RemunerationEditor({
               </div>
             )}
             <fieldset disabled={locked} className="space-y-6">
-              {!target.cancel && (
+              {!current.cancel && (
                 <>
                   <FormField
                     control={form.control}
@@ -149,7 +184,7 @@ export function RemunerationEditor({
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>
-                          {target.kind === 'guarantee' ? '適用開始日' : '帰属日'}
+                          {current.kind === 'guarantee' ? '適用開始日' : '帰属日'}
                         </FormLabel>
                         <FormControl>
                           <Input type="date" required {...field} />
@@ -158,7 +193,7 @@ export function RemunerationEditor({
                       </FormItem>
                     )}
                   />
-                  {target.kind === 'guarantee' && (
+                  {current.kind === 'guarantee' && (
                     <FormField
                       control={form.control}
                       name="stopped"
@@ -176,7 +211,7 @@ export function RemunerationEditor({
                       )}
                     />
                   )}
-                  {!(target.kind === 'guarantee' && stopped) && (
+                  {!(current.kind === 'guarantee' && stopped) && (
                     <FormField
                       control={form.control}
                       name="amount"
@@ -184,18 +219,18 @@ export function RemunerationEditor({
                         validate: value =>
                           (Number.isSafeInteger(value) &&
                             value !== undefined &&
-                            value >= (target.kind === 'guarantee' ? 0 : 1)) ||
+                            value >= (current.kind === 'guarantee' ? 0 : 1)) ||
                           '金額を整数の円で入力してください',
                       }}
                       render={({ field }) => (
                         <FormItem>
                           <FormLabel>
-                            {target.kind === 'guarantee' ? '日額（円）' : '付与額（円）'}
+                            {current.kind === 'guarantee' ? '日額（円）' : '付与額（円）'}
                           </FormLabel>
                           <FormControl>
                             <Input
                               type="number"
-                              min={target.kind === 'guarantee' ? 0 : 1}
+                              min={current.kind === 'guarantee' ? 0 : 1}
                               step="1"
                               required
                               {...field}
@@ -226,7 +261,7 @@ export function RemunerationEditor({
                 }}
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{target.cancel ? '取消理由' : '理由・説明'}</FormLabel>
+                    <FormLabel>{current.cancel ? '取消理由' : '理由・説明'}</FormLabel>
                     <FormControl>
                       <Input required maxLength={500} {...field} />
                     </FormControl>
@@ -234,7 +269,7 @@ export function RemunerationEditor({
                   </FormItem>
                 )}
               />
-              {correcting && !target.cancel && (
+              {correcting && !current.cancel && (
                 <FormField
                   control={form.control}
                   name="correction_reason"
@@ -254,12 +289,25 @@ export function RemunerationEditor({
                   )}
                 />
               )}
-              {target.kind === 'guarantee' && (
+              {current.kind === 'guarantee' && (
                 <p className="text-sm text-muted-foreground">
                   適用開始日から次の条件まで有効です。過去条件の訂正・取消は原月の明細にも反映されます。
                 </p>
               )}
             </fieldset>
+            {stale === 'conflict' && (
+              <VersionConflictNotice busy={loading} onLoad={() => void loadLatest(current)} />
+            )}
+            {stale === 'refreshed' && (
+              <p role="alert" className="text-sm">
+                他の操作で保証条件が更新されたため、最新の保証条件を読み込みました。入力内容を確認して保存し直してください。
+              </p>
+            )}
+            {stale === 'gone' && (
+              <p role="alert" className="text-sm">
+                対象の記録は取り消されたか一覧に見つかりません。閉じて一覧を確認してください。
+              </p>
+            )}
           </DialogFrame>
         </Form>
       </Dialog>
@@ -267,16 +315,17 @@ export function RemunerationEditor({
         open={confirm}
         title="記録を取り消しますか？"
         description={
-          target.kind === 'guarantee'
+          current.kind === 'guarantee'
             ? 'この条件を除いて再計算します。直前の条件が次の条件まで延長される場合があります。'
             : '付与額は集計から除外され、取消の履歴は残ります。'
         }
         confirmLabel="取り消す"
         onClose={() => setConfirm(false)}
         onConfirm={() => {
-          if (pending) void save(pending);
+          if (pending && !halted) void save(pending);
         }}
       />
     </>
   );
 }
+const LOAD_FAILURE = '最新の記録を読み込めませんでした。通信状態を確認してもう一度お試しください。';

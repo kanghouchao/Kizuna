@@ -1,6 +1,6 @@
 package com.kizuna.remuneration.domain;
 
-import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import com.kizuna.shared.persistence.Timestamps;
@@ -41,7 +41,8 @@ public class BonusAward extends StoreScopedEntity {
   }
 
   public void requireVersion(long expected) {
-    if (getVersion() != expected) throw new ConflictException("ボーナスが更新されています。再読み込みしてください");
+    if (getVersion() != expected)
+      throw new PreconditionFailedException("ボーナスが他の操作で更新されています。最新の状態を取得してやり直してください");
   }
 
   public void replace(LocalDate date, long amount, String reason) {

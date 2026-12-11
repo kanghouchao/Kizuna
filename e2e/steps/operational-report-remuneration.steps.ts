@@ -10,7 +10,7 @@ import {
   completeAgreedOrder, correctOrderExtension, invalidateOrder, deleteService, createBonusAward, cancelBonusAward,
   issueCastInvitation, withdrawCast, recordAttendance, createPermissionRole,
   createStaffFixture, loginAsStoreAdmin, loginUser, getAuthorizedStores,
-  openLoginForm,
+  openLoginForm, ifMatch,
 } from './store-api';
 
 const { Given, When, Then, After } = createBdd();
@@ -84,10 +84,10 @@ Given('帳票用の歴史在籍に日跨ぎ出勤と受注のない保証日と�
   });
   expect(candidates.status(), await candidates.text()).toBe(200);
   person = (await candidates.json()).content[0].person_id;
-  const guarantee = await request.post('/api/remuneration-guarantees', {
-    headers: storeHeaders(), data: {
-      person_id: person, effective_from: `${year}-08-31`, state: 'ACTIVE', daily_amount: 10000,
-      reason: privateReason, expected_version: 0, request_id: randomUUID(),
+  const guarantee = await request.post(`/api/cast-persons/${person}/remuneration-guarantees`, {
+    headers: { ...storeHeaders(), ...ifMatch(0) }, data: {
+      effective_from: `${year}-08-31`, state: 'ACTIVE', daily_amount: 10000,
+      reason: privateReason, request_id: randomUUID(),
     },
   });
   expect(guarantee.status(), await guarantee.text()).toBe(201);
@@ -355,9 +355,9 @@ When('受注と付与を訂正して無効化する', async ({ request }) => {
   expect(await report(request, '08-31', '09-02')).toMatchObject({ total_remuneration: 0,
     remuneration: { guarantee_total: 20000, bonus_total: 2000, total: 22000 } });
   const correction = await request.post(`/api/bonus-awards/${bonus.id}/corrections`, {
-    headers: storeHeaders(), data: {
+    headers: { ...storeHeaders(), ...ifMatch(bonus.version) }, data: {
       award_date: `${year}-09-01`, amount: 2500, reason: privateReason, correction_reason: privateReason,
-      expected_version: bonus.version, request_id: randomUUID(),
+      request_id: randomUUID(),
     },
   });
   expect(correction.status(), await correction.text()).toBe(201);
@@ -365,9 +365,9 @@ When('受注と付与を訂正して無効化する', async ({ request }) => {
   expect((await report(request, '08-31', '09-02')).remuneration.total).toBe(23000);
   await cancelBonusAward(request, reader, bonus.id, bonus.version, privateReason);
   const move = await request.post(`/api/bonus-awards/${movedBonus.id}/corrections`, {
-    headers: storeHeaders(), data: {
+    headers: { ...storeHeaders(), ...ifMatch(movedBonus.version) }, data: {
       award_date: `${year}-10-01`, amount: 500, reason: privateReason, correction_reason: privateReason,
-      expected_version: movedBonus.version, request_id: randomUUID(),
+      request_id: randomUUID(),
     },
   });
   expect(move.status(), await move.text()).toBe(201);
