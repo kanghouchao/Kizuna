@@ -42,6 +42,7 @@ const EDITING: ShiftResponse = {
   status: 'CONFIRMED',
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
+  version: 0,
 };
 
 /** モーダル内のセレクトは上から キャスト・ステータス の順に並ぶ。 */

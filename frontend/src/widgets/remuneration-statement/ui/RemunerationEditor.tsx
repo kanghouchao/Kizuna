@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { startTransition, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import {
   useRemunerationOperation,
@@ -77,18 +77,21 @@ export function RemunerationEditor({
   const correcting = !!current.item;
   const form = useForm<EditValues>({ defaultValues: recovery?.values ?? defaultsOf(current) });
   // 訂正・取消の入力は読み込みで初めて最新の行に置き換える。登録は入力を残し、版だけを替える。
-  const loadLatest = async (target: EditTarget) => {
-    setLoading(true);
+  // 書き込みの失敗の反映から呼ぶときは show に startTransition を渡し、busy が戻るのと同じ描画で見せる。
+  const loadLatest = async (target: EditTarget, show = (update: () => void) => update()) => {
+    show(() => setLoading(true));
     try {
       const latest = await onLatest(target);
-      if (!latest) return setStale('gone');
-      setCurrent(latest);
-      if (latest.item) form.reset(defaultsOf(latest));
-      setStale(latest.item ? null : 'refreshed');
+      show(() => {
+        if (!latest) return setStale('gone');
+        setCurrent(latest);
+        if (latest.item) form.reset(defaultsOf(latest));
+        setStale(latest.item ? null : 'refreshed');
+      });
     } catch (error) {
       notify.error(getApiErrorMessage(error, LOAD_FAILURE));
     } finally {
-      setLoading(false);
+      show(() => setLoading(false));
     }
   };
   const stopped = useWatch({ control: form.control, name: 'stopped' });
@@ -102,8 +105,8 @@ export function RemunerationEditor({
       },
       onFailure: (error: unknown) => {
         if (!isPreconditionFailed(error)) return;
-        if (current.item) setStale('conflict');
-        else return loadLatest(current);
+        if (current.item) startTransition(() => setStale('conflict'));
+        else return loadLatest(current, startTransition);
       },
     };
     // 結果不明の操作は保持した元の内容で再送する。フォームの値は送らない。

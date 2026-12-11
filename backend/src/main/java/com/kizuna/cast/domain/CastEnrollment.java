@@ -53,13 +53,12 @@ public class CastEnrollment extends StoreScopedEntity {
     this.castId = Objects.requireNonNull(castId);
   }
 
-  /** 在籍とプロフィールを一つの対象として見せるので、この版が両方の版を代表する。 */
+  /** 在籍とプロフィールを一つの対象として見せるので、この版が両方の版を代表し、プロフィールだけの変更でも進む。 */
   public void requireVersion(long expected) {
     if (!getVersion().equals(expected))
       throw new PreconditionFailedException("キャストが他の操作で更新されています。最新の状態を取得してやり直してください");
   }
 
-  /** プロフィールだけの変更でも在籍の版を進め、古い画面からの書き込みを 412 で止める。 */
   public void noteProfileChanged() {
     touch();
   }

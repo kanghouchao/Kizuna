@@ -167,7 +167,6 @@ export function ShiftFormModal({
       });
     }
     if (version === undefined) return;
-    // 入力はダイアログにあり、取り直すのは背後の一覧なので、競合ではすぐ取り直し、入力は残して送り直させる。
     // 更新の送信物は公開可否の欄を持たない — 切替は専用の口が受ける
     const outcome = await writer.write(() => shiftApi.update(editing.id, payload, version), {
       form,

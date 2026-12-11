@@ -50,31 +50,30 @@ export function ShiftRequestInbox({ casts, onApproved }: ShiftRequestInboxProps)
 
   /** 承認する。published を渡すのは新規希望だけ — 変更申請の承認で指定すると後端が撥ねる。 */
   const approve = async (request: StoreShiftRequestItem, published?: boolean) => {
-    const version = request.version;
-    if (version === undefined) return;
     const outcome = await writer.write(
       async () => {
-        await shiftApi.approveShiftRequest(request.id, version, published);
+        await shiftApi.approveShiftRequest(request.id, request.version, published);
         // 隣のタブの出勤表は、この一覧が外れた後も取り直す。反映に置くとタブを替えた利用者に届かない
         onApproved();
       },
       {
         success: published === false ? '出勤希望を非公開で承認しました' : '出勤希望を承認しました',
         failure: present('承認に失敗しました'),
-        onSuccess: () => void load(),
+        onSuccess: () => void writer.reload(),
       }
     );
     if (outcome === 'conflict') await writer.reload();
   };
 
   const decline = async (request: StoreShiftRequestItem) => {
-    const version = request.version;
-    if (version === undefined) return;
-    const outcome = await writer.write(() => shiftApi.declineShiftRequest(request.id, version), {
-      success: '出勤希望を却下しました',
-      failure: present('却下に失敗しました'),
-      onSuccess: () => void load(),
-    });
+    const outcome = await writer.write(
+      () => shiftApi.declineShiftRequest(request.id, request.version),
+      {
+        success: '出勤希望を却下しました',
+        failure: present('却下に失敗しました'),
+        onSuccess: () => void writer.reload(),
+      }
+    );
     if (outcome === 'conflict') await writer.reload();
   };
 
@@ -83,7 +82,9 @@ export function ShiftRequestInbox({ casts, onApproved }: ShiftRequestInboxProps)
   }
   // 読めなかった一覧を残すと「受付中の出勤希望はありません」に化け、未処理の希望を見落とす
   if (failure !== null) {
-    return <RegionError message="出勤希望の取得に失敗しました" onRetry={() => void load()} />;
+    return (
+      <RegionError message="出勤希望の取得に失敗しました" onRetry={() => void writer.reload()} />
+    );
   }
   if (requests.length === 0) {
     return <p className="text-sm text-muted-foreground">受付中の出勤希望はありません</p>;

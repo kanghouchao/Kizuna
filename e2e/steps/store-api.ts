@@ -595,7 +595,7 @@ export async function createShift(
 }
 
 /**
- * シフトの今の版。詳細は版を載せないので、詳細で勤務日を引き、その日の一覧の行から読む。
+ * シフトの今の版を詳細から読む。
  * 書き込みの補助はこれで最新の版を送る — 古い版の 412 を確かめる手順は版を自分で持つ。
  */
 export async function shiftVersion(
@@ -603,17 +603,12 @@ export async function shiftVersion(
   token: string,
   id: string,
 ): Promise<number> {
-  const headers = { ...STORE_HEADERS, Authorization: `Bearer ${token}` };
-  const detail = await request.get(`/api/shifts/${id}`, { headers });
-  expect(detail.status(), await detail.text()).toBe(200);
-  const { work_date } = await detail.json();
-  const list = await request.get("/api/shifts", {
-    headers,
-    params: { from: work_date, to: work_date },
+  const detail = await request.get(`/api/shifts/${id}`, {
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
   });
-  expect(list.status(), await list.text()).toBe(200);
-  const rows: { id: string; version: number }[] = await list.json();
-  return rows.find((row) => row.id === id)!.version;
+  expect(detail.status(), await detail.text()).toBe(200);
+  const { version }: { version: number } = await detail.json();
+  return version;
 }
 
 /** シフトを削除する（DELETE /api/shifts/{id}, hasAuthority('PERM_SHIFT_MANAGE')）。 */

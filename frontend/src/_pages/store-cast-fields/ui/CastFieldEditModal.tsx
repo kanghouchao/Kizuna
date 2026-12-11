@@ -62,7 +62,6 @@ export function CastFieldEditModal({
     });
   }, [open, definition, reset]);
 
-  // 入力はダイアログにあり、取り直すのは背後の一覧なので、競合ではすぐ取り直し、入力は残して送り直させる
   const submit = async (values: CastFieldEditFormValues) => {
     if (!definition || version === undefined) return;
     const request: CastFieldDefinitionUpdateRequest = {
@@ -84,7 +83,7 @@ export function CastFieldEditModal({
           else notify.error(getApiErrorMessage(error, 'フィールドの更新に失敗しました'));
         },
         onSuccess: () => {
-          void onReload();
+          void writer.reload();
           onClose();
         },
       }

@@ -36,6 +36,5 @@ public class CastResponse {
   private OffsetDateTime createdAt;
   private OffsetDateTime updatedAt;
 
-  /** 在籍の版。プロフィールの版ではない。 */
   private Long version;
 }

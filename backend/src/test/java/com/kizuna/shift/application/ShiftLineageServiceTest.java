@@ -42,6 +42,7 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class ShiftLineageServiceTest {
@@ -72,6 +73,7 @@ class ShiftLineageServiceTest {
             .createdBy(APPROVER_ID)
             .build();
     shift.setId(SHIFT_ID);
+    ReflectionTestUtils.setField(shift, "version", 3L);
     return shift;
   }
 
@@ -151,6 +153,7 @@ class ShiftLineageServiceTest {
     assertThat(detail.createdBy().id()).isEqualTo(APPROVER_ID);
     assertThat(detail.createdBy().name()).as("実行主体は id だけでなく名前まで解決すること").isEqualTo("承認した店長");
     assertThat(detail.updatedBy()).as("書き換えの無い行では最終更新者を出さないこと").isNull();
+    assertThat(detail.version()).as("書き込みが If-Match で送る版を詳細から読めること").isEqualTo(3L);
 
     RequestLineage origin = detail.origin();
     assertThat(origin.type()).as("出生の希望が背骨で辿れること").isEqualTo("NEW");
