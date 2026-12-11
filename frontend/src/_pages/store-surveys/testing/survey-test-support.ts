@@ -13,6 +13,7 @@ export function permission(...permissions: PermissionCode[]) {
       permissions,
       line_linked: false,
       email_verified: false,
+      version: 0,
     },
     isLoading: false,
     failure: null,

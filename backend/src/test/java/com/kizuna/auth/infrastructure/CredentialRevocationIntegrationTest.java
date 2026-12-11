@@ -332,7 +332,8 @@ class CredentialRevocationIntegrationTest {
               () ->
                   transaction.executeWithoutResult(
                       status -> {
-                        User target = guard.loadForSuspension(second.getId());
+                        // 権限変更が二人目の行の版を一つ進めた後で、その版を押さえる
+                        User target = guard.loadForSuspension(second.getId(), 1L);
                         credentials.stop(target);
                         users.saveAndFlush(target);
                       }));
@@ -376,12 +377,13 @@ class CredentialRevocationIntegrationTest {
       assertThat(shared.await(10, TimeUnit.SECONDS)).isTrue();
       var command =
           new RoleCommand.Update(
-              "失効検証-" + UUID.randomUUID(),
-              Set.of(PermissionCode.CUSTOMER_MANAGE.name()),
-              roleVersion);
+              "失効検証-" + UUID.randomUUID(), Set.of(PermissionCode.CUSTOMER_MANAGE.name()));
       Future<?> change =
           executor.submit(
-              () -> context.getBean(RoleService.class).update(grantee.getId(), changed, command));
+              () ->
+                  context
+                      .getBean(RoleService.class)
+                      .update(grantee.getId(), changed, roleVersion, command));
       awaitLockWait();
       proceed.countDown();
       grant.get(10, TimeUnit.SECONDS);

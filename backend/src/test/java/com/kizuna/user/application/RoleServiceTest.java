@@ -15,6 +15,7 @@ import static org.mockito.Mockito.when;
 
 import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.user.domain.LastRoleManageHolderException;
 import com.kizuna.user.domain.Permission;
@@ -24,7 +25,6 @@ import com.kizuna.user.domain.Role;
 import com.kizuna.user.domain.RoleInUseException;
 import com.kizuna.user.domain.RoleRepository;
 import com.kizuna.user.domain.RoleSummary;
-import com.kizuna.user.domain.StaleRoleUpdateException;
 import com.kizuna.user.domain.SystemRoleImmutableException;
 import com.kizuna.user.domain.User;
 import com.kizuna.user.domain.UserCredentialsChanged;
@@ -110,8 +110,8 @@ class RoleServiceTest {
     return new RoleCommand.Create(name, permissions);
   }
 
-  private RoleCommand.Update updateCommand(String name, Set<String> permissions, long version) {
-    return new RoleCommand.Update(name, permissions, version);
+  private RoleCommand.Update updateCommand(String name, Set<String> permissions) {
+    return new RoleCommand.Update(name, permissions);
   }
 
   private RoleSummary summary(long id, String name, boolean systemRole, long permissionCount) {
@@ -134,6 +134,11 @@ class RoleServiceTest {
       @Override
       public long getPermissionCount() {
         return permissionCount;
+      }
+
+      @Override
+      public Long getVersion() {
+        return 0L;
       }
     };
   }
@@ -233,7 +238,7 @@ class RoleServiceTest {
     when(roleRepository.saveAndFlush(existing)).thenThrow(roleNameViolation());
 
     assertThatThrownBy(
-            () -> service.update(9L, 7L, updateCommand("店長", Set.of("ORDER_MANAGE"), 0L)))
+            () -> service.update(9L, 7L, 0L, updateCommand("店長", Set.of("ORDER_MANAGE"))))
         .isInstanceOfSatisfying(
             DuplicateValueException.class,
             e -> assertThat(e.details()).containsExactly(entry("name", DUPLICATE_NAME)))
@@ -259,7 +264,7 @@ class RoleServiceTest {
     when(roleRepository.saveAndFlush(existing)).thenReturn(existing);
 
     RoleViews.Detail res =
-        service.update(9L, 7L, updateCommand("受付リーダー", Set.of("CUSTOMER_MANAGE"), 0L));
+        service.update(9L, 7L, 0L, updateCommand("受付リーダー", Set.of("CUSTOMER_MANAGE")));
 
     assertThat(existing.getName()).isEqualTo("受付リーダー");
     assertThat(existing.getPermissionIds()).containsExactly(CUSTOMER_MANAGE_ID);
@@ -277,7 +282,7 @@ class RoleServiceTest {
     when(roleRepository.saveAndFlush(existing)).thenReturn(existing);
     when(roleManageHolderGuard.lockRoleHolders(7L)).thenReturn(List.of(staff, serviceIdentity));
 
-    service.update(9L, 7L, updateCommand("受付", Set.of("CUSTOMER_MANAGE"), 0L));
+    service.update(9L, 7L, 0L, updateCommand("受付", Set.of("CUSTOMER_MANAGE")));
 
     assertThat(staff.getCredentialVersion()).isEqualTo(1L);
     assertThat(serviceIdentity.getCredentialVersion()).isEqualTo(1L);
@@ -297,7 +302,7 @@ class RoleServiceTest {
     when(roleRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(existing));
     when(roleRepository.saveAndFlush(existing)).thenReturn(existing);
 
-    service.update(9L, 7L, updateCommand("受付リーダー", Set.of("ORDER_MANAGE"), 0L));
+    service.update(9L, 7L, 0L, updateCommand("受付リーダー", Set.of("ORDER_MANAGE")));
 
     verifyNoInteractions(userRepository, roleManageHolderGuard);
     assertThat(events).isEmpty();
@@ -318,27 +323,23 @@ class RoleServiceTest {
   }
 
   @Test
-  void update_unknownId_throwsNotFound() {
-    when(permissionRepository.findByCodeIn(Set.of("ORDER_MANAGE")))
-        .thenReturn(List.of(permission(ORDER_MANAGE_ID, PermissionCode.ORDER_MANAGE)));
+  void update_unknownIdWithUnknownPermission_isNotFoundBeforeTheBadRequest() {
     when(roleRepository.findByIdForUpdate(404L)).thenReturn(Optional.empty());
 
     assertThatThrownBy(
-            () -> service.update(9L, 404L, updateCommand("受付", Set.of("ORDER_MANAGE"), 0L)))
+            () -> service.update(9L, 404L, 0L, updateCommand("受付", Set.of("NOT_A_CODE"))))
         .isInstanceOf(NotFoundException.class);
   }
 
   @Test
-  void update_staleVersion_throwsConflictWithoutMutating() {
+  void update_staleVersion_isAPreconditionFailureBeforeTheBadRequestAndMutatesNothing() {
     Role existing = role(7L, "受付", false, Set.of(ORDER_MANAGE_ID));
     ReflectionTestUtils.setField(existing, "version", 3L);
-    when(permissionRepository.findByCodeIn(Set.of("CUSTOMER_MANAGE")))
-        .thenReturn(List.of(permission(CUSTOMER_MANAGE_ID, PermissionCode.CUSTOMER_MANAGE)));
     when(roleRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(existing));
 
     assertThatThrownBy(
-            () -> service.update(9L, 7L, updateCommand("受付リーダー", Set.of("CUSTOMER_MANAGE"), 2L)))
-        .isInstanceOf(StaleRoleUpdateException.class);
+            () -> service.update(9L, 7L, 2L, updateCommand("受付リーダー", Set.of("NOT_A_CODE"))))
+        .isInstanceOf(PreconditionFailedException.class);
 
     assertThat(existing.getName()).isEqualTo("受付");
     verify(roleRepository, never()).saveAndFlush(any());
@@ -352,7 +353,7 @@ class RoleServiceTest {
     when(roleRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(existing));
 
     assertThatThrownBy(
-            () -> service.update(9L, 1L, updateCommand("別名", Set.of("CUSTOMER_MANAGE"), 0L)))
+            () -> service.update(9L, 1L, 0L, updateCommand("別名", Set.of("CUSTOMER_MANAGE"))))
         .isInstanceOf(SystemRoleImmutableException.class);
 
     verify(roleRepository, never()).saveAndFlush(any());
@@ -368,7 +369,7 @@ class RoleServiceTest {
     when(roleRepository.findIdsByPermissionCode("ROLE_MANAGE")).thenReturn(Set.of());
     when(roleRepository.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-    service.update(9L, 1L, updateCommand("統括", Set.of("CUSTOMER_MANAGE"), 0L));
+    service.update(9L, 1L, 0L, updateCommand("統括", Set.of("CUSTOMER_MANAGE")));
 
     assertThat(existing.getPermissionIds()).containsExactly(CUSTOMER_MANAGE_ID);
     assertThat(existing.getName()).isEqualTo("統括");
@@ -389,7 +390,7 @@ class RoleServiceTest {
 
     assertThatThrownBy(
             () ->
-                service.update(9L, GUARDED_ROLE, updateCommand("IT管理", Set.of("STORE_MANAGE"), 0L)))
+                service.update(9L, GUARDED_ROLE, 0L, updateCommand("IT管理", Set.of("STORE_MANAGE"))))
         .isInstanceOf(LastRoleManageHolderException.class);
 
     assertThat(existing.getPermissionIds()).containsExactly(ROLE_MANAGE_ID);
@@ -407,7 +408,7 @@ class RoleServiceTest {
         .thenReturn(Set.of(GUARDED_ROLE, OTHER_ROLE_MANAGE_ROLE));
     when(roleRepository.saveAndFlush(existing)).thenReturn(existing);
 
-    service.update(9L, GUARDED_ROLE, updateCommand("IT管理", Set.of("STORE_MANAGE"), 0L));
+    service.update(9L, GUARDED_ROLE, 0L, updateCommand("IT管理", Set.of("STORE_MANAGE")));
 
     assertThat(existing.getPermissionIds()).containsExactly(ORDER_MANAGE_ID);
     var order = inOrder(roleRepository, roleManageHolderGuard);
@@ -424,7 +425,7 @@ class RoleServiceTest {
     when(roleRepository.findByIdForUpdate(GUARDED_ROLE)).thenReturn(Optional.of(existing));
     when(roleRepository.saveAndFlush(existing)).thenReturn(existing);
 
-    service.update(9L, GUARDED_ROLE, updateCommand("IT管理（改名）", Set.of("ROLE_MANAGE"), 0L));
+    service.update(9L, GUARDED_ROLE, 0L, updateCommand("IT管理（改名）", Set.of("ROLE_MANAGE")));
 
     assertThat(existing.getName()).isEqualTo("IT管理（改名）");
     verifyNoInteractions(roleManageHolderGuard);
@@ -440,7 +441,7 @@ class RoleServiceTest {
         .thenReturn(Set.of(GUARDED_ROLE));
     when(roleRepository.saveAndFlush(existing)).thenReturn(existing);
 
-    service.update(9L, GUARDED_ROLE, updateCommand("IT管理", Set.of("STORE_MANAGE"), 0L));
+    service.update(9L, GUARDED_ROLE, 0L, updateCommand("IT管理", Set.of("STORE_MANAGE")));
 
     verify(roleManageHolderGuard).requireAfterRolePermissionRemoval(GUARDED_ROLE);
   }
@@ -449,7 +450,32 @@ class RoleServiceTest {
   void delete_unknownId_throwsNotFound() {
     when(roleRepository.findById(404L)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.delete(9L, 404L)).isInstanceOf(NotFoundException.class);
+    assertThatThrownBy(() -> service.delete(9L, 404L, 0L)).isInstanceOf(NotFoundException.class);
+    verify(roleRepository, never()).delete(any());
+  }
+
+  @Test
+  void delete_staleVersion_isAPreconditionFailureBeforeTheSystemRoleRefusal() {
+    Role existing = role(1L, "HQ管理者", true, Set.of(ORDER_MANAGE_ID));
+    ReflectionTestUtils.setField(existing, "version", 3L);
+    when(roleRepository.findById(1L)).thenReturn(Optional.of(existing));
+
+    assertThatThrownBy(() -> service.delete(9L, 1L, 2L))
+        .isInstanceOf(PreconditionFailedException.class);
+
+    verify(roleRepository, never()).delete(any());
+  }
+
+  @Test
+  void delete_staleVersion_isAPreconditionFailureBeforeTheInUseRefusal() {
+    Role existing = role(7L, "受付", false, Set.of(ORDER_MANAGE_ID));
+    ReflectionTestUtils.setField(existing, "version", 3L);
+    when(roleRepository.findById(7L)).thenReturn(Optional.of(existing));
+    lenient().when(userRepository.existsByRoleId(7L)).thenReturn(true);
+
+    assertThatThrownBy(() -> service.delete(9L, 7L, 2L))
+        .isInstanceOf(PreconditionFailedException.class);
+
     verify(roleRepository, never()).delete(any());
   }
 
@@ -459,7 +485,7 @@ class RoleServiceTest {
     when(roleRepository.findById(7L)).thenReturn(Optional.of(existing));
     when(userRepository.existsByRoleId(7L)).thenReturn(false);
 
-    service.delete(9L, 7L);
+    service.delete(9L, 7L, 0L);
 
     verify(roleRepository).delete(existing);
   }
@@ -469,7 +495,7 @@ class RoleServiceTest {
     Role existing = role(1L, "HQ管理者", true, Set.of(ORDER_MANAGE_ID));
     when(roleRepository.findById(1L)).thenReturn(Optional.of(existing));
 
-    assertThatThrownBy(() -> service.delete(9L, 1L))
+    assertThatThrownBy(() -> service.delete(9L, 1L, 0L))
         .isInstanceOf(SystemRoleImmutableException.class);
 
     verify(roleRepository, never()).delete(any());
@@ -481,7 +507,7 @@ class RoleServiceTest {
     when(roleRepository.findById(7L)).thenReturn(Optional.of(existing));
     when(userRepository.existsByRoleId(7L)).thenReturn(true);
 
-    assertThatThrownBy(() -> service.delete(9L, 7L)).isInstanceOf(RoleInUseException.class);
+    assertThatThrownBy(() -> service.delete(9L, 7L, 0L)).isInstanceOf(RoleInUseException.class);
 
     verify(roleRepository, never()).delete(any());
   }
@@ -502,7 +528,7 @@ class RoleServiceTest {
         .when(roleRepository)
         .flush();
 
-    assertThatThrownBy(() -> service.delete(9L, 7L)).isInstanceOf(RoleInUseException.class);
+    assertThatThrownBy(() -> service.delete(9L, 7L, 0L)).isInstanceOf(RoleInUseException.class);
   }
 
   @Test
@@ -521,7 +547,7 @@ class RoleServiceTest {
                 "fk_t_role_permissions_role"));
     doThrow(violation).when(roleRepository).flush();
 
-    assertThatThrownBy(() -> service.delete(9L, 7L)).isSameAs(violation);
+    assertThatThrownBy(() -> service.delete(9L, 7L, 0L)).isSameAs(violation);
   }
 
   @Test
@@ -553,7 +579,7 @@ class RoleServiceTest {
     when(roleRepository.findIdsByPermissionCode("ROLE_MANAGE")).thenReturn(Set.of());
     when(roleRepository.saveAndFlush(existing)).thenReturn(existing);
 
-    service.update(9L, GUARDED_ROLE, updateCommand("受付", Set.of("CUSTOMER_MANAGE"), 0L));
+    service.update(9L, GUARDED_ROLE, 0L, updateCommand("受付", Set.of("CUSTOMER_MANAGE")));
 
     verify(roleManageHolderGuard, never()).requireAfterRolePermissionRemoval(any());
   }

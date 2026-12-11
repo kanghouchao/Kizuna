@@ -59,28 +59,31 @@ describe('staffApi', () => {
       expect.objectContaining({ role_ids: [2] })
     );
   });
-  it('update は /staff/:id を PUT し version を往復する', async () => {
-    const res = await staffApi.update(1, {
-      role_ids: [1, 2],
-      store_ids: [],
-      version: 7,
-    });
+  it('update は /staff/:id を PUT し、版を本文ではなく If-Match で送る', async () => {
+    const res = await staffApi.update(1, { role_ids: [1, 2], store_ids: [] }, 7);
     expect(res).toEqual({ ok: true, url: '/staff/1' });
-    // 楽観ロックの往復契約: 更新ボディに version が含まれること
-    expect(apiClient.put).toHaveBeenCalledWith('/staff/1', expect.objectContaining({ version: 7 }));
+    expect(apiClient.put).toHaveBeenLastCalledWith(
+      '/staff/1',
+      { role_ids: [1, 2], store_ids: [] },
+      { headers: { 'If-Match': '"7"' } }
+    );
   });
   it('grantableRoles は /staff/grantable-roles を GET する', async () => {
     const res = await staffApi.grantableRoles();
     expect(res).toEqual({ ok: true, url: '/staff/grantable-roles' });
   });
-  // 停止・再開は本体を持たない専用端点（版の往復も無い）
-  it('suspend は /staff/{id}/suspension を POST する', async () => {
-    await staffApi.suspend(7);
-    expect(apiClient.post).toHaveBeenCalledWith('/staff/7/suspension');
+  // 停止・再開は本体を持たない専用端点で、版は If-Match で送る
+  it('suspend は /staff/{id}/suspension を本文なしで POST し、版を If-Match で送る', async () => {
+    await staffApi.suspend(7, 3);
+    expect(apiClient.post).toHaveBeenLastCalledWith('/staff/7/suspension', undefined, {
+      headers: { 'If-Match': '"3"' },
+    });
   });
-  it('resume は /staff/{id}/resumption を POST する', async () => {
-    await staffApi.resume(7);
-    expect(apiClient.post).toHaveBeenCalledWith('/staff/7/resumption');
+  it('resume は /staff/{id}/resumption を本文なしで POST し、版を If-Match で送る', async () => {
+    await staffApi.resume(7, 4);
+    expect(apiClient.post).toHaveBeenLastCalledWith('/staff/7/resumption', undefined, {
+      headers: { 'If-Match': '"4"' },
+    });
   });
   // 仮パスワードの生値はこの応答にしか現れないので、本体をそのまま返す
   it('resetPassword は /staff/{id}/password-reset を POST し応答本体を返す', async () => {
@@ -116,18 +119,24 @@ describe('roleApi', () => {
       permissions: ['ORDER_MANAGE'],
     });
   });
-  it('update は /roles/:id を PUT し version を往復する', async () => {
-    const res = await roleApi.update(5, {
-      name: '受付担当',
-      permissions: ['ORDER_MANAGE', 'CUSTOMER_MANAGE'],
-      version: 3,
-    });
+  it('update は /roles/:id を PUT し、版を本文ではなく If-Match で送る', async () => {
+    const res = await roleApi.update(
+      5,
+      { name: '受付担当', permissions: ['ORDER_MANAGE', 'CUSTOMER_MANAGE'] },
+      3
+    );
     expect(res).toEqual({ ok: true, url: '/roles/5' });
-    expect(apiClient.put).toHaveBeenCalledWith('/roles/5', expect.objectContaining({ version: 3 }));
+    expect(apiClient.put).toHaveBeenLastCalledWith(
+      '/roles/5',
+      { name: '受付担当', permissions: ['ORDER_MANAGE', 'CUSTOMER_MANAGE'] },
+      { headers: { 'If-Match': '"3"' } }
+    );
   });
-  it('remove は /roles/:id を DELETE する', async () => {
-    await roleApi.remove(5);
-    expect(apiClient.delete).toHaveBeenCalledWith('/roles/5');
+  it('remove は /roles/:id を DELETE し、版を If-Match で送る', async () => {
+    await roleApi.remove(5, 2);
+    expect(apiClient.delete).toHaveBeenLastCalledWith('/roles/5', {
+      headers: { 'If-Match': '"2"' },
+    });
   });
   it('permissions は /permissions を GET する', async () => {
     const res = await roleApi.permissions();

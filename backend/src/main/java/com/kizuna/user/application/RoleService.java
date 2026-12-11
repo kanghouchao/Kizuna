@@ -11,7 +11,6 @@ import com.kizuna.user.domain.PermissionRepository;
 import com.kizuna.user.domain.Role;
 import com.kizuna.user.domain.RoleInUseException;
 import com.kizuna.user.domain.RoleRepository;
-import com.kizuna.user.domain.StaleRoleUpdateException;
 import com.kizuna.user.domain.SystemRoleImmutableException;
 import com.kizuna.user.domain.UserRepository;
 import java.util.List;
@@ -53,7 +52,8 @@ public class RoleService {
                     summary.getId(),
                     summary.getName(),
                     Boolean.TRUE.equals(summary.getSystemRole()),
-                    summary.getPermissionCount()))
+                    summary.getPermissionCount(),
+                    summary.getVersion()))
         .toList();
   }
 
@@ -87,15 +87,11 @@ public class RoleService {
   }
 
   @Transactional
-  public RoleViews.Detail update(long actorId, Long id, RoleCommand.Update command) {
-    Map<Long, String> codesById = requirePermissions(command.permissions());
+  public RoleViews.Detail update(long actorId, Long id, long version, RoleCommand.Update command) {
     // ロックはロール行から取る（順序は RoleRepository#findByIdForUpdate）。
     Role role = roleRepository.findByIdForUpdate(id).orElseThrow(() -> notFound(id));
-    // 陳腐化した編集フォームの提出は JPA の @Version では捕まらない（再読込後の正当な更新に見える）
-    // ため、応答で往復させた version を明示比対して 409 で拒否する。
-    if (!role.getVersion().equals(command.version())) {
-      throw new StaleRoleUpdateException("他の管理者が更新しました。最新の内容を確認してください");
-    }
+    role.requireVersion(version);
+    Map<Long, String> codesById = requirePermissions(command.permissions());
     // 既定ロールも権限を編集できるので ROLE_MANAGE 保持者をゼロにしない検査から外さない。
     if (!command.permissions().contains(ROLE_MANAGE)
         && roleRepository.findIdsByPermissionCode(ROLE_MANAGE).contains(role.getId())) {
@@ -122,8 +118,9 @@ public class RoleService {
   }
 
   @Transactional
-  public void delete(long actorId, Long id) {
+  public void delete(long actorId, Long id, long version) {
     Role role = roleRepository.findById(id).orElseThrow(() -> notFound(id));
+    role.requireVersion(version);
     if (Boolean.TRUE.equals(role.getSystemRole())) {
       throw new SystemRoleImmutableException("平台既定ロールは削除できません");
     }

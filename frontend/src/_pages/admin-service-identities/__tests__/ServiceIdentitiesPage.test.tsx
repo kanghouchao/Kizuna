@@ -27,6 +27,7 @@ const identity = (
   enabled: true,
   roles: [{ id: 3, name: 'バッチ実行' }],
   store_ids: [10],
+  version: 0,
   ...override,
 });
 
@@ -46,11 +47,12 @@ describe('サービスID管理ページ', () => {
     mockedApi.resume.mockResolvedValue(undefined);
     mockedApi.list.mockResolvedValue(
       paginated([
-        identity({ id: 1, display_name: '夜間バッチ', enabled: true }),
+        identity({ id: 1, display_name: '夜間バッチ', enabled: true, version: 3 }),
         identity({
           id: 2,
           display_name: '外部連携',
           enabled: false,
+          version: 5,
           roles: [{ id: 4, name: '連携用' }],
           store_ids: [],
         }),
@@ -89,7 +91,7 @@ describe('サービスID管理ページ', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '停止する' }));
 
-    await waitFor(() => expect(mockedApi.suspend).toHaveBeenCalledWith(1));
+    await waitFor(() => expect(mockedApi.suspend).toHaveBeenCalledWith(1, 3));
     expect(notify.success).toHaveBeenCalledWith('サービスIDを停止しました');
     await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(2));
   });
@@ -98,9 +100,47 @@ describe('サービスID管理ページ', () => {
     render(<ServiceIdentitiesPage />);
     fireEvent.click(await screen.findByRole('button', { name: '再開' }));
 
-    await waitFor(() => expect(mockedApi.resume).toHaveBeenCalledWith(2));
+    await waitFor(() => expect(mockedApi.resume).toHaveBeenCalledWith(2, 5));
     expect(notify.success).toHaveBeenCalledWith('サービスIDを再開しました');
     await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(2));
+  });
+
+  // 412 は一覧の版が古い合図。行には失われる入力が無いので、その場で取り直して最新の版で送り直せる
+  it('停止の 412 は一覧を取り直し、取り直した版で停止し直せること', async () => {
+    mockedApi.suspend.mockRejectedValueOnce({ response: { status: 412, data: {} } });
+    render(<ServiceIdentitiesPage />);
+    await screen.findByText('夜間バッチ');
+    mockedApi.list.mockResolvedValue(
+      paginated([identity({ id: 1, display_name: '夜間バッチ', enabled: true, version: 4 })])
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '停止' }));
+    fireEvent.click(await screen.findByRole('button', { name: '停止する' }));
+    await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText('外部連携')).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: '停止' }));
+    fireEvent.click(await screen.findByRole('button', { name: '停止する' }));
+    await waitFor(() => expect(mockedApi.suspend).toHaveBeenLastCalledWith(1, 4));
+    expect(mockedApi.suspend).toHaveBeenCalledTimes(2);
+  });
+
+  it('再開の 412 は一覧を取り直し、取り直した版で再開し直せること', async () => {
+    mockedApi.resume.mockRejectedValueOnce({ response: { status: 412, data: {} } });
+    render(<ServiceIdentitiesPage />);
+    await screen.findByText('外部連携');
+    mockedApi.list.mockResolvedValue(
+      paginated([identity({ id: 2, display_name: '外部連携', enabled: false, version: 6 })])
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '再開' }));
+    await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText('夜間バッチ')).not.toBeInTheDocument());
+    expect(notify.success).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '再開' }));
+    await waitFor(() => expect(mockedApi.resume).toHaveBeenLastCalledWith(2, 6));
+    expect(mockedApi.resume).toHaveBeenCalledTimes(2);
   });
 
   it('追加と編集は作成・編集画面への link であること', async () => {

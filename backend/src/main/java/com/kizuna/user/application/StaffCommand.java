@@ -24,7 +24,5 @@ public sealed interface StaffCommand {
     }
   }
 
-  /** version は応答で往復させた楽観ロックの版。 */
-  record UpdateGrants(Set<Long> roleIds, Set<Long> storeIds, Long version)
-      implements StaffCommand {}
+  record UpdateGrants(Set<Long> roleIds, Set<Long> storeIds) implements StaffCommand {}
 }

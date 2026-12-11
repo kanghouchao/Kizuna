@@ -1,4 +1,4 @@
-import { apiClient } from '@/shared/api';
+import { apiClient, ifMatch } from '@/shared/api';
 import {
   LoginResponse,
   PasswordChangeRequest,
@@ -18,8 +18,8 @@ export const authApi = {
     const response = await apiClient.get('/me');
     return response.data;
   },
-  updateMe: async (data: MeUpdateRequest): Promise<MeResponse> => {
-    const response = await apiClient.put('/me', data);
+  updateMe: async (data: MeUpdateRequest, version: number): Promise<MeResponse> => {
+    const response = await apiClient.put('/me', data, ifMatch(version));
     return response.data;
   },
   stores: async (): Promise<AuthorizedStore[]> => {

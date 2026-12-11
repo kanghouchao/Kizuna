@@ -24,11 +24,7 @@ public class AdminStaffUpdateRequest {
   @NotNull(message = "store_ids is required")
   private Set<@NotNull(message = "store_ids must not contain null") Long> storeIds;
 
-  /** 楽観ロック用バージョン（応答の version をそのまま往復する。不一致は 409）。 */
-  @NotNull(message = "version is required")
-  private Long version;
-
   public StaffCommand.UpdateGrants command() {
-    return new StaffCommand.UpdateGrants(roleIds, storeIds, version);
+    return new StaffCommand.UpdateGrants(roleIds, storeIds);
   }
 }

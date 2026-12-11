@@ -102,7 +102,12 @@ class RoleRowLockPremiseIntegrationTest {
               () ->
                   context
                       .getBean(RoleService.class)
-                      .update(1L, role, command(role, PermissionCode.CUSTOMER_MANAGE)));
+                      .update(
+                          1L,
+                          role,
+                          jdbc.queryForObject(
+                              "select version from t_roles where id = ?", Long.class, role),
+                          command(role, PermissionCode.CUSTOMER_MANAGE)));
       assertThat(paused.await(10, TimeUnit.SECONDS)).isTrue();
       try {
         assertThat(probe(role)).isEqualTo("55P03");
@@ -173,8 +178,7 @@ class RoleRowLockPremiseIntegrationTest {
   private RoleCommand.Update command(long role, PermissionCode permission) {
     return new RoleCommand.Update(
         jdbc.queryForObject("select name from t_roles where id = ?", String.class, role),
-        Set.of(permission.name()),
-        jdbc.queryForObject("select version from t_roles where id = ?", Long.class, role));
+        Set.of(permission.name()));
   }
 
   private long permissionId(PermissionCode permission) {

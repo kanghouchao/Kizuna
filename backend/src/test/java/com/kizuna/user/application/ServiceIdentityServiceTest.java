@@ -8,15 +8,16 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.user.domain.InvalidRoleGrantException;
 import com.kizuna.user.domain.Role;
 import com.kizuna.user.domain.RoleRepository;
 import com.kizuna.user.domain.RoleSummary;
-import com.kizuna.user.domain.StaleServiceIdentityUpdateException;
 import com.kizuna.user.domain.User;
 import com.kizuna.user.domain.UserRepository;
 import com.kizuna.user.domain.UserType;
@@ -82,8 +83,8 @@ class ServiceIdentityServiceTest {
     return new ServiceIdentityCommand.Create("夜間バッチ", roleIds, Set.of(1L));
   }
 
-  private ServiceIdentityCommand.UpdateGrants updateCommand(Set<Long> roleIds, long version) {
-    return new ServiceIdentityCommand.UpdateGrants(roleIds, Set.of(2L), version);
+  private ServiceIdentityCommand.UpdateGrants updateCommand(Set<Long> roleIds) {
+    return new ServiceIdentityCommand.UpdateGrants(roleIds, Set.of(2L));
   }
 
   @Test
@@ -184,7 +185,7 @@ class ServiceIdentityServiceTest {
     when(repository.saveAndFlush(existing)).thenReturn(existing);
 
     ServiceIdentityViews.Detail res =
-        service.update(9L, 5L, updateCommand(Set.of(CUSTOM_ROLE), 0L));
+        service.update(9L, 5L, 0L, updateCommand(Set.of(CUSTOM_ROLE)));
 
     assertThat(existing.getStoreIds()).containsExactly(2L);
     assertThat(res.storeIds()).containsExactly(2L);
@@ -196,30 +197,29 @@ class ServiceIdentityServiceTest {
   @Test
   @DisplayName("既定ロール（is_system）を載せた授権変更は 400 で拒絶される")
   void update_rejectsSystemRoleGrant() {
+    when(repository.findById(5L)).thenReturn(Optional.of(serviceIdentity(5L, Set.of(CUSTOM_ROLE))));
     when(roleRepository.findAllById(Set.of(SYSTEM_ROLE)))
         .thenReturn(List.of(role(SYSTEM_ROLE, "任意の名称", true)));
 
-    assertThatThrownBy(() -> service.update(9L, 5L, updateCommand(Set.of(SYSTEM_ROLE), 0L)))
+    assertThatThrownBy(() -> service.update(9L, 5L, 0L, updateCommand(Set.of(SYSTEM_ROLE))))
         .isInstanceOf(InvalidRoleGrantException.class);
     verify(repository, never()).saveAndFlush(any());
   }
 
   @Test
-  @DisplayName("version 不一致の授権変更は 409 で拒絶される")
-  void update_staleVersion_conflicts() {
-    when(roleRepository.findAllById(Set.of(CUSTOM_ROLE)))
-        .thenReturn(List.of(role(CUSTOM_ROLE, "バッチ実行", false)));
+  @DisplayName("古い版の授権変更はロールの検査より先に 412 で拒絶され、ロールを押さえない")
+  void update_staleVersion_isAPreconditionFailureBeforeTheRoleCheck() {
     when(repository.findById(5L)).thenReturn(Optional.of(serviceIdentity(5L, Set.of(CUSTOM_ROLE))));
 
-    assertThatThrownBy(() -> service.update(9L, 5L, updateCommand(Set.of(CUSTOM_ROLE), 1L)))
-        .isInstanceOf(StaleServiceIdentityUpdateException.class);
+    assertThatThrownBy(() -> service.update(9L, 5L, 1L, updateCommand(Set.of(SYSTEM_ROLE))))
+        .isInstanceOf(PreconditionFailedException.class);
+    verifyNoInteractions(roleRepository);
+    verify(repository, never()).saveAndFlush(any());
   }
 
   @Test
   @DisplayName("本人種別 SERVICE 以外の行は存在しても「見つからない」に倒す")
   void update_nonServiceTarget_isNotFound() {
-    when(roleRepository.findAllById(Set.of(CUSTOM_ROLE)))
-        .thenReturn(List.of(role(CUSTOM_ROLE, "バッチ実行", false)));
     User staff =
         User.builder()
             .email("staff@kizuna.test")
@@ -232,11 +232,12 @@ class ServiceIdentityServiceTest {
             .build();
     when(repository.findById(6L)).thenReturn(Optional.of(staff));
 
-    assertThatThrownBy(() -> service.update(9L, 6L, updateCommand(Set.of(CUSTOM_ROLE), 0L)))
+    assertThatThrownBy(() -> service.update(9L, 6L, 0L, updateCommand(Set.of(SYSTEM_ROLE))))
         .isInstanceOf(NotFoundException.class);
+    verifyNoInteractions(roleRepository);
   }
 
-  // 停止・再開は素の findById でなく行ロック付きの読みを使う（冪等 204 を並行再送でも守る）。
+  // 停止・再開は素の findById でなく行ロック付きの読みを使い、版はその行で照合する。
   // 素の読みへ退行すると下のスタブに当たらず NotFound になり、両テストが赤くなる。
   @Test
   @DisplayName("停止は行を押さえて enabled=false へ落とし、停止済みへの再送は何も書かない（冪等）")
@@ -245,10 +246,10 @@ class ServiceIdentityServiceTest {
     when(repository.findByIdForUpdate(5L)).thenReturn(Optional.of(existing));
     when(repository.saveAndFlush(existing)).thenReturn(existing);
 
-    service.suspend(9L, 5L);
+    service.suspend(9L, 5L, 0L);
     assertThat(existing.getEnabled()).isFalse();
 
-    service.suspend(9L, 5L);
+    service.suspend(9L, 5L, 0L);
     verify(credentialOperations, times(2)).stop(existing);
     verify(repository).saveAndFlush(existing);
   }
@@ -261,11 +262,26 @@ class ServiceIdentityServiceTest {
     when(repository.findByIdForUpdate(5L)).thenReturn(Optional.of(existing));
     when(repository.saveAndFlush(existing)).thenReturn(existing);
 
-    service.resume(9L, 5L);
+    service.resume(9L, 5L, 0L);
     assertThat(existing.getEnabled()).isTrue();
 
-    service.resume(9L, 5L);
+    service.resume(9L, 5L, 0L);
     verify(repository).saveAndFlush(existing);
+  }
+
+  @Test
+  @DisplayName("停止・再開は押さえた行の版を照合し、古ければ 412 で何も書かない")
+  void suspendAndResume_compareTheVersionOfTheLockedRow() {
+    User existing = serviceIdentity(5L, Set.of(CUSTOM_ROLE));
+    ReflectionTestUtils.setField(existing, "version", 4L);
+    when(repository.findByIdForUpdate(5L)).thenReturn(Optional.of(existing));
+
+    assertThatThrownBy(() -> service.suspend(9L, 5L, 3L))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(() -> service.resume(9L, 5L, 3L))
+        .isInstanceOf(PreconditionFailedException.class);
+    verifyNoInteractions(credentialOperations);
+    verify(repository, never()).saveAndFlush(any());
   }
 
   @Test
@@ -302,6 +318,11 @@ class ServiceIdentityServiceTest {
       @Override
       public long getPermissionCount() {
         return 1L;
+      }
+
+      @Override
+      public Long getVersion() {
+        return 0L;
       }
     };
   }

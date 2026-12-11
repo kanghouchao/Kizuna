@@ -9,7 +9,7 @@ import {
   useStoreContext,
 } from '@/entities/user';
 import { roleSetLabel, storeSetLabel } from '@/features/staff-management';
-import { useDeleteAction, useListPage, useWrite } from '@/shared/lib';
+import { useDeleteAction, useListPage, useVersionedWrite } from '@/shared/lib';
 import { ListPage } from '@/widgets/list-page';
 import {
   Badge,
@@ -45,20 +45,25 @@ export default function ServiceIdentitiesPage() {
 
   // 停止は実行中の定期処理を次回から止める操作なので確認を挟む
   const suspension = useDeleteAction<ServiceIdentitySummaryResponse>({
-    remove: identity => serviceIdentityApi.suspend(identity.id ?? 0),
+    remove: identity => serviceIdentityApi.suspend(identity.id ?? 0, identity.version),
     successMessage: 'サービスIDを停止しました',
     errorMessage: 'サービスIDの停止に失敗しました',
     reload: list.reload,
   });
 
-  // 再開は元に戻す操作なので確認を挟まない
-  const { busy: resuming, write } = useWrite();
-  const resume = (identity: ServiceIdentitySummaryResponse) =>
-    void write(() => serviceIdentityApi.resume(identity.id ?? 0), {
-      success: 'サービスIDを再開しました',
-      failure: 'サービスIDの再開に失敗しました',
-      onSuccess: () => list.reload(),
-    });
+  // 再開は元に戻す操作なので確認を挟まない。行には失われる入力が無いので、版の競合はその場で取り直す
+  const resumption = useVersionedWrite(list.reload);
+  const resume = async (identity: ServiceIdentitySummaryResponse) => {
+    const outcome = await resumption.write(
+      () => serviceIdentityApi.resume(identity.id ?? 0, identity.version),
+      {
+        success: 'サービスIDを再開しました',
+        failure: 'サービスIDの再開に失敗しました',
+        onSuccess: () => list.reload(),
+      }
+    );
+    if (outcome === 'conflict') await resumption.reload();
+  };
 
   return (
     <>
@@ -173,8 +178,8 @@ export default function ServiceIdentitiesPage() {
                       variant="ghost"
                       size="sm"
                       className="text-primary-strong"
-                      disabled={resuming}
-                      onClick={() => resume(identity)}
+                      disabled={resumption.busy}
+                      onClick={() => void resume(identity)}
                     >
                       再開
                     </Button>

@@ -49,8 +49,8 @@ describe('サービスIDの権限編集ページ', () => {
       reload: jest.fn(),
     } as unknown as ReturnType<typeof useStoreContext>);
     mockedApi.grantableRoles.mockResolvedValue([
-      { id: 20, name: '失効バッチ', system: false, permission_count: 3 },
-      { id: 21, name: '集計連携', system: false, permission_count: 1 },
+      { id: 20, name: '失効バッチ', system: false, permission_count: 3, version: 0 },
+      { id: 21, name: '集計連携', system: false, permission_count: 1, version: 0 },
     ]);
     mockedApi.get.mockResolvedValue(identity());
     mockedApi.update.mockResolvedValue(identity({ version: 8 }));
@@ -72,18 +72,14 @@ describe('サービスIDの権限編集ページ', () => {
     );
   });
 
-  it('保存は取得した version を往復し、成功したら一覧へ戻る', async () => {
+  it('保存は取得した版を If-Match へ渡し、成功したら一覧へ戻る', async () => {
     render(<ServiceIdentityEditPage />);
     fireEvent.click(await screen.findByRole('checkbox', { name: '集計連携' }));
     fireEvent.click(screen.getByRole('button', { name: 'すべて選択' }));
     fireEvent.click(screen.getByRole('button', { name: '保存する' }));
 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/admin/service-identities'));
-    expect(mockedApi.update).toHaveBeenCalledWith(42, {
-      role_ids: [20, 21],
-      store_ids: [1, 2],
-      version: 7,
-    });
+    expect(mockedApi.update).toHaveBeenCalledWith(42, { role_ids: [20, 21], store_ids: [1, 2] }, 7);
     expect(mockedNotify.success).toHaveBeenCalledWith('権限を更新しました');
   });
 
@@ -101,15 +97,11 @@ describe('サービスIDの権限編集ページ', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存する' }));
 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/admin/service-identities'));
-    expect(mockedApi.update).toHaveBeenLastCalledWith(42, {
-      role_ids: [20, 21],
-      store_ids: [],
-      version: 7,
-    });
+    expect(mockedApi.update).toHaveBeenLastCalledWith(42, { role_ids: [20, 21], store_ids: [] }, 7);
   });
 
-  it('409 は入力を残して保存のボタンのそばに案内を出し、読み込むと最新の授権と version で描き直す', async () => {
-    mockedApi.update.mockRejectedValueOnce({ response: { status: 409, data: {} } });
+  it('412 は入力を残して保存のボタンのそばに案内を出し、読み込むと最新の授権と版で描き直す', async () => {
+    mockedApi.update.mockRejectedValueOnce({ response: { status: 412, data: {} } });
     render(<ServiceIdentityEditPage />);
     fireEvent.click(await screen.findByRole('checkbox', { name: '集計連携' }));
     fireEvent.click(screen.getByRole('button', { name: '保存する' }));
@@ -136,7 +128,7 @@ describe('サービスIDの権限編集ページ', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: '保存する' }));
     await waitFor(() =>
-      expect(mockedApi.update).toHaveBeenLastCalledWith(42, expect.objectContaining({ version: 9 }))
+      expect(mockedApi.update).toHaveBeenLastCalledWith(42, expect.anything(), 9)
     );
   });
 

@@ -10,7 +10,6 @@ import com.kizuna.user.domain.InvalidRoleGrantException;
 import com.kizuna.user.domain.InvalidStoreScopeException;
 import com.kizuna.user.domain.Role;
 import com.kizuna.user.domain.RoleRepository;
-import com.kizuna.user.domain.StaleServiceIdentityUpdateException;
 import com.kizuna.user.domain.User;
 import com.kizuna.user.domain.UserRepository;
 import com.kizuna.user.domain.UserType;
@@ -64,7 +63,8 @@ public class ServiceIdentityService {
                 user.getDisplayName(),
                 user.getEnabled(),
                 rolesOf(user, roleNames),
-                new HashSet<>(user.getStoreIds())));
+                new HashSet<>(user.getStoreIds()),
+                user.getVersion()));
   }
 
   /**
@@ -86,7 +86,7 @@ public class ServiceIdentityService {
     };
   }
 
-  /** 1 件取得。編集中に競合（409）が起きたとき、一覧の現在ページに対象が居なくても最新の版を取り直せるようにするための経路。 */
+  /** 1 件取得。編集中に版の競合（412）が起きたとき、一覧の現在ページに対象が居なくても最新の版を取り直せるようにするための経路。 */
   @Transactional(readOnly = true)
   public ServiceIdentityViews.Detail get(Long id) {
     User user = requireServiceIdentity(id);
@@ -126,14 +126,10 @@ public class ServiceIdentityService {
   /** 授権（ロール×店舗集合）だけを更新する。停止・再開は専用端点の領分で、この面は enabled を受け取らない。 */
   @Transactional
   public ServiceIdentityViews.Detail update(
-      long actorId, Long id, ServiceIdentityCommand.UpdateGrants command) {
-    Map<Long, String> roleNames = requireCustomRoles(command.roleIds());
+      long actorId, Long id, long version, ServiceIdentityCommand.UpdateGrants command) {
     User user = requireServiceIdentity(id);
-    // 陳腐化した編集フォームの提出は JPA の @Version では捕まらない（再読込後の正当な更新に見える）
-    // ため、応答で往復させた version を明示比対して 409 で拒否する。
-    if (!user.getVersion().equals(command.version())) {
-      throw new StaleServiceIdentityUpdateException("他の管理者が更新しました。最新の内容を確認してください");
-    }
+    user.requireVersion(version);
+    Map<Long, String> roleNames = requireCustomRoles(command.roleIds());
     var before = BusinessAudit.grants(user);
     credentialOperations.reassignGrants(user, command.roleIds(), command.storeIds());
     user = save(user);
@@ -156,8 +152,9 @@ public class ServiceIdentityService {
    * サービスIDは対話ログインできず、失効させるセッションが無く、最後の管理権限保持者の母集団（ログインできる STAFF）にも入らない。
    */
   @Transactional
-  public void suspend(long actorId, Long id) {
+  public void suspend(long actorId, Long id, long version) {
     User user = requireServiceIdentityForUpdate(id);
+    user.requireVersion(version);
     var before = BusinessAudit.grants(user);
     boolean wasEnabled = user.getEnabled();
     credentialOperations.stop(user);
@@ -178,8 +175,9 @@ public class ServiceIdentityService {
 
   /** 再開する。既に有効でも 204 で受理する（冪等）。 */
   @Transactional
-  public void resume(long actorId, Long id) {
+  public void resume(long actorId, Long id, long version) {
     User user = requireServiceIdentityForUpdate(id);
+    user.requireVersion(version);
     var before = BusinessAudit.grants(user);
     if (!user.getEnabled()) {
       user.resume();
@@ -205,7 +203,11 @@ public class ServiceIdentityService {
         .map(
             summary ->
                 new RoleViews.Summary(
-                    summary.getId(), summary.getName(), false, summary.getPermissionCount()))
+                    summary.getId(),
+                    summary.getName(),
+                    false,
+                    summary.getPermissionCount(),
+                    summary.getVersion()))
         .toList();
   }
 
@@ -214,10 +216,7 @@ public class ServiceIdentityService {
     return requireService(repository.findById(id), id);
   }
 
-  /**
-   * 停止・再開用に行を押さえて取り出す。冪等 204 の約束を並行再送でも守るための行ロック — 素の読みだと両方が enabled を読んだ後に遅い側が版競合で 409
-   * に化ける。事前検査で実体を読まずに最初から押さえる（読み後の昇格は版照合を伴う）。
-   */
+  /** 停止・再開用に行を押さえて取り出す。If-Match の版は、並行する要求が確定させた後のこの行で照合する。事前検査で実体を読まずに最初から押さえる（読み後の昇格は 版照合を伴う）。 */
   private User requireServiceIdentityForUpdate(Long id) {
     return requireService(repository.findByIdForUpdate(id), id);
   }

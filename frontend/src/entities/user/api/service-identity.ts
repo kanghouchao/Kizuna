@@ -1,4 +1,4 @@
-import { apiClient, PageResult, fromSpringPage, toSpringPageParams } from '@/shared/api';
+import { apiClient, PageResult, fromSpringPage, ifMatch, toSpringPageParams } from '@/shared/api';
 import {
   RoleSummaryResponse,
   ServiceIdentityCreateRequest,
@@ -26,7 +26,7 @@ export const serviceIdentityApi = {
     });
     return fromSpringPage(response.data);
   },
-  /** 1 件取得（version を持つ詳細）。授権編集の開始時と、競合後の最新版の取り直しに使う。 */
+  /** 1 件取得。授権編集の開始時と、競合後の最新版の取り直しに使う。 */
   get: async (id: number): Promise<ServiceIdentityResponse> => {
     const response = await apiClient.get(`/service-identities/${id}`);
     return response.data;
@@ -37,16 +37,17 @@ export const serviceIdentityApi = {
   },
   update: async (
     id: number,
-    data: ServiceIdentityUpdateRequest
+    data: ServiceIdentityUpdateRequest,
+    version: number
   ): Promise<ServiceIdentityResponse> => {
-    const response = await apiClient.put(`/service-identities/${id}`, data);
+    const response = await apiClient.put(`/service-identities/${id}`, data, ifMatch(version));
     return response.data;
   },
-  suspend: async (id: number): Promise<void> => {
-    await apiClient.post(`/service-identities/${id}/suspension`);
+  suspend: async (id: number, version: number): Promise<void> => {
+    await apiClient.post(`/service-identities/${id}/suspension`, undefined, ifMatch(version));
   },
-  resume: async (id: number): Promise<void> => {
-    await apiClient.post(`/service-identities/${id}/resumption`);
+  resume: async (id: number, version: number): Promise<void> => {
+    await apiClient.post(`/service-identities/${id}/resumption`, undefined, ifMatch(version));
   },
   /** 付与できるロール（自作ロールのみ）。付与可否の述語はサーバ側の単源で、前端では濾さない。 */
   grantableRoles: async (): Promise<RoleSummaryResponse[]> => {

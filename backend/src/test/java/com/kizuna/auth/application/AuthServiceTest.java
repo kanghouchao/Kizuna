@@ -21,6 +21,7 @@ import com.kizuna.auth.infrastructure.TokenClaims;
 import com.kizuna.auth.infrastructure.TokenType;
 import com.kizuna.auth.infrastructure.UserPrincipal;
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.exception.StaleSessionException;
 import com.kizuna.shared.web.JwtClaims;
@@ -127,6 +128,7 @@ class AuthServiceTest {
   private User hqAdmin() {
     User user = hqAdminWithoutId();
     user.setId(1L);
+    ReflectionTestUtils.setField(user, "version", 0L);
     return user;
   }
 
@@ -303,6 +305,7 @@ class AuthServiceTest {
 
     assertThat(res).isPresent();
     assertThat(res.get().userType()).isEqualTo("STAFF");
+    assertThat(res.get().version()).isEqualTo(0L);
     assertThat(res.get().permissions())
         .contains("STORE_MANAGE", "ROLE_MANAGE", "SYSTEM_CONFIG_MANAGE");
   }
@@ -318,6 +321,7 @@ class AuthServiceTest {
             .userType(UserType.CAST)
             .storeIds(Set.of(1L))
             .build();
+    ReflectionTestUtils.setField(cast, "version", 0L);
     when(userRepository.findById(5L)).thenReturn(Optional.of(cast));
 
     Optional<MeView> res = authService.me(5L);
@@ -340,6 +344,7 @@ class AuthServiceTest {
             .storeIds(Set.of())
             .build();
     ReflectionTestUtils.setField(member, "emailVerifiedAt", OffsetDateTime.now());
+    ReflectionTestUtils.setField(member, "version", 0L);
     when(userRepository.findById(6L)).thenReturn(Optional.of(member));
 
     assertThat(authService.me(6L)).get().extracting(MeView::emailVerified).isEqualTo(true);
@@ -349,22 +354,44 @@ class AuthServiceTest {
   void updateMe_emailNotFound_throwsStaleSession() {
     when(userRepository.findById(99L)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> authService.updateMe(99L, "新表示名"))
+    assertThatThrownBy(() -> authService.updateMe(99L, 0L, "新表示名"))
         .isInstanceOf(StaleSessionException.class);
   }
 
   @Test
-  void updateMe_success_updatesDisplayNameAndReturnsResponse() {
+  void updateMe_success_updatesDisplayNameAndReturnsTheVersionAfterTheWrite() {
     User user = hqAdmin();
+    ReflectionTestUtils.setField(user, "version", 2L);
     when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+    // 書き込みで版が進む実挙動を模す。応答はその後の版を返し、次の保存がそれで通る
+    when(userRepository.saveAndFlush(user))
+        .thenAnswer(
+            invocation -> {
+              ReflectionTestUtils.setField(user, "version", 3L);
+              return user;
+            });
     stubHqRole();
 
-    MeView res = authService.updateMe(1L, "新しい表示名");
+    MeView res = authService.updateMe(1L, 2L, "新しい表示名");
 
     assertThat(user.getDisplayName()).isEqualTo("新しい表示名");
     assertThat(res.displayName()).isEqualTo("新しい表示名");
     assertThat(res.email()).isEqualTo("admin@kizuna.test");
-    verify(userRepository).save(user);
+    assertThat(res.version()).isEqualTo(3L);
+  }
+
+  @Test
+  void updateMe_staleVersion_isAPreconditionFailureWithoutWriting() {
+    User user = hqAdmin();
+    ReflectionTestUtils.setField(user, "version", 3L);
+    when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+
+    assertThatThrownBy(() -> authService.updateMe(1L, 2L, "新しい表示名"))
+        .isInstanceOf(PreconditionFailedException.class);
+
+    assertThat(user.getDisplayName()).isEqualTo("HQ管理者");
+    verify(userRepository, never()).save(any());
+    verify(userRepository, never()).saveAndFlush(any());
   }
 
   @Test

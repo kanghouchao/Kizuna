@@ -6,8 +6,7 @@ import java.util.Set;
 
 /**
  * サービスIDの詳細応答（GET /{id} と作成・更新の応答）。JSON キーは Jackson 設定により snake_case（display_name /
- * store_ids）。店舗名は解決せず id のみ返す（フロントは授権店舗一覧の id→name テーブルで解決する）。version
- * は楽観ロックの往復用（編集リクエストがそのまま返送し、不一致は 409）。
+ * store_ids）。店舗名は解決せず id のみ返す（フロントは授権店舗一覧の id→name テーブルで解決する）。version は授権変更・停止・再開が If-Match で送る版。
  */
 public record ServiceIdentityResponse(
     Long id,

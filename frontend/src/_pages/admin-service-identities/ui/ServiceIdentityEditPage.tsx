@@ -59,7 +59,7 @@ export default function ServiceIdentityEditPage() {
 
   const submit = async (values: GrantFormValues) => {
     await writer.write(
-      () => serviceIdentityApi.update(id, { ...toGrantRequest(values), version: identity.version }),
+      () => serviceIdentityApi.update(id, toGrantRequest(values), identity.version),
       {
         success: '権限を更新しました',
         failure: '権限の更新に失敗しました',

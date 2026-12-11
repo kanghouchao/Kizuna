@@ -1,5 +1,6 @@
 package com.kizuna.user.api;
 
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.user.api.dto.RoleSummaryResponse;
 import com.kizuna.user.api.dto.ServiceIdentityCreateRequest;
@@ -75,24 +76,28 @@ public class ServiceIdentityController {
   @PreAuthorize("hasAuthority('PERM_SERVICE_ID_MANAGE')")
   public ResponseEntity<ServiceIdentityResponse> update(
       @PathVariable Long id,
+      @IfMatchVersion long version,
       @Valid @RequestBody ServiceIdentityUpdateRequest req,
       Principal principal) {
     return ResponseEntity.ok(
         ServiceIdentityResponse.of(
-            serviceIdentityService.update(JwtClaims.userIdOf(principal), id, req.command())));
+            serviceIdentityService.update(
+                JwtClaims.userIdOf(principal), id, version, req.command())));
   }
 
   @PostMapping("/{id}/suspension")
   @PreAuthorize("hasAuthority('PERM_SERVICE_ID_MANAGE')")
-  public ResponseEntity<Void> suspend(@PathVariable Long id, Principal principal) {
-    serviceIdentityService.suspend(JwtClaims.userIdOf(principal), id);
+  public ResponseEntity<Void> suspend(
+      @PathVariable Long id, @IfMatchVersion long version, Principal principal) {
+    serviceIdentityService.suspend(JwtClaims.userIdOf(principal), id, version);
     return ResponseEntity.noContent().build();
   }
 
   @PostMapping("/{id}/resumption")
   @PreAuthorize("hasAuthority('PERM_SERVICE_ID_MANAGE')")
-  public ResponseEntity<Void> resume(@PathVariable Long id, Principal principal) {
-    serviceIdentityService.resume(JwtClaims.userIdOf(principal), id);
+  public ResponseEntity<Void> resume(
+      @PathVariable Long id, @IfMatchVersion long version, Principal principal) {
+    serviceIdentityService.resume(JwtClaims.userIdOf(principal), id, version);
     return ResponseEntity.noContent().build();
   }
 }

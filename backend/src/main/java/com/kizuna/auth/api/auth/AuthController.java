@@ -11,6 +11,7 @@ import com.kizuna.auth.application.IssuedSession;
 import com.kizuna.auth.infrastructure.RefreshTokenCookies;
 import com.kizuna.auth.infrastructure.RefreshTokenRejectedException;
 import com.kizuna.shared.exception.StaleSessionException;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.annotation.security.PermitAll;
 import jakarta.validation.Valid;
@@ -99,9 +100,10 @@ public class AuthController {
   @PutMapping("/me")
   @PreAuthorize("isAuthenticated()")
   public ResponseEntity<MeResponse> updateMe(
-      Principal principal, @Valid @RequestBody MeUpdateRequest req) {
+      Principal principal, @IfMatchVersion long version, @Valid @RequestBody MeUpdateRequest req) {
     return ResponseEntity.ok(
-        MeResponse.of(authService.updateMe(JwtClaims.userIdOf(principal), req.getDisplayName())));
+        MeResponse.of(
+            authService.updateMe(JwtClaims.userIdOf(principal), version, req.getDisplayName())));
   }
 
   /** パスワード変更。版の増分により全端末のセッションが失効するため、クライアントは再ログインが必要。 */

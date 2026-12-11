@@ -1,5 +1,6 @@
 package com.kizuna.user.api;
 
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.user.api.dto.RoleCreateRequest;
 import com.kizuna.user.api.dto.RoleResponse;
@@ -54,15 +55,20 @@ public class RoleController {
   @PutMapping("/{id}")
   @PreAuthorize("hasAuthority('PERM_ROLE_MANAGE')")
   public ResponseEntity<RoleResponse> update(
-      @PathVariable Long id, @Valid @RequestBody RoleUpdateRequest req, Principal principal) {
+      @PathVariable Long id,
+      @IfMatchVersion long version,
+      @Valid @RequestBody RoleUpdateRequest req,
+      Principal principal) {
     return ResponseEntity.ok(
-        RoleResponse.of(roleService.update(JwtClaims.userIdOf(principal), id, req.command())));
+        RoleResponse.of(
+            roleService.update(JwtClaims.userIdOf(principal), id, version, req.command())));
   }
 
   @DeleteMapping("/{id}")
   @PreAuthorize("hasAuthority('PERM_ROLE_MANAGE')")
-  public ResponseEntity<Void> delete(@PathVariable Long id, Principal principal) {
-    roleService.delete(JwtClaims.userIdOf(principal), id);
+  public ResponseEntity<Void> delete(
+      @PathVariable Long id, @IfMatchVersion long version, Principal principal) {
+    roleService.delete(JwtClaims.userIdOf(principal), id, version);
     return ResponseEntity.noContent().build();
   }
 }

@@ -1,4 +1,4 @@
-import { apiClient, PageResult, fromSpringPage, toSpringPageParams } from '@/shared/api';
+import { apiClient, PageResult, fromSpringPage, ifMatch, toSpringPageParams } from '@/shared/api';
 import {
   PermissionTreeResponse,
   StaffCreateRequest,
@@ -39,8 +39,8 @@ export const staffApi = {
     const response = await apiClient.post('/staff', data);
     return response.data;
   },
-  update: async (id: number, data: StaffUpdateRequest): Promise<StaffResponse> => {
-    const response = await apiClient.put(`/staff/${id}`, data);
+  update: async (id: number, data: StaffUpdateRequest, version: number): Promise<StaffResponse> => {
+    const response = await apiClient.put(`/staff/${id}`, data, ifMatch(version));
     return response.data;
   },
   /** 行使者が授与できるロール（権限が行使者の部分集合のもの）だけを返す。 */
@@ -49,11 +49,11 @@ export const staffApi = {
     return response.data;
   },
   /** 停止する。対象のセッションは即時に失効する。 */
-  suspend: async (id: number): Promise<void> => {
-    await apiClient.post(`/staff/${id}/suspension`);
+  suspend: async (id: number, version: number): Promise<void> => {
+    await apiClient.post(`/staff/${id}/suspension`, undefined, ifMatch(version));
   },
-  resume: async (id: number): Promise<void> => {
-    await apiClient.post(`/staff/${id}/resumption`);
+  resume: async (id: number, version: number): Promise<void> => {
+    await apiClient.post(`/staff/${id}/resumption`, undefined, ifMatch(version));
   },
   /** 仮パスワードを発行して再設定する。生値は戻り値にしか現れず、対象のセッションは即時に失効する。 */
   resetPassword: async (id: number): Promise<StaffAccountPasswordResetResponse> => {
@@ -76,12 +76,12 @@ export const roleApi = {
     const response = await apiClient.post('/roles', data);
     return response.data;
   },
-  update: async (id: number, data: RoleUpdateRequest): Promise<RoleResponse> => {
-    const response = await apiClient.put(`/roles/${id}`, data);
+  update: async (id: number, data: RoleUpdateRequest, version: number): Promise<RoleResponse> => {
+    const response = await apiClient.put(`/roles/${id}`, data, ifMatch(version));
     return response.data;
   },
-  remove: async (id: number): Promise<void> => {
-    await apiClient.delete(`/roles/${id}`);
+  remove: async (id: number, version: number): Promise<void> => {
+    await apiClient.delete(`/roles/${id}`, ifMatch(version));
   },
   permissions: async (): Promise<PermissionTreeResponse[]> => {
     const response = await apiClient.get('/permissions');

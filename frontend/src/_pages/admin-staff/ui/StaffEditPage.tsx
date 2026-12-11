@@ -76,14 +76,11 @@ export default function StaffEditPage() {
   }
 
   const submit = async (values: GrantFormValues) => {
-    await writer.write(
-      () => staffApi.update(id, { ...toGrantRequest(values), version: staff.version }),
-      {
-        success: '権限を更新しました',
-        failure: '権限の更新に失敗しました',
-        onSuccess: () => router.push(LIST_HREF),
-      }
-    );
+    await writer.write(() => staffApi.update(id, toGrantRequest(values), staff.version), {
+      success: '権限を更新しました',
+      failure: '権限の更新に失敗しました',
+      onSuccess: () => router.push(LIST_HREF),
+    });
   };
 
   return (

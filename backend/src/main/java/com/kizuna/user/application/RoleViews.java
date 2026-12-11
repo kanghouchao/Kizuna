@@ -8,7 +8,7 @@ public final class RoleViews {
   private RoleViews() {}
 
   /** ロール一覧・付与可能ロールの 1 件。権限は個数だけを持つ。 */
-  public record Summary(Long id, String name, boolean system, long permissionCount) {}
+  public record Summary(Long id, String name, boolean system, long permissionCount, long version) {}
 
   /** 従業員に付与できるロールの 1 件。権限は目録の宣言順。 */
   public record Grantable(Long id, String name, boolean system, List<PermissionCode> permissions) {}

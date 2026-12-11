@@ -1,5 +1,6 @@
 package com.kizuna.user.domain;
 
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.BaseEntity;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
@@ -59,6 +60,11 @@ public class Role extends BaseEntity {
   /** 変更できない view を返す。権限集合の変更は保持者の版を進める {@link #replacePermissions} だけに限る。 */
   public Set<Long> getPermissionIds() {
     return Collections.unmodifiableSet(permissionIds);
+  }
+
+  public void requireVersion(long expected) {
+    if (!getVersion().equals(expected))
+      throw new PreconditionFailedException("ロールが他の操作で更新されています。最新の状態を取得してやり直してください");
   }
 
   /** 名称を変更する。既定ロールは名称が播種の自然キーなので改名を拒否する（同じ名称の指定は変更ではない）。 */

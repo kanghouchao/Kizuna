@@ -147,11 +147,10 @@ class RoleGrantLockOrderIntegrationTest {
         yield context.getBean(AdminStaffService.class).create(command, actorId).id();
       }
       case STAFF_UPDATE -> {
-        var command =
-            new StaffCommand.UpdateGrants(Set.of(kept, granted), Set.of(), target.getVersion());
+        var command = new StaffCommand.UpdateGrants(Set.of(kept, granted), Set.of());
         yield context
             .getBean(AdminStaffService.class)
-            .update(target.getId(), command, actorId)
+            .update(target.getId(), target.getVersion(), command, actorId)
             .id();
       }
       case SERVICE_CREATE -> {
@@ -161,12 +160,10 @@ class RoleGrantLockOrderIntegrationTest {
         yield context.getBean(ServiceIdentityService.class).create(actorId, command).id();
       }
       case SERVICE_UPDATE -> {
-        var command =
-            new ServiceIdentityCommand.UpdateGrants(
-                Set.of(kept, granted), Set.of(), target.getVersion());
+        var command = new ServiceIdentityCommand.UpdateGrants(Set.of(kept, granted), Set.of());
         yield context
             .getBean(ServiceIdentityService.class)
-            .update(actorId, target.getId(), command)
+            .update(actorId, target.getId(), target.getVersion(), command)
             .id();
       }
     };

@@ -3,7 +3,6 @@ package com.kizuna.user.api.dto;
 import com.kizuna.user.application.RoleCommand;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.Set;
 import lombok.Getter;
@@ -23,11 +22,7 @@ public class RoleUpdateRequest {
   @NotEmpty(message = "permissions is required")
   private Set<String> permissions;
 
-  /** 楽観ロック用バージョン（応答の version をそのまま往復する。不一致は 409）。 */
-  @NotNull(message = "version is required")
-  private Long version;
-
   public RoleCommand.Update command() {
-    return new RoleCommand.Update(name, permissions, version);
+    return new RoleCommand.Update(name, permissions);
   }
 }

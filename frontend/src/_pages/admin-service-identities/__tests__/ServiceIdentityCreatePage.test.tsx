@@ -36,6 +36,7 @@ const grant = (...permissions: PermissionCode[]) =>
       permissions,
       line_linked: false,
       email_verified: false,
+      version: 0,
     },
     isLoading: false,
     failure: null,
@@ -57,8 +58,8 @@ describe('サービスID追加ページ', () => {
       reload: jest.fn(),
     } as unknown as ReturnType<typeof useStoreContext>);
     mockedApi.grantableRoles.mockResolvedValue([
-      { id: 20, name: '失効バッチ', system: false, permission_count: 3 },
-      { id: 21, name: '集計連携', system: false, permission_count: 1 },
+      { id: 20, name: '失効バッチ', system: false, permission_count: 3, version: 0 },
+      { id: 21, name: '集計連携', system: false, permission_count: 1, version: 0 },
     ]);
     mockedApi.create.mockResolvedValue({} as never);
     grant();

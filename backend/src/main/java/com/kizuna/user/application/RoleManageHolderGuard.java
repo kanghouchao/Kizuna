@@ -37,13 +37,14 @@ public class RoleManageHolderGuard {
     }
   }
 
-  public User loadForSuspension(Long targetId) {
+  public User loadForSuspension(Long targetId, long version) {
     permissionRepository.lockIdByCode(ROLE_MANAGE);
     // 目録行を待つ前に実体を読み込まず、待機中に確定した対象の状態をここで取得する。
     User target =
         repository
             .findByIdForUpdate(targetId)
             .orElseThrow(() -> new NotFoundException("アカウントが見つかりません: " + targetId));
+    target.requireVersion(version);
     if (target.getEnabled()) {
       Set<Long> supplierIds = roleRepository.findIdsByPermissionCode(ROLE_MANAGE);
       if (!Collections.disjoint(target.getRoleIds(), supplierIds)) {

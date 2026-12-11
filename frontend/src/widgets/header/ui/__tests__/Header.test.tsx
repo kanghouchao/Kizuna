@@ -24,6 +24,7 @@ const meFixture = {
   display_name: '田中花子',
   line_linked: false,
   email_verified: false,
+  version: 0,
 };
 
 function withMe(me: MeResponse | null, failure: 'error' | null = null) {

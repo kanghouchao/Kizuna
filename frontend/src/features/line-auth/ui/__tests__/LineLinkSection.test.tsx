@@ -35,6 +35,7 @@ function meResponse(lineLinked: boolean): MeResponse {
     permissions: [],
     line_linked: lineLinked,
     email_verified: false,
+    version: 0,
   };
 }
 

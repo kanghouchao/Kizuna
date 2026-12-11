@@ -12,7 +12,8 @@ public final class ServiceIdentityViews {
       String displayName,
       boolean enabled,
       List<RoleViews.Ref> roles,
-      Set<Long> storeIds) {}
+      Set<Long> storeIds,
+      long version) {}
 
   public record Detail(
       Long id,

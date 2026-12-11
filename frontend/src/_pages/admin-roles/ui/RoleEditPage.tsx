@@ -31,12 +31,7 @@ export default function RoleEditPage() {
     if (id === null || role === null) return;
     await writer.write(
       () =>
-        roleApi.update(id, {
-          name: values.name,
-          permissions: values.permissions,
-          // 楽観ロック用バージョン（詳細応答の version をそのまま往復する）
-          version: role.version,
-        }),
+        roleApi.update(id, { name: values.name, permissions: values.permissions }, role.version),
       {
         success: 'ロールを更新しました',
         failure: (error, kind) => {

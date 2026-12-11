@@ -8,7 +8,5 @@ public sealed interface ServiceIdentityCommand {
   record Create(String displayName, Set<Long> roleIds, Set<Long> storeIds)
       implements ServiceIdentityCommand {}
 
-  /** version は応答で往復させた楽観ロックの版。 */
-  record UpdateGrants(Set<Long> roleIds, Set<Long> storeIds, Long version)
-      implements ServiceIdentityCommand {}
+  record UpdateGrants(Set<Long> roleIds, Set<Long> storeIds) implements ServiceIdentityCommand {}
 }

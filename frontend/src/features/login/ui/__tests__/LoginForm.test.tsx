@@ -37,6 +37,7 @@ function meResponse(overrides: Partial<MeResponse>): MeResponse {
     permissions: [],
     line_linked: false,
     email_verified: false,
+    version: 0,
     ...overrides,
   };
 }
