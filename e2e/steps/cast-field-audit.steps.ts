@@ -10,7 +10,9 @@ import {
   authorizedStoreIds,
   createUnpublishedCast,
   createCastFieldDefinition,
+  castFieldDefinitionVersion,
   deleteCastFieldDefinition,
+  ifMatch,
   listCastFieldDefinitions,
   updateCastFieldDefinition,
   setCastCustomFields,
@@ -186,17 +188,18 @@ When(
         },
         { path: `/api/casts/fields/${internal}`, method: "DELETE" },
       ];
+      // 版の欠落（428）は権限より先に答えるので、拒否と不在は形の正しい版で確かめる
       for (const mutation of mutations) {
         const denied = await request.fetch(mutation.path, {
           ...mutation,
-          headers: headers(limited),
+          headers: { ...headers(limited), ...ifMatch(0) },
         });
         expect(denied.status(), await denied.text()).toBe(403);
       }
       for (const mutation of mutations.slice(1)) {
         const denied = await request.fetch(mutation.path, {
           ...mutation,
-          headers: headers(actor.token, otherStore),
+          headers: { ...headers(actor.token, otherStore), ...ifMatch(0) },
         });
         expect(denied.status(), await denied.text()).toBe(404);
       }
@@ -207,7 +210,13 @@ When(
       expect(duplicate.status(), await duplicate.text()).toBe(409);
       const visibility = await request.put(
         `/api/casts/fields/${internal}`,
-        { headers: headers(actor.token), data: { is_public: true } },
+        {
+          headers: {
+            ...headers(actor.token),
+            ...ifMatch(await castFieldDefinitionVersion(request, actor.token, internal)),
+          },
+          data: { is_public: true },
+        },
       );
       expect(visibility.status(), await visibility.text()).toBe(400);
       expect(await auditIds(request)).toEqual(beforeDenials);
@@ -237,7 +246,7 @@ When(
       const beforeRepeated = await auditIds(request);
       const repeated = await request.delete(
         `/api/casts/fields/${internal}`,
-        { headers: headers(actor.token) },
+        { headers: { ...headers(actor.token), ...ifMatch(0) } },
       );
       expect(repeated.status(), await repeated.text()).toBe(404);
       expect(await auditIds(request)).toEqual(beforeRepeated);

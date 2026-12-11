@@ -241,7 +241,7 @@ class ApplicantEnrollmentIntegrationTest {
         applicants.enroll(storeId, applicant, 0L, request(), actorId).enrollmentId();
     assertThat(context.getBean(CastService.class).get(storeId, enrollment).deletable()).isFalse();
     assertThatThrownBy(
-            () -> context.getBean(CastService.class).delete(storeId, enrollment, actorId))
+            () -> context.getBean(CastService.class).delete(storeId, enrollment, 0L, actorId))
         .isInstanceOf(ConflictException.class)
         .hasMessageContaining("応募者から在籍登録された");
     assertThat(count("t_cast_enrollments where id=?", enrollment)).isEqualTo(1);

@@ -1,10 +1,11 @@
-import { PageResult, PaginationParams, apiClient, fromSpringPage } from '@/shared/api';
+import { PageResult, PaginationParams, apiClient, fromSpringPage, ifMatch } from '@/shared/api';
 import { requireId } from '@/shared/lib';
 import {
   CastCreateRequest,
   CastEnrollmentStatusResponse,
   CastEnrollmentStatusHistory,
   CastEnrollmentSnapshot,
+  CastPublicationResponse,
   CastPublicationStatus,
   CastFieldDefinitionCreateRequest,
   CastFieldDefinitionResponse,
@@ -17,16 +18,28 @@ import {
 } from '../model/types';
 
 export const castApi = {
-  suspend: async (id: string): Promise<CastEnrollmentStatusResponse> => {
-    const response = await apiClient.post(`/casts/${requireId(id, 'キャスト')}/suspension`);
+  suspend: async (id: string, version: number): Promise<CastEnrollmentStatusResponse> => {
+    const response = await apiClient.post(
+      `/casts/${requireId(id, 'キャスト')}/suspension`,
+      undefined,
+      ifMatch(version)
+    );
     return response.data;
   },
-  resume: async (id: string): Promise<CastEnrollmentStatusResponse> => {
-    const response = await apiClient.post(`/casts/${requireId(id, 'キャスト')}/resumption`);
+  resume: async (id: string, version: number): Promise<CastEnrollmentStatusResponse> => {
+    const response = await apiClient.post(
+      `/casts/${requireId(id, 'キャスト')}/resumption`,
+      undefined,
+      ifMatch(version)
+    );
     return response.data;
   },
-  withdraw: async (id: string): Promise<CastEnrollmentStatusResponse> => {
-    const response = await apiClient.post(`/casts/${requireId(id, 'キャスト')}/withdrawal`);
+  withdraw: async (id: string, version: number): Promise<CastEnrollmentStatusResponse> => {
+    const response = await apiClient.post(
+      `/casts/${requireId(id, 'キャスト')}/withdrawal`,
+      undefined,
+      ifMatch(version)
+    );
     return response.data;
   },
   statusHistories: async (
@@ -46,11 +59,14 @@ export const castApi = {
   },
   changePublication: async (
     id: string,
-    publication_status: CastPublicationStatus
-  ): Promise<{ publication_status: CastPublicationStatus }> => {
-    const response = await apiClient.patch(`/casts/${requireId(id, 'キャスト')}/publication`, {
-      publication_status,
-    });
+    publication_status: CastPublicationStatus,
+    version: number
+  ): Promise<CastPublicationResponse> => {
+    const response = await apiClient.patch(
+      `/casts/${requireId(id, 'キャスト')}/publication`,
+      { publication_status },
+      ifMatch(version)
+    );
     return response.data;
   },
   /** キャスト一覧を取得する */
@@ -69,13 +85,21 @@ export const castApi = {
     return response.data;
   },
   /** キャスト情報を更新する */
-  update: async (id: string | undefined, data: CastUpdateRequest): Promise<CastResponse> => {
-    const response = await apiClient.put(`/casts/${requireId(id, 'キャスト')}`, data);
+  update: async (
+    id: string | undefined,
+    data: CastUpdateRequest,
+    version: number
+  ): Promise<CastResponse> => {
+    const response = await apiClient.put(
+      `/casts/${requireId(id, 'キャスト')}`,
+      data,
+      ifMatch(version)
+    );
     return response.data;
   },
   /** キャストを削除する */
-  delete: async (id: string | undefined): Promise<void> => {
-    await apiClient.delete(`/casts/${requireId(id, 'キャスト')}`);
+  delete: async (id: string | undefined, version: number): Promise<void> => {
+    await apiClient.delete(`/casts/${requireId(id, 'キャスト')}`, ifMatch(version));
   },
   /** 公開キャスト一覧を取得する */
   listPublic: async (): Promise<CastPublicResponse[]> => {
@@ -103,13 +127,18 @@ export const castFieldDefinitionApi = {
   /** カスタムフィールド定義を更新する */
   update: async (
     id: string | undefined,
-    data: CastFieldDefinitionUpdateRequest
+    data: CastFieldDefinitionUpdateRequest,
+    version: number
   ): Promise<CastFieldDefinitionResponse> => {
-    const response = await apiClient.put(`/casts/fields/${requireId(id, 'フィールド')}`, data);
+    const response = await apiClient.put(
+      `/casts/fields/${requireId(id, 'フィールド')}`,
+      data,
+      ifMatch(version)
+    );
     return response.data;
   },
   /** カスタムフィールド定義を削除する */
-  delete: async (id: string | undefined): Promise<void> => {
-    await apiClient.delete(`/casts/fields/${requireId(id, 'フィールド')}`);
+  delete: async (id: string | undefined, version: number): Promise<void> => {
+    await apiClient.delete(`/casts/fields/${requireId(id, 'フィールド')}`, ifMatch(version));
   },
 };

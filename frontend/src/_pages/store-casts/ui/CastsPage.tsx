@@ -61,7 +61,7 @@ export default function CastListPage() {
 
   /** キャストを削除する */
   const deletion = useDeleteAction<CastResponse>({
-    remove: cast => castApi.delete(cast.id),
+    remove: cast => castApi.delete(cast.id, cast.version),
     successMessage: 'キャストを削除しました',
     errorMessage: 'キャストの削除に失敗しました',
     reload: list.reload,

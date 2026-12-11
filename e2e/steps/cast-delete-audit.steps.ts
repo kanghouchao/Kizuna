@@ -10,6 +10,8 @@ import {
   createStaffFixture,
   authorizedStoreIds,
   createUnpublishedCast,
+  castVersion,
+  ifMatch,
   getAuditEvent,
   getAuthorizedStores,
   issueCastInvitation,
@@ -111,21 +113,22 @@ When("担当が草稿を削除し拒否される削除も試す", async ({ reque
   );
   foreign = await createUnpublishedCast(request, operator, secret, otherStore);
 
+  // 版の欠落（428）は権限より先に答えるので、拒否と不在は形の正しい版で確かめる
   const denied = await request.delete(`/api/casts/${draft}`, {
-    headers: headers(limited),
+    headers: { ...headers(limited), ...ifMatch(0) },
   });
   expect(denied.status()).toBe(403);
   const hidden = await request.delete(`/api/casts/${foreign}`, {
-    headers: headers(operator),
+    headers: { ...headers(operator), ...ifMatch(0) },
   });
   expect(hidden.status()).toBe(404);
   const refused = await request.delete(`/api/casts/${linked}`, {
-    headers: headers(operator),
+    headers: { ...headers(operator), ...ifMatch(await castVersion(request, operator, linked)) },
   });
   expect(refused.status()).toBe(409);
 
   const removed = await request.delete(`/api/casts/${draft}`, {
-    headers: headers(operator),
+    headers: { ...headers(operator), ...ifMatch(await castVersion(request, operator, draft)) },
   });
   expect(removed.status()).toBe(204);
   const gone = await request.get(`/api/casts/${draft}`, {

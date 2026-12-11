@@ -1,13 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import {
   CastEnrollmentStatus,
   CastEnrollmentStatusResponse,
   CastResponse,
   castApi,
 } from '@/entities/cast';
-import { useListPage, useWrite } from '@/shared/lib';
+import { getApiErrorMessage, useListPage, type useVersionedWrite } from '@/shared/lib';
 import { Button, ConfirmDialog, Pager, RegionError } from '@/shared/ui';
 import { notify } from '@/shared/notify';
 
@@ -17,16 +17,23 @@ const statusLabels: Record<CastEnrollmentStatus, string> = {
   WITHDRAWN: '退店',
 };
 
+/** 在籍の状態操作と履歴。書き込みは編集画面と同じ在籍の版を送るので、版の競合は画面全体で一つの書き込みが受け持つ。 */
 export function CastEnrollmentPanel({
   cast,
+  writer,
+  onPress,
+  conflictNotice,
   onChanged,
 }: {
   cast: CastResponse;
+  writer: Pick<ReturnType<typeof useVersionedWrite>, 'busy' | 'conflict' | 'write'>;
+  /** 押した操作の場所を画面に知らせる。競合の案内はそこに出る */
+  onPress: () => void;
+  conflictNotice: ReactNode;
   onChanged: (result: CastEnrollmentStatusResponse) => void;
 }) {
-  const [status, setStatus] = useState(cast.status);
-  const [endedAt, setEndedAt] = useState(cast.ended_at);
-  const { busy, write } = useWrite();
+  const { status, ended_at: endedAt } = cast;
+  const locked = writer.busy || writer.conflict;
   const [confirming, setConfirming] = useState(false);
   const history = useListPage(page => castApi.statusHistories(cast.id!, page));
   const snapshots = useListPage(page => castApi.snapshots(cast.id!, page));
@@ -34,12 +41,17 @@ export function CastEnrollmentPanel({
   function change(action: 'suspend' | 'resume' | 'withdraw') {
     const castId = cast.id;
     if (!castId) return;
-    return write(() => castApi[action](castId), {
+    onPress();
+    return writer.write(() => castApi[action](castId, cast.version), {
       success: '在籍状態を更新しました',
-      failure: () => notify.error('在籍状態の更新に失敗しました'),
+      failure: (error, kind) => {
+        if (kind === 'conflict')
+          notify.warning(
+            getApiErrorMessage(error, '他の操作で更新されたため在籍状態を変えられませんでした')
+          );
+        else notify.error(getApiErrorMessage(error, '在籍状態の更新に失敗しました'));
+      },
       onSuccess: result => {
-        setStatus(result.status);
-        setEndedAt(result.ended_at);
         void history.reload();
         onChanged(result);
       },
@@ -58,7 +70,7 @@ export function CastEnrollmentPanel({
             <Button
               type="button"
               variant="outline"
-              disabled={busy}
+              disabled={locked}
               onClick={() => void change('suspend')}
             >
               停止する
@@ -68,7 +80,7 @@ export function CastEnrollmentPanel({
             <Button
               type="button"
               variant="outline"
-              disabled={busy}
+              disabled={locked}
               onClick={() => void change('resume')}
             >
               再開する
@@ -78,13 +90,14 @@ export function CastEnrollmentPanel({
             <Button
               type="button"
               variant="destructive"
-              disabled={busy}
+              disabled={locked}
               onClick={() => setConfirming(true)}
             >
               退店する
             </Button>
           )}
         </div>
+        {conflictNotice}
       </section>
       <section aria-label="在籍履歴" className="space-y-3 rounded-xl border bg-card p-6">
         <details className="space-y-3">

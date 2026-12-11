@@ -27,6 +27,8 @@ export interface CastResponse {
   ended_at?: string;
   created_at?: string;
   updated_at?: string;
+  // 在籍の版。プロフィールの変更でも進むので、この画面の書き込みはすべてこれを送る
+  version: number;
 }
 
 /**
@@ -47,6 +49,8 @@ export interface CastSummaryResponse {
   hip?: number;
   display_order?: number;
   invitation_status?: CastInvitationStatus;
+  // 在籍の版
+  version: number;
 }
 
 // 公開カスタムフィールド1件（表示順どおりに整形済み）
@@ -111,6 +115,7 @@ export interface CastFieldDefinitionResponse {
   is_public?: boolean;
   created_at?: string;
   updated_at?: string;
+  version: number;
 }
 
 // カスタムフィールド定義作成リクエスト（key は不変のため作成時のみ指定）
@@ -165,6 +170,13 @@ export interface CastEnrollmentStatusResponse {
   id: string;
   status: CastEnrollmentStatus;
   ended_at?: string;
+  version: number;
+}
+
+export interface CastPublicationResponse {
+  publication_status: CastPublicationStatus;
+  // 在籍の版
+  version: number;
 }
 
 export interface CastEnrollmentStatusHistory {

@@ -7,7 +7,8 @@ import {
   CastFieldDefinitionUpdateRequest,
   castFieldDefinitionApi,
 } from '@/entities/cast';
-import { integerRule, useWrite } from '@/shared/lib';
+import { getApiErrorMessage, integerRule, useVersionedWrite } from '@/shared/lib';
+import { notify } from '@/shared/notify';
 import {
   Button,
   Dialog,
@@ -24,10 +25,12 @@ import {
 interface CastFieldEditModalProps {
   open: boolean;
   onClose: () => void;
-  /** 編集対象。null なら何も表示しない。 */
+  /** 編集対象（開いた時点の写し）。null なら何も表示しない。 */
   definition: CastFieldDefinitionResponse | null;
-  /** 更新成功後に呼ばれる(一覧の再取得用)。 */
-  onUpdated: () => void;
+  /** 送る版。一覧の今の行から引く。行が一覧に無ければ undefined */
+  version: number | undefined;
+  /** 一覧の取り直し。更新の成功後と版の競合の後に呼ぶ */
+  onReload: () => void | Promise<void>;
 }
 
 interface CastFieldEditFormValues {
@@ -42,11 +45,14 @@ export function CastFieldEditModal({
   open,
   onClose,
   definition,
-  onUpdated,
+  version,
+  onReload,
 }: CastFieldEditModalProps) {
   const form = useForm<CastFieldEditFormValues>();
   const { control, handleSubmit, reset } = form;
-  const { busy, write } = useWrite();
+  const writer = useVersionedWrite(onReload);
+  const busy = writer.busy;
+  const gone = version === undefined;
 
   useEffect(() => {
     if (!open || !definition) return;
@@ -56,20 +62,34 @@ export function CastFieldEditModal({
     });
   }, [open, definition, reset]);
 
-  const submit = (values: CastFieldEditFormValues) => {
-    if (!definition) return;
+  // 入力はダイアログにあり、取り直すのは背後の一覧なので、競合ではすぐ取り直し、入力は残して送り直させる
+  const submit = async (values: CastFieldEditFormValues) => {
+    if (!definition || version === undefined) return;
     const request: CastFieldDefinitionUpdateRequest = {
       label: values.label,
       display_order: values.display_order,
     };
-    return write(() => castFieldDefinitionApi.update(definition.id, request), {
-      success: 'フィールドを更新しました',
-      failure: 'フィールドの更新に失敗しました',
-      onSuccess: () => {
-        onUpdated();
-        onClose();
-      },
-    });
+    const outcome = await writer.write(
+      () => castFieldDefinitionApi.update(definition.id, request, version),
+      {
+        success: 'フィールドを更新しました',
+        failure: (error, kind) => {
+          if (kind === 'conflict')
+            notify.warning(
+              getApiErrorMessage(
+                error,
+                '他の操作で更新されたため保存できませんでした。最新の内容を確認してください'
+              )
+            );
+          else notify.error(getApiErrorMessage(error, 'フィールドの更新に失敗しました'));
+        },
+        onSuccess: () => {
+          void onReload();
+          onClose();
+        },
+      }
+    );
+    if (outcome === 'conflict') await writer.reload();
   };
 
   return (
@@ -91,12 +111,15 @@ export function CastFieldEditModal({
               <Button type="button" variant="outline" onClick={onClose}>
                 キャンセル
               </Button>
-              <Button type="submit" disabled={busy}>
+              <Button type="submit" disabled={busy || writer.conflict || gone}>
                 {busy ? '保存中...' : '保存する'}
               </Button>
             </>
           }
         >
+          {gone && (
+            <p role="alert">このフィールドは一覧に見つかりません。削除された可能性があります。</p>
+          )}
           <div>
             <span className="mb-1 block text-sm font-medium text-foreground">key</span>
             <p className="text-sm text-muted-foreground">{definition?.key}</p>

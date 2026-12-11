@@ -14,6 +14,7 @@ import com.kizuna.cast.domain.CastPublicationStatus;
 import com.kizuna.cast.domain.OrderReferenceCheck;
 import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
@@ -195,7 +196,16 @@ class CastFieldAuditIntegrationTest {
   }
 
   private void write(String id, Map<String, String> values) {
-    casts.update(currentStore(), id, customFields(values), ordinaryId);
+    casts.update(currentStore(), id, castVersion(id), customFields(values), ordinaryId);
+  }
+
+  private long castVersion(String id) {
+    return jdbc.queryForObject("select version from t_cast_enrollments where id=?", Long.class, id);
+  }
+
+  private long definitionVersion(String id) {
+    return jdbc.queryForObject(
+        "select version from t_cast_field_definitions where id=?", Long.class, id);
   }
 
   private static CastUpdateCommand customFields(Map<String, String> values) {
@@ -235,14 +245,19 @@ class CastFieldAuditIntegrationTest {
     String second = cast(Map.of("private-key", "二人目の秘密"));
     String untouched = cast(Map.of());
     var edit = new CastFieldDefinitionPatch("変更した秘密", null, null);
-    fields.update(storeId, internal, edit, ordinaryId);
-    fields.update(storeId, internal, edit, ordinaryId);
-    fields.update(storeId, internal, new CastFieldDefinitionPatch(null, null, null), ordinaryId);
+    fields.update(storeId, internal, definitionVersion(internal), edit, ordinaryId);
+    fields.update(storeId, internal, definitionVersion(internal), edit, ordinaryId);
+    fields.update(
+        storeId,
+        internal,
+        definitionVersion(internal),
+        new CastFieldDefinitionPatch(null, null, null),
+        ordinaryId);
     assertThat(
             jdbc.queryForObject(
                 "select version from t_cast_field_definitions where id=?", Long.class, internal))
         .isEqualTo(1);
-    fields.delete(storeId, internal, ordinaryId);
+    fields.delete(storeId, internal, definitionVersion(internal), ordinaryId);
     assertThat(fields.list(storeId)).extracting(d -> d.getId()).containsExactly(external);
     assertThat(stored(first))
         .containsEntry("internal_values", "{}")
@@ -290,10 +305,13 @@ class CastFieldAuditIntegrationTest {
               assertThat(row.get("target_id")).isEqualTo(row.get("enrollment_id"));
               assertThat(row.get("old_values").toString()).contains("private-key");
             });
-    fields.delete(storeId, external, ordinaryId);
+    fields.delete(storeId, external, definitionVersion(external), ordinaryId);
     assertThat(stored(first))
+        .as("公開項目だけを外しても、画面が持つ在籍の版が進む")
         .containsEntry("public_values", "{}")
-        .containsEntry("public_version", 2L);
+        .containsEntry("public_version", 2L)
+        .containsEntry("internal_version", 3L);
+    assertThat(stored(second)).containsEntry("internal_version", 2L);
     var publicEvent =
         jdbc.queryForMap(
             "select a.target_id,p.enrollment_id,a.before_values ->> 'version' as old,a.after_values ->> 'version' as new from t_audit_events a join t_cast_profiles p on p.id=a.target_id where a.source_id=?",
@@ -344,13 +362,14 @@ class CastFieldAuditIntegrationTest {
                   fields.update(
                       storeId,
                       internal,
+                      definitionVersion(internal),
                       new CastFieldDefinitionPatch("rollbackする秘密", 10, null),
                       ordinaryId);
-                } else
-                  fields.delete(
-                      storeId,
-                      rejected.equals("CAST_PROFILE_FIELD_REMOVED") ? external : internal,
-                      ordinaryId);
+                } else {
+                  String target =
+                      rejected.equals("CAST_PROFILE_FIELD_REMOVED") ? external : internal;
+                  fields.delete(storeId, target, definitionVersion(target), ordinaryId);
+                }
               })
           .isInstanceOf(DataIntegrityViolationException.class);
       assertThat(stored(id)).isEqualTo(before);
@@ -376,13 +395,15 @@ class CastFieldAuditIntegrationTest {
             "select * from t_cast_field_definitions where store_id=? order by id", storeId);
     transactions.executeWithoutResult(
         status -> {
-          fields.update(
-              storeId,
-              internal,
-              new CastFieldDefinitionPatch("rollbackする秘密", null, null),
-              ordinaryId);
-          fields.delete(storeId, internal, ordinaryId);
-          fields.delete(storeId, external, ordinaryId);
+          var updated =
+              fields.update(
+                  storeId,
+                  internal,
+                  definitionVersion(internal),
+                  new CastFieldDefinitionPatch("rollbackする秘密", null, null),
+                  ordinaryId);
+          fields.delete(storeId, internal, updated.getVersion(), ordinaryId);
+          fields.delete(storeId, external, definitionVersion(external), ordinaryId);
           definition("private-key", true);
           status.setRollbackOnly();
         });
@@ -416,9 +437,15 @@ class CastFieldAuditIntegrationTest {
                 secondId)
             .enrollment()
             .getId();
-    casts.update(storeId, id, customFields(Map.of("private-key", "秘密の値")), secondId);
-    fields.update(storeId, definition, new CastFieldDefinitionPatch(null, 4, null), secondId);
-    fields.delete(storeId, definition, secondId);
+    casts.update(
+        storeId, id, castVersion(id), customFields(Map.of("private-key", "秘密の値")), secondId);
+    fields.update(
+        storeId,
+        definition,
+        definitionVersion(definition),
+        new CastFieldDefinitionPatch(null, 4, null),
+        secondId);
+    fields.delete(storeId, definition, definitionVersion(definition), secondId);
     var rows =
         jdbc.queryForList(
             "select actor_id,actor_type,originating_store_id from t_audit_events where target_id=? or source_id=? order by id",
@@ -458,12 +485,16 @@ class CastFieldAuditIntegrationTest {
                 fields.update(
                     storeId,
                     foreignDefinition,
+                    definitionVersion(foreignDefinition),
                     new CastFieldDefinitionPatch(null, null, null),
                     ordinaryId))
         .isInstanceOf(NotFoundException.class);
-    assertThatThrownBy(() -> fields.delete(storeId, foreignDefinition, ordinaryId))
+    assertThatThrownBy(
+            () ->
+                fields.delete(
+                    storeId, foreignDefinition, definitionVersion(foreignDefinition), ordinaryId))
         .isInstanceOf(NotFoundException.class);
-    fields.delete(storeId, ownDefinition, ordinaryId);
+    fields.delete(storeId, ownDefinition, definitionVersion(ownDefinition), ordinaryId);
     assertThat(stored(ownCast)).containsEntry("internal_values", "{}");
     assertThat(stored(foreignCast)).isEqualTo(foreignBefore);
     assertThat(
@@ -490,7 +521,7 @@ class CastFieldAuditIntegrationTest {
     var foreignBefore = stored(foreignCast);
     actingStore = storeId;
 
-    fields.delete(storeId, ownDefinition, ordinaryId);
+    fields.delete(storeId, ownDefinition, definitionVersion(ownDefinition), ordinaryId);
 
     assertThat(stored(ownCast)).containsEntry("public_values", "{}");
     assertThat(foreignBefore.get("public_values")).asString().contains("秘密の他店値");
@@ -505,7 +536,7 @@ class CastFieldAuditIntegrationTest {
         .isInstanceOf(DuplicateValueException.class)
         .hasMessageContaining("既に登録");
     var request = new CastFieldDefinitionPatch(null, null, true);
-    assertThatThrownBy(() -> fields.update(storeId, id, request, ordinaryId))
+    assertThatThrownBy(() -> fields.update(storeId, id, definitionVersion(id), request, ordinaryId))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("公開区分");
     assertThat(count("t_audit_events")).isEqualTo(count);
@@ -533,7 +564,9 @@ class CastFieldAuditIntegrationTest {
                 transactions.executeWithoutResult(
                     status -> {
                       if (writerFirst) write(id, Map.of("private-key", "秘密の並行更新値"));
-                      else fields.delete(storeId, definition, ordinaryId);
+                      else
+                        fields.delete(
+                            storeId, definition, definitionVersion(definition), ordinaryId);
                       locked.countDown();
                       await(release);
                     });
@@ -544,11 +577,12 @@ class CastFieldAuditIntegrationTest {
             executor.submit(
                 () -> {
                   attempting.countDown();
-                  if (writerFirst) fields.delete(storeId, definition, ordinaryId);
+                  if (writerFirst)
+                    fields.delete(storeId, definition, definitionVersion(definition), ordinaryId);
+                  // 削除は値を消すので在籍の版も進む。削除前の版で待っていた書き込みは 412 で止まる
                   else
                     assertThatThrownBy(() -> write(id, Map.of("private-key", "秘密の遅延入力")))
-                        .isInstanceOf(ServiceException.class)
-                        .hasMessageContaining("未知のカスタムフィールドキー");
+                        .isInstanceOf(PreconditionFailedException.class);
                 });
         assertThat(attempting.await(10, TimeUnit.SECONDS)).isTrue();
         assertDatabaseLockWait();
@@ -587,7 +621,7 @@ class CastFieldAuditIntegrationTest {
   }
 
   /**
-   * 公開状態の切り替えが公開プロフィールの版を進めて未確定のうちに項目定義の削除を始め、削除が行ロックで待ってから切り替えを確定させる。
+   * 公開状態の切り替えが在籍の行ロックを持ったまま未確定のうちに項目定義の削除を始め、削除が同じ行ロックで待ってから切り替えを確定させる。
    * 削除が公開プロフィールを版の照合に任せていれば、ここで負けて例外になる。待ってから読むので、削除は成立する。
    */
   @Test
@@ -604,15 +638,22 @@ class CastFieldAuditIntegrationTest {
                   transactions.executeWithoutResult(
                       status -> {
                         casts.changePublication(
-                            storeId, id, CastPublicationStatus.PUBLISHED, secondId);
+                            storeId,
+                            id,
+                            castVersion(id),
+                            CastPublicationStatus.PUBLISHED,
+                            secondId);
                         changed.countDown();
                         await(commit);
                       }));
       try {
         assertThat(changed.await(10, TimeUnit.SECONDS)).isTrue();
-        var deleting = executor.submit(() -> fields.delete(storeId, definition, ordinaryId));
+        long definitionVersion = definitionVersion(definition);
+        var deleting =
+            executor.submit(
+                () -> fields.delete(storeId, definition, definitionVersion, ordinaryId));
         try {
-          assertThat(probe.awaitBlockedStatement()).contains("t_cast_profiles");
+          assertThat(probe.awaitBlockedStatement()).contains("t_cast_enrollments");
         } finally {
           commit.countDown();
         }

@@ -125,10 +125,10 @@ class CastFieldAuditTest {
         .thenReturn(Optional.of(definition));
     when(definitions.save(any())).thenAnswer(call -> call.getArgument(0));
     var same = new CastFieldDefinitionPatch("旧い秘密", 3, false);
-    service.update(STORE_ID, "definition", same, 9L);
+    service.update(STORE_ID, "definition", 4L, same, 9L);
     assertThat(recorded).isEmpty();
     var changed = new CastFieldDefinitionPatch("新しい秘密", null, null);
-    service.update(STORE_ID, "definition", changed, 9L);
+    service.update(STORE_ID, "definition", 4L, changed, 9L);
     assertThat(recorded).hasSize(1);
     var event = recorded.getFirst();
     assertThat(event.getAction()).isEqualTo("CAST_FIELD_DEFINITION_UPDATED");
@@ -140,7 +140,7 @@ class CastFieldAuditTest {
             "exists", "is_public", "display_order", "version", "redacted_fields_changed")
         .containsEntry("redacted_fields_changed", "label");
     assertThat(event.getAfterValues().toString()).doesNotContain("秘密", "private-key");
-    service.update(STORE_ID, "definition", changed, 9L);
+    service.update(STORE_ID, "definition", 4L, changed, 9L);
     assertThat(recorded).hasSize(1);
   }
 
@@ -182,7 +182,7 @@ class CastFieldAuditTest {
               saved.add(snapshot);
               return snapshot;
             });
-    service.delete(STORE_ID, "definition", 9L);
+    service.delete(STORE_ID, "definition", 4L, 9L);
     assertThat(affected.getCustomFields()).containsExactlyEntriesOf(Map.of("remaining", "残す値"));
     assertThat(profile.getCustomFields()).containsExactlyEntriesOf(Map.of("remaining", "残す値"));
     assertThat(saved)

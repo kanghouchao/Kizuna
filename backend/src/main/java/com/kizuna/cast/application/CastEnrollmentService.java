@@ -34,11 +34,11 @@ public class CastEnrollmentService {
   private final BusinessAudit audit;
 
   @Transactional
-  public CastEnrollment suspend(Long storeId, String id, long actorId) {
-    CastEnrollment enrollment = requireLocked(storeId, id);
+  public CastEnrollment suspend(Long storeId, String id, long version, long actorId) {
+    CastEnrollment enrollment = requireLocked(storeId, id, version);
     var before = snapshot(enrollment);
     CastEnrollmentStatus previous = enrollment.getStatus();
-    enrollment.suspend();
+    if (!enrollment.suspend()) return enrollment;
     var history = record(enrollment, previous, actorId, Timestamps.now());
     enrollments.flush();
     recordAudit(enrollment, history, actorId, before);
@@ -46,11 +46,11 @@ public class CastEnrollmentService {
   }
 
   @Transactional
-  public CastEnrollment resume(Long storeId, String id, long actorId) {
-    CastEnrollment enrollment = requireLocked(storeId, id);
+  public CastEnrollment resume(Long storeId, String id, long version, long actorId) {
+    CastEnrollment enrollment = requireLocked(storeId, id, version);
     var before = snapshot(enrollment);
     CastEnrollmentStatus previous = enrollment.getStatus();
-    enrollment.resume();
+    if (!enrollment.resume()) return enrollment;
     var history = record(enrollment, previous, actorId, Timestamps.now());
     enrollments.flush();
     recordAudit(enrollment, history, actorId, before);
@@ -58,8 +58,8 @@ public class CastEnrollmentService {
   }
 
   @Transactional
-  public CastEnrollment withdraw(Long storeId, String id, long actorId) {
-    CastEnrollment enrollment = requireLocked(storeId, id);
+  public CastEnrollment withdraw(Long storeId, String id, long version, long actorId) {
+    CastEnrollment enrollment = requireLocked(storeId, id, version);
     var before = snapshot(enrollment);
     CastEnrollmentStatus previous = enrollment.getStatus();
     OffsetDateTime at = Timestamps.now();
@@ -129,11 +129,14 @@ public class CastEnrollmentService {
         .orElseThrow(() -> new NotFoundException("在籍が見つかりません"));
   }
 
-  private CastEnrollment requireLocked(Long storeId, String id) {
+  private CastEnrollment requireLocked(Long storeId, String id, long version) {
     stores.lockCastFields(storeId);
-    return enrollments
-        .findByIdAndStoreIdForUpdate(id, storeId)
-        .orElseThrow(() -> new NotFoundException("在籍が見つかりません"));
+    CastEnrollment enrollment =
+        enrollments
+            .findByIdAndStoreIdForUpdate(id, storeId)
+            .orElseThrow(() -> new NotFoundException("在籍が見つかりません"));
+    enrollment.requireVersion(version);
+    return enrollment;
   }
 
   private CastEnrollmentStatusHistory record(

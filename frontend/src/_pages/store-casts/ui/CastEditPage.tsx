@@ -1,13 +1,22 @@
 'use client';
 
+import { useState } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { CastForm, type CastFormData } from '@/features/cast-form';
 import { CastEnrollmentPanel } from './CastEnrollmentPanel';
 import { CastUpdateRequest, castApi } from '@/entities/cast';
 import { notify } from '@/shared/notify';
-import { storePath, useResource, useWrite } from '@/shared/lib';
-import { RegionError, Button } from '@/shared/ui';
+import {
+  getApiErrorMessage,
+  storePath,
+  useResource,
+  useVersionedWrite,
+  type WriteFailure,
+} from '@/shared/lib';
+import { RegionError, Button, VersionConflictNotice } from '@/shared/ui';
 import { useCurrentStoreId } from '@/entities/user';
+
+type Entry = 'publication' | 'enrollment' | 'profile';
 
 /** キャスト編集ページ */
 export default function CastEditPage() {
@@ -22,22 +31,45 @@ export default function CastEditPage() {
     failure,
     reload: reloadCast,
   } = useResource(() => castApi.get(id), [id]);
-  // 公開の切替と保存は別の操作。分けておくと、片方の送信中でももう片方が拒まれない
-  const saving = useWrite();
-  const publishing = useWrite();
+  // 公開切替・在籍操作・保存はどれも在籍の版を送るので、一つの書き込みで競合を共有する
+  const writer = useVersionedWrite(reloadCast);
+  const locked = writer.busy || writer.conflict;
+  // 競合の案内は押した操作のそばに出す
+  const [pressed, setPressed] = useState<Entry | null>(null);
+  const conflictNotice = (entry: Entry) =>
+    writer.conflict &&
+    pressed === entry && (
+      <VersionConflictNotice busy={writer.busy} onLoad={() => void writer.reload()} />
+    );
+  const failWith =
+    (fallback: string) =>
+    (error: unknown, kind: WriteFailure): void => {
+      if (kind === 'conflict')
+        notify.warning(getApiErrorMessage(error, '他の操作で更新されたため保存できませんでした'));
+      else notify.error(getApiErrorMessage(error, fallback));
+    };
   const publication = cast?.publication_status;
   const changePublication = () => {
     if (!cast) return;
-    return publishing.write(
+    setPressed('publication');
+    return writer.write(
       () =>
-        castApi.changePublication(id, publication === 'PUBLISHED' ? 'UNPUBLISHED' : 'PUBLISHED'),
+        castApi.changePublication(
+          id,
+          publication === 'PUBLISHED' ? 'UNPUBLISHED' : 'PUBLISHED',
+          cast.version
+        ),
       {
         success: '公開状態を更新しました',
-        failure: () => notify.error('公開状態の更新に失敗しました'),
+        failure: failWith('公開状態の更新に失敗しました'),
         onSuccess: result =>
           setCast(current =>
             current?.id === id
-              ? { ...current, publication_status: result.publication_status }
+              ? {
+                  ...current,
+                  publication_status: result.publication_status,
+                  version: result.version,
+                }
               : current
           ),
       }
@@ -45,6 +77,7 @@ export default function CastEditPage() {
   };
 
   const handleSubmit = (data: CastFormData) => {
+    if (!cast) return;
     const requestData: CastUpdateRequest = {
       name: data.name,
       photo_url: data.photo_url,
@@ -57,9 +90,10 @@ export default function CastEditPage() {
       display_order: data.display_order ?? undefined,
       custom_fields: data.custom_fields,
     };
-    return saving.write(() => castApi.update(id, requestData), {
+    setPressed('profile');
+    return writer.write(() => castApi.update(id, requestData, cast.version), {
       success: 'キャスト情報を更新しました',
-      failure: () => notify.error('キャスト情報の更新に失敗しました'),
+      failure: failWith('キャスト情報の更新に失敗しました'),
       onSuccess: () => router.push(storePath(storeId, '/casts')),
     });
   };
@@ -84,7 +118,7 @@ export default function CastEditPage() {
         ) : (
           <RegionError
             message="キャスト情報の取得に失敗しました"
-            onRetry={() => void reloadCast()}
+            onRetry={() => void writer.reload()}
           />
         )}
       </div>
@@ -107,16 +141,20 @@ export default function CastEditPage() {
           <Button
             type="button"
             variant="outline"
-            disabled={publishing.busy}
+            disabled={locked}
             onClick={() => void changePublication()}
           >
             {publication === 'PUBLISHED' ? '非公開にする' : '公開する'}
           </Button>
         </div>
+        {conflictNotice('publication')}
       </section>
       <CastEnrollmentPanel
         key={id}
         cast={cast}
+        writer={writer}
+        onPress={() => setPressed('enrollment')}
+        conflictNotice={conflictNotice('enrollment')}
         onChanged={result => setCast(current => (current ? { ...current, ...result } : current))}
       />
       <CastForm
@@ -133,8 +171,10 @@ export default function CastEditPage() {
         }}
         existingCustomFields={cast.custom_fields}
         onSubmit={handleSubmit}
-        busy={saving.busy}
+        busy={writer.busy}
+        locked={writer.conflict}
       />
+      {conflictNotice('profile')}
     </div>
   );
 }

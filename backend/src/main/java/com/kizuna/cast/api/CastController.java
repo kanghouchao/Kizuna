@@ -16,6 +16,7 @@ import com.kizuna.cast.application.CastEnrollmentService;
 import com.kizuna.cast.application.CastInvitationService;
 import com.kizuna.cast.application.CastService;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.annotation.security.PermitAll;
 import jakarta.validation.Valid;
@@ -82,19 +83,27 @@ public class CastController {
   public ResponseEntity<CastResponse> update(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody CastUpdateRequest request,
       Principal principal) {
     return ResponseEntity.ok(
         castMapper.toResponse(
             castService.update(
-                storeId, id, castMapper.toCommand(request), JwtClaims.userIdOf(principal))));
+                storeId,
+                id,
+                version,
+                castMapper.toCommand(request),
+                JwtClaims.userIdOf(principal))));
   }
 
   @DeleteMapping("/{id}")
   @PreAuthorize("hasAuthority('PERM_CAST_MANAGE')")
   public ResponseEntity<Void> delete(
-      @CurrentStore Long storeId, @PathVariable String id, Principal principal) {
-    castService.delete(storeId, id, JwtClaims.userIdOf(principal));
+      @CurrentStore Long storeId,
+      @PathVariable String id,
+      @IfMatchVersion long version,
+      Principal principal) {
+    castService.delete(storeId, id, version, JwtClaims.userIdOf(principal));
     return ResponseEntity.noContent().build();
   }
 
@@ -113,36 +122,46 @@ public class CastController {
   public ResponseEntity<CastPublicationResponse> changePublication(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody CastPublicationRequest request,
       Principal principal) {
     return ResponseEntity.ok(
-        new CastPublicationResponse(
+        CastPublicationResponse.of(
             castService.changePublication(
-                storeId, id, request.publicationStatus(), JwtClaims.userIdOf(principal))));
+                storeId, id, version, request.publicationStatus(), JwtClaims.userIdOf(principal))));
   }
 
   @PostMapping("/{id}/suspension")
   @PreAuthorize("hasAuthority('PERM_CAST_MANAGE')")
   public CastEnrollmentStatusResponse suspend(
-      @CurrentStore Long storeId, @PathVariable String id, Principal principal) {
+      @CurrentStore Long storeId,
+      @PathVariable String id,
+      @IfMatchVersion long version,
+      Principal principal) {
     return CastEnrollmentStatusResponse.of(
-        enrollmentService.suspend(storeId, id, JwtClaims.userIdOf(principal)));
+        enrollmentService.suspend(storeId, id, version, JwtClaims.userIdOf(principal)));
   }
 
   @PostMapping("/{id}/resumption")
   @PreAuthorize("hasAuthority('PERM_CAST_MANAGE')")
   public CastEnrollmentStatusResponse resume(
-      @CurrentStore Long storeId, @PathVariable String id, Principal principal) {
+      @CurrentStore Long storeId,
+      @PathVariable String id,
+      @IfMatchVersion long version,
+      Principal principal) {
     return CastEnrollmentStatusResponse.of(
-        enrollmentService.resume(storeId, id, JwtClaims.userIdOf(principal)));
+        enrollmentService.resume(storeId, id, version, JwtClaims.userIdOf(principal)));
   }
 
   @PostMapping("/{id}/withdrawal")
   @PreAuthorize("hasAuthority('PERM_CAST_MANAGE')")
   public CastEnrollmentStatusResponse withdraw(
-      @CurrentStore Long storeId, @PathVariable String id, Principal principal) {
+      @CurrentStore Long storeId,
+      @PathVariable String id,
+      @IfMatchVersion long version,
+      Principal principal) {
     return CastEnrollmentStatusResponse.of(
-        enrollmentService.withdraw(storeId, id, JwtClaims.userIdOf(principal)));
+        enrollmentService.withdraw(storeId, id, version, JwtClaims.userIdOf(principal)));
   }
 
   @GetMapping("/{id}/status-histories")

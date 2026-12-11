@@ -74,6 +74,8 @@ interface CastFormProps {
   onSubmit: (data: CastFormData) => void;
   /** 書き込みの hook の busy。 */
   busy?: boolean;
+  /** 版の競合で送信を止めている。入力は残す */
+  locked?: boolean;
 }
 
 const STATUS_OPTIONS = [
@@ -123,7 +125,13 @@ function NumericProfileField({
   );
 }
 
-export function CastForm({ initialData, existingCustomFields, onSubmit, busy }: CastFormProps) {
+export function CastForm({
+  initialData,
+  existingCustomFields,
+  onSubmit,
+  busy,
+  locked = false,
+}: CastFormProps) {
   const router = useRouter();
   const form = useForm<CastFormData>({
     defaultValues: {
@@ -333,7 +341,7 @@ export function CastForm({ initialData, existingCustomFields, onSubmit, busy }: 
           <Button type="button" variant="outline" onClick={() => router.back()}>
             キャンセル
           </Button>
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" disabled={busy || locked}>
             {busy ? '保存中...' : '保存する'}
           </Button>
         </div>

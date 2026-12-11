@@ -27,6 +27,7 @@ const definition = (key: string, label: string): CastFieldDefinitionResponse => 
   is_public: false,
   created_at: '2026-07-01T00:00:00Z',
   updated_at: '2026-07-01T00:00:00Z',
+  version: 0,
 });
 
 describe('カスタムフィールドの初期値は自身が所有するキーのみ採用する', () => {
