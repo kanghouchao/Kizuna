@@ -34,6 +34,7 @@ import com.kizuna.settings.application.ApplicantRetentionSettings;
 import com.kizuna.settings.application.SystemConfigService;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.FluentPageCaptor;
 import com.kizuna.user.application.BusinessAudit;
@@ -43,6 +44,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -126,7 +128,7 @@ class ApplicantServiceTest {
   @Test
   void updateKeepsTheMediumTheApplicantAlreadyHasSelectable() {
     lock();
-    service.update(STORE_ID, "a", new ApplicantCommands.IntakeUpdate(0L, intake), ACTOR_ID);
+    service.update(STORE_ID, "a", 0L, intake, ACTOR_ID);
     verify(mediumLookup).requireSelectable(STORE_ID, "媒体", "媒体");
   }
 
@@ -175,12 +177,12 @@ class ApplicantServiceTest {
   @Test
   void editsEvenIdenticalIntakeAndInterviewUnderVersionCheck() {
     lock();
-    service.update(STORE_ID, "a", new ApplicantCommands.IntakeUpdate(0L, intake), ACTOR_ID);
+    service.update(STORE_ID, "a", 0L, intake, ACTOR_ID);
     service.interview(
         STORE_ID,
         "a",
-        new ApplicantCommands.InterviewRecord(
-            0L, new ApplicantInterview(OffsetDateTime.now(), "担当", "私用メモ", Map.of("確認", true))),
+        0L,
+        new ApplicantInterview(OffsetDateTime.now(), "担当", "私用メモ", Map.of("確認", true)),
         ACTOR_ID);
     assertThat(applicant.getEditSequence()).isEqualTo(2);
     assertThat(applicant.getInterview().notes()).isEqualTo("私用メモ");
@@ -215,7 +217,8 @@ class ApplicantServiceTest {
     service.transition(
         STORE_ID,
         "a",
-        new ApplicantCommands.StatusChange(0L, ApplicantStatus.SCREENING, "  選考開始  "),
+        0L,
+        new ApplicantCommands.StatusChange(ApplicantStatus.SCREENING, "  選考開始  "),
         ACTOR_ID);
     var captor = ArgumentCaptor.forClass(ApplicantStatusHistory.class);
     verify(histories).save(captor.capture());
@@ -241,11 +244,8 @@ class ApplicantServiceTest {
   @Test
   void rejectsStaleBeforeAnyMutation() {
     lock();
-    assertThatThrownBy(
-            () ->
-                service.update(
-                    STORE_ID, "a", new ApplicantCommands.IntakeUpdate(3L, intake), ACTOR_ID))
-        .isInstanceOf(ConflictException.class);
+    assertThatThrownBy(() -> service.update(STORE_ID, "a", 3L, intake, ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
     assertThat(applicant.getEditSequence()).isZero();
     verifyNoInteractions(audit);
     verify(applicants, never()).flush();
@@ -260,7 +260,8 @@ class ApplicantServiceTest {
         service.decide(
             STORE_ID,
             "a",
-            new ApplicantCommands.StatusChange(0L, ApplicantStatus.HIRED, "  面接で合意  "),
+            0L,
+            new ApplicantCommands.StatusChange(ApplicantStatus.HIRED, "  面接で合意  "),
             ACTOR_ID);
     assertThat(response.status()).isEqualTo(ApplicantStatus.HIRED);
     assertThat(applicant.getModifiedBy()).isEqualTo(9L);
@@ -293,7 +294,8 @@ class ApplicantServiceTest {
                 service.decide(
                     STORE_ID,
                     "a",
-                    new ApplicantCommands.StatusChange(0L, ApplicantStatus.HIRED, "面接なし"),
+                    0L,
+                    new ApplicantCommands.StatusChange(ApplicantStatus.HIRED, "面接なし"),
                     ACTOR_ID))
         .isInstanceOf(ServiceException.class);
     assertThatThrownBy(
@@ -301,16 +303,18 @@ class ApplicantServiceTest {
                 service.decide(
                     STORE_ID,
                     "a",
-                    new ApplicantCommands.StatusChange(3L, ApplicantStatus.REJECTED, "旧版"),
+                    3L,
+                    new ApplicantCommands.StatusChange(ApplicantStatus.REJECTED, "旧版"),
                     ACTOR_ID))
-        .isInstanceOf(ConflictException.class);
+        .isInstanceOf(PreconditionFailedException.class);
     for (var status : List.of(ApplicantStatus.HIRED, ApplicantStatus.REJECTED))
       assertThatThrownBy(
               () ->
                   service.transition(
                       STORE_ID,
                       "a",
-                      new ApplicantCommands.StatusChange(0L, status, "通常遷移"),
+                      0L,
+                      new ApplicantCommands.StatusChange(status, "通常遷移"),
                       ACTOR_ID))
           .isInstanceOf(ServiceException.class);
     assertThat(applicant.getStatus()).isEqualTo(ApplicantStatus.RECEIVED);
@@ -334,10 +338,6 @@ class ApplicantServiceTest {
           null,
           3);
 
-  private static ApplicantCommands.Enrollment enrollment(Long version) {
-    return new ApplicantCommands.Enrollment(version, CAST);
-  }
-
   @Test
   void enrollmentCreatesCastFromOperatorInputAndAuditsTheLink() {
     lock();
@@ -347,7 +347,7 @@ class ApplicantServiceTest {
     enrollment.setId("e1");
     when(casts.create(eq(STORE_ID), command.capture(), eq(ACTOR_ID)))
         .thenReturn(new CastDetail(enrollment, new CastProfile(), null, true));
-    var response = service.enroll(STORE_ID, "a", enrollment(0L), ACTOR_ID);
+    var response = service.enroll(STORE_ID, "a", 0L, CAST, ACTOR_ID);
     assertThat(response.enrollmentId()).isEqualTo("e1");
     assertThat(response.status()).isEqualTo(ApplicantStatus.HIRED);
     assertThat(applicant.getModifiedBy()).isEqualTo(9L);
@@ -369,16 +369,48 @@ class ApplicantServiceTest {
   @Test
   void enrollmentRefusesBeforeCreatingAnything() {
     lock();
-    assertThatThrownBy(() -> service.enroll(STORE_ID, "a", enrollment(0L), ACTOR_ID))
+    assertThatThrownBy(() -> service.enroll(STORE_ID, "a", 0L, CAST, ACTOR_ID))
         .isInstanceOf(ServiceException.class);
     ReflectionTestUtils.setField(applicant, "status", ApplicantStatus.HIRED);
-    assertThatThrownBy(() -> service.enroll(STORE_ID, "a", enrollment(3L), ACTOR_ID))
-        .isInstanceOf(ConflictException.class);
+    assertThatThrownBy(() -> service.enroll(STORE_ID, "a", 3L, CAST, ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
     applicant.recordEnrollment("existing");
-    assertThatThrownBy(() -> service.enroll(STORE_ID, "a", enrollment(0L), ACTOR_ID))
+    assertThatThrownBy(() -> service.enroll(STORE_ID, "a", 0L, CAST, ACTOR_ID))
         .isInstanceOf(ConflictException.class);
     verifyNoInteractions(casts, audit);
     verify(applicants, never()).flush();
+  }
+
+  @Test
+  @DisplayName("古い版は業務上の拒否より先に 412 で止まり、見つからない応募者は版に関わらず 404 になること")
+  void staleVersionStopsBeforeBusinessRejectionAndMissingApplicantIsNotFound() {
+    lock();
+    ReflectionTestUtils.setField(applicant, "status", ApplicantStatus.WITHDRAWN);
+    assertThatThrownBy(
+            () ->
+                service.transition(
+                    STORE_ID,
+                    "a",
+                    3L,
+                    new ApplicantCommands.StatusChange(ApplicantStatus.SCREENING, "再開"),
+                    ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(
+            () ->
+                service.transition(
+                    STORE_ID,
+                    "a",
+                    0L,
+                    new ApplicantCommands.StatusChange(ApplicantStatus.SCREENING, "再開"),
+                    ACTOR_ID))
+        .isInstanceOf(ConflictException.class);
+    ReflectionTestUtils.setField(applicant, "status", ApplicantStatus.HIRED);
+    applicant.recordEnrollment("existing");
+    assertThatThrownBy(() -> service.enroll(STORE_ID, "a", 3L, CAST, ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(() -> service.enroll(STORE_ID, "outside", 3L, CAST, ACTOR_ID))
+        .isInstanceOf(NotFoundException.class);
+    verifyNoInteractions(casts, audit);
   }
 
   @Test
@@ -387,12 +419,9 @@ class ApplicantServiceTest {
         .isInstanceOf(NotFoundException.class);
     assertThatThrownBy(() -> service.history(STORE_ID, "outside", PageRequest.of(0, 20)))
         .isInstanceOf(NotFoundException.class);
-    assertThatThrownBy(
-            () ->
-                service.update(
-                    STORE_ID, "outside", new ApplicantCommands.IntakeUpdate(0L, intake), ACTOR_ID))
+    assertThatThrownBy(() -> service.update(STORE_ID, "outside", 0L, intake, ACTOR_ID))
         .isInstanceOf(NotFoundException.class);
-    assertThatThrownBy(() -> service.enroll(STORE_ID, "outside", enrollment(0L), ACTOR_ID))
+    assertThatThrownBy(() -> service.enroll(STORE_ID, "outside", 0L, CAST, ACTOR_ID))
         .isInstanceOf(NotFoundException.class);
     verifyNoInteractions(casts);
     verify(histories, never()).findByStoreIdAndApplicantId(any(), any(), any());
@@ -412,10 +441,7 @@ class ApplicantServiceTest {
     doThrow(new IllegalStateException("監査を保存できません"))
         .when(audit)
         .record(anyLong(), eq(STORE_ID), any(), any(), any(), any(), any(), any(), any());
-    assertThatThrownBy(
-            () ->
-                service.update(
-                    STORE_ID, "a", new ApplicantCommands.IntakeUpdate(0L, intake), ACTOR_ID))
+    assertThatThrownBy(() -> service.update(STORE_ID, "a", 0L, intake, ACTOR_ID))
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("監査を保存できません");
   }

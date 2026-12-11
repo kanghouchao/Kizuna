@@ -12,6 +12,7 @@ import com.kizuna.recruitment.api.dto.RecruitmentPolicyResponse;
 import com.kizuna.recruitment.application.ApplicantService;
 import com.kizuna.recruitment.domain.ApplicantStatus;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.validation.Valid;
 import java.security.Principal;
@@ -77,10 +78,12 @@ public class ApplicantController {
   public ApplicantResponse update(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody ApplicantUpdateRequest request,
       Principal principal) {
     return ApplicantResponse.from(
-        applicants.update(storeId, id, request.command(), JwtClaims.userIdOf(principal)));
+        applicants.update(
+            storeId, id, version, request.intake().toIntake(), JwtClaims.userIdOf(principal)));
   }
 
   @PutMapping("/{id}/interview")
@@ -88,10 +91,12 @@ public class ApplicantController {
   public ApplicantResponse interview(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody ApplicantInterviewRequest request,
       Principal principal) {
     return ApplicantResponse.from(
-        applicants.interview(storeId, id, request.command(), JwtClaims.userIdOf(principal)));
+        applicants.interview(
+            storeId, id, version, request.toInterview(), JwtClaims.userIdOf(principal)));
   }
 
   @PostMapping("/{id}/transitions")
@@ -99,10 +104,12 @@ public class ApplicantController {
   public ApplicantResponse transition(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody ApplicantTransitionRequest request,
       Principal principal) {
     return ApplicantResponse.from(
-        applicants.transition(storeId, id, request.command(), JwtClaims.userIdOf(principal)));
+        applicants.transition(
+            storeId, id, version, request.command(), JwtClaims.userIdOf(principal)));
   }
 
   @PostMapping("/{id}/decision")
@@ -110,10 +117,11 @@ public class ApplicantController {
   public ApplicantResponse decide(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody ApplicantTransitionRequest request,
       Principal principal) {
     return ApplicantResponse.from(
-        applicants.decide(storeId, id, request.command(), JwtClaims.userIdOf(principal)));
+        applicants.decide(storeId, id, version, request.command(), JwtClaims.userIdOf(principal)));
   }
 
   @PostMapping("/{id}/enrollment")
@@ -121,12 +129,14 @@ public class ApplicantController {
   public ResponseEntity<ApplicantResponse> enroll(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody ApplicantEnrollmentRequest request,
       Principal principal) {
     return ResponseEntity.status(HttpStatus.CREATED)
         .body(
             ApplicantResponse.from(
-                applicants.enroll(storeId, id, request.command(), JwtClaims.userIdOf(principal))));
+                applicants.enroll(
+                    storeId, id, version, request.toCast(), JwtClaims.userIdOf(principal))));
   }
 
   @GetMapping("/{id}/history")

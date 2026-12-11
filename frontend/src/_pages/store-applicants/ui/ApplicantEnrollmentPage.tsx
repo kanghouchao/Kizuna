@@ -73,7 +73,7 @@ export default function ApplicantEnrollmentPage() {
           応募者「<span className="break-all">{applicant.name}</span>
           」の在籍と未公開のプロフィールを作ります。連絡先・面接記録・添付は写しません。招待は在籍の作成後にキャスト一覧から発行してください。
         </p>
-        {/* 競合中は取り直すまで送らせない。古い version の再送は同じ 409 を繰り返す */}
+        {/* 競合中は取り直すまで送らせない。古い version の再送は同じ 412 を繰り返す */}
         <fieldset disabled={writer.conflict} className="min-w-0">
           <CastForm onSubmit={submit} busy={writer.busy} />
         </fieldset>

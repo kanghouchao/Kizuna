@@ -325,28 +325,28 @@ export async function createEnrolledHire(
   let detail = await response.json();
   const path = `/api/applicants/${detail.id}`;
   response = await request.put(`${path}/interview`, {
-    headers,
-    data: { version: detail.version, interview_at: "2026-10-01T10:30:00+09:00", interviewer: "面接担当者", checklist: {} },
+    headers: { ...headers, ...ifMatch(detail.version) },
+    data: { interview_at: "2026-10-01T10:30:00+09:00", interviewer: "面接担当者", checklist: {} },
   });
   expect(response.status(), await response.text()).toBe(200);
   detail = await response.json();
   for (const status of ["SCREENING", "INTERVIEWED"]) {
     response = await request.post(`${path}/transitions`, {
-      headers,
-      data: { version: detail.version, status, reason: "選考を進める" },
+      headers: { ...headers, ...ifMatch(detail.version) },
+      data: { status, reason: "選考を進める" },
     });
     expect(response.status(), await response.text()).toBe(200);
     detail = await response.json();
   }
   response = await request.post(`${path}/decision`, {
-    headers,
-    data: { version: detail.version, status: "HIRED", reason: "採用効果の検証" },
+    headers: { ...headers, ...ifMatch(detail.version) },
+    data: { status: "HIRED", reason: "採用効果の検証" },
   });
   expect(response.status(), await response.text()).toBe(200);
   detail = await response.json();
   response = await request.post(`${path}/enrollment`, {
-    headers,
-    data: { version: detail.version, name: "採用効果の検証在籍", started_on: hire.startedOn },
+    headers: { ...headers, ...ifMatch(detail.version) },
+    data: { name: "採用効果の検証在籍", started_on: hire.startedOn },
   });
   expect(response.status(), await response.text()).toBe(201);
   return (await response.json()).enrollment_id;

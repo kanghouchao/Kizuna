@@ -15,6 +15,7 @@ import {
   loginAsStoreAdmin,
   loginUser,
   openLoginForm,
+  ifMatch,
   storeUrl,
   systemConfigVersion,
   waitStaffLanding,
@@ -94,11 +95,15 @@ async function receive(request: APIRequestContext) {
 async function decide(
   request: APIRequestContext,
   id: string,
-  data: { version: number; status: string; reason: string },
+  { version, ...data }: { version: number; status: string; reason: string },
   authorization = token,
 ) {
   return request.post(`/api/applicants/${id}/decision`, {
-    headers: { ...headers(), Authorization: `Bearer ${authorization}` },
+    headers: {
+      ...headers(),
+      ...ifMatch(version),
+      Authorization: `Bearer ${authorization}`,
+    },
     data,
   });
 }
@@ -106,9 +111,8 @@ async function interviewed(request: APIRequestContext) {
   let detail = await receive(request);
   applicantId = detail.id;
   const interview = await request.put(`${path()}/interview`, {
-    headers: headers(),
+    headers: { ...headers(), ...ifMatch(detail.version) },
     data: {
-      version: detail.version,
       interview_at: "2026-10-01T10:30:00+09:00",
       interviewer: "面接担当者",
       notes: "非公開面接メモ",
@@ -119,8 +123,8 @@ async function interviewed(request: APIRequestContext) {
   detail = await interview.json();
   for (const status of ["SCREENING", "INTERVIEWED"]) {
     const moved = await request.post(`${path()}/transitions`, {
-      headers: headers(),
-      data: { version: detail.version, status, reason: "選考を進める" },
+      headers: { ...headers(), ...ifMatch(detail.version) },
+      data: { status, reason: "選考を進める" },
     });
     expect(moved.status(), await moved.text()).toBe(200);
     detail = await moved.json();
@@ -130,11 +134,15 @@ async function interviewed(request: APIRequestContext) {
 async function enroll(
   request: APIRequestContext,
   id: string,
-  data: Record<string, unknown>,
+  { version, ...data }: { version: number } & Record<string, unknown>,
   authorization = token,
 ) {
   return request.post(`/api/applicants/${id}/enrollment`, {
-    headers: { ...headers(), Authorization: `Bearer ${authorization}` },
+    headers: {
+      ...headers(),
+      ...ifMatch(version),
+      Authorization: `Bearer ${authorization}`,
+    },
     data,
   });
 }
@@ -377,12 +385,8 @@ Then(
     const detail = await current(request);
     expect(detail.status).toBe("WITHDRAWN");
     const response = await request.post(`${path()}/transitions`, {
-      headers: headers(),
-      data: {
-        version: detail.version,
-        status: "SCREENING",
-        reason: "再開不可",
-      },
+      headers: { ...headers(), ...ifMatch(detail.version) },
+      data: { status: "SCREENING", reason: "再開不可" },
     });
     expect(response.status()).toBe(409);
     const history = await request.get(`${path()}/history`, {
@@ -426,8 +430,8 @@ Then(
     expect(
       (
         await request.put(`/api/applicants/${foreign.id}`, {
-          headers: headers(),
-          data: { version: 0, intake: intake() },
+          headers: { ...headers(), ...ifMatch(0) },
+          data: { intake: intake() },
         })
       ).status(),
     ).toBe(404);
@@ -439,8 +443,8 @@ Then(
   async ({ request }) => {
     const original = await current(request);
     const update = await request.put(path(), {
-      headers: headers(),
-      data: { version: original.version, intake: intake() },
+      headers: { ...headers(), ...ifMatch(original.version) },
+      data: { intake: intake() },
     });
     expect(update.status()).toBe(200);
     const edited = await update.json();
@@ -448,22 +452,21 @@ Then(
     expect(
       (
         await request.put(path(), {
-          headers: headers(),
-          data: { version: original.version, intake: intake() },
+          headers: { ...headers(), ...ifMatch(original.version) },
+          data: { intake: intake() },
         })
       ).status(),
-    ).toBe(409);
-    const data = {
-      version: edited.version,
-      status: "SCREENING",
-      reason: "同時変更検証",
+    ).toBe(412);
+    const transition = {
+      headers: { ...headers(), ...ifMatch(edited.version) },
+      data: { status: "SCREENING", reason: "同時変更検証" },
     };
     const concurrent = await Promise.all([
-      request.post(`${path()}/transitions`, { headers: headers(), data }),
-      request.post(`${path()}/transitions`, { headers: headers(), data }),
+      request.post(`${path()}/transitions`, transition),
+      request.post(`${path()}/transitions`, transition),
     ]);
     expect(concurrent.map((value) => value.status()).sort()).toEqual([
-      200, 409,
+      200, 412,
     ]);
     const detail = await current(request);
     expect(
@@ -477,16 +480,11 @@ Then(
     ).toBe(400);
     expect((await current(request)).status).toBe("SCREENING");
     for (const status of ["HIRED", "REJECTED"]) {
-      const body = {
-        version: detail.version,
-        status,
-        reason: "通常遷移の検証",
-      };
       expect(
         (
           await request.post(`${path()}/transitions`, {
-            headers: headers(),
-            data: body,
+            headers: { ...headers(), ...ifMatch(detail.version) },
+            data: { status, reason: "通常遷移の検証" },
           })
         ).status(),
       ).toBe(400);
@@ -620,12 +618,8 @@ Then(
         ).rows[0].count,
       ).toBe("0");
       const transition = await request.post(`${path()}/transitions`, {
-        headers: headers(),
-        data: {
-          version: original.version,
-          status: "WITHDRAWN",
-          reason: "監査失敗の検証",
-        },
+        headers: { ...headers(), ...ifMatch(original.version) },
+        data: { status: "WITHDRAWN", reason: "監査失敗の検証" },
       });
       expect(transition.status()).toBe(500);
       const unchanged = await current(request);
@@ -767,7 +761,7 @@ Then(
           reason: "旧版",
         })
       ).status(),
-    ).toBe(409);
+    ).toBe(412);
     expect((await current(request)).status).toBe("RECEIVED");
     const rejected = await decide(request, applicantId, {
       ...reject,
@@ -962,9 +956,8 @@ When(
   async ({ page, request }) => {
     let detail = await interviewed(request);
     const interview = await request.put(`${path()}/interview`, {
-      headers: headers(),
+      headers: { ...headers(), ...ifMatch(detail.version) },
       data: {
-        version: detail.version,
         interview_at: "2026-10-01T10:30:00+09:00",
         interviewer: "面接担当者",
         notes: "非公開面接メモ",
@@ -1333,7 +1326,7 @@ Then(
       ...body,
       version: detail.version - 1,
     });
-    expect(stale.status()).toBe(409);
+    expect(stale.status()).toBe(412);
     expect((await current(request)).enrollment_id).toBe(enrollmentId);
     const open = await receive(request);
     const early = await enroll(request, open.id, {
@@ -1368,7 +1361,7 @@ Then(
       ...body,
       version: version - 1,
     });
-    expect(stale.status(), await stale.text()).toBe(409);
+    expect(stale.status(), await stale.text()).toBe(412);
     expect(
       (await enroll(request, detail.id, body, recruiter.token)).status(),
     ).toBe(403);

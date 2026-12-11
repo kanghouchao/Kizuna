@@ -106,6 +106,34 @@ test('競合の拒否は入力を残して通知し、取り直すまで送ら�
   fireEvent.click(screen.getByRole('button', { name: '入力を破棄して最新の内容を読み込む' }));
   expect(await screen.findByRole('link', { name: '在籍を開く' })).toBeVisible();
 });
+test('版の食い違いの 412 は入力を残して送信を止め、読み直した版で送り直させる', async () => {
+  (applicantApi.enroll as jest.Mock).mockRejectedValueOnce({
+    isAxiosError: true,
+    response: { status: 412, data: { error: '応募者情報が更新されています' } },
+  });
+  render(<ApplicantEnrollmentPage />);
+  fireEvent.change(await screen.findByLabelText('源氏名 *'), { target: { value: 'あおい' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    '他の操作で更新されたため、操作を止めています'
+  );
+  expect(screen.getByLabelText('源氏名 *')).toHaveValue('あおい');
+  expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
+
+  (applicantApi.get as jest.Mock).mockResolvedValue({ ...hired, version: 4 });
+  (applicantApi.enroll as jest.Mock).mockResolvedValue({
+    ...hired,
+    version: 5,
+    enrollment_id: 'e1',
+  });
+  fireEvent.click(screen.getByRole('button', { name: '入力を破棄して最新の内容を読み込む' }));
+  await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  fireEvent.change(await screen.findByLabelText('源氏名 *'), { target: { value: 'あおい' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+  await waitFor(() =>
+    expect(applicantApi.enroll).toHaveBeenLastCalledWith('a', 4, expect.anything())
+  );
+});
 test('登録済み・採用前の応募者にはフォームを出さない', async () => {
   (applicantApi.get as jest.Mock).mockResolvedValue({ ...hired, enrollment_id: 'e1' });
   const { unmount } = render(<ApplicantEnrollmentPage />);

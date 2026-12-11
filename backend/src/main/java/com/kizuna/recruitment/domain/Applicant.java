@@ -1,6 +1,7 @@
 package com.kizuna.recruitment.domain;
 
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import io.hypersistence.utils.hibernate.type.json.JsonBinaryType;
@@ -110,9 +111,9 @@ public class Applicant extends StoreScopedEntity {
     this.interview = Objects.requireNonNull(interview);
   }
 
-  public void requireVersion(Long expected) {
-    if (expected == null || !Objects.equals(getVersion(), expected))
-      throw new ConflictException("応募者情報が更新されています。再読み込みして確認してください");
+  public void requireVersion(long expected) {
+    if (!getVersion().equals(expected))
+      throw new PreconditionFailedException("応募者情報が更新されています。再読み込みして確認してください");
   }
 
   public void transition(ApplicantStatus target, String reason) {

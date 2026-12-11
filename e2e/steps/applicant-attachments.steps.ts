@@ -2,7 +2,7 @@ import { expect, type APIRequestContext, type Request } from "@playwright/test";
 import { createBdd } from "playwright-bdd";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
-import { ADMIN_PASSWORD, STORE1_ID, STORE_HEADERS, createPermissionRole, loginAsStoreAdmin, loginUser, openLoginForm, storeUrl, waitStaffLanding } from "./store-api";
+import { ADMIN_PASSWORD, STORE1_ID, STORE_HEADERS, createPermissionRole, ifMatch, loginAsStoreAdmin, loginUser, openLoginForm, storeUrl, waitStaffLanding } from "./store-api";
 const { Given, When, Then } = createBdd();
 let token = "";
 let managerToken = "";
@@ -268,7 +268,7 @@ Then("添付画面は両テーマと狭幅で操作でき認証失効後は再�
   }
   const applicant = await request.get(path(), { headers: headers() });
   expect(applicant.status()).toBe(200);
-  const withdrawn = await request.post(`${path()}/transitions`, { headers: headers(), data: { version: (await applicant.json()).version, status: 'WITHDRAWN', reason: '合成検証による本人辞退' } });
+  const withdrawn = await request.post(`${path()}/transitions`, { headers: { ...headers(), ...ifMatch((await applicant.json()).version) }, data: { status: 'WITHDRAWN', reason: '合成検証による本人辞退' } });
   expect(withdrawn.status(), await withdrawn.text()).toBe(200);
   const rejectedBeforeAdmission = await request.post(`${path()}/attachments`, { headers: { ...headers(), 'Content-Type': 'image/svg+xml', 'Idempotency-Key': randomUUID() }, data: 'synthetic' });
   expect(rejectedBeforeAdmission.status()).toBe(400);

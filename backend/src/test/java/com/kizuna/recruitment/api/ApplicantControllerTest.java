@@ -16,17 +16,20 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.kizuna.cast.application.CastCreateCommand;
 import com.kizuna.recruitment.api.dto.ApplicantSummaryResponse;
 import com.kizuna.recruitment.application.ApplicantCommands;
 import com.kizuna.recruitment.application.ApplicantService;
 import com.kizuna.recruitment.application.ApplicantViews;
 import com.kizuna.recruitment.domain.ApplicantIntake;
+import com.kizuna.recruitment.domain.ApplicantInterview;
 import com.kizuna.recruitment.domain.ApplicantSourceType;
 import com.kizuna.recruitment.domain.ApplicantStatus;
 import com.kizuna.recruitment.domain.ApplicantStatusHistory;
 import com.kizuna.recruitment.domain.ReceptionChannel;
 import com.kizuna.settings.application.ApplicantRetentionSettings;
 import com.kizuna.settings.application.SystemConfigService;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.shared.storescope.StoreScopeHolder;
@@ -38,6 +41,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,6 +55,8 @@ import org.springframework.data.domain.Sort;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @WebMvcTest(ApplicantController.class)
 @Import({ApplicantControllerTest.MethodSecurity.class, StoreScopeHolder.class})
@@ -95,8 +101,11 @@ class ApplicantControllerTest {
     when(storeScopeResolver.resolve(any())).thenReturn(new StoreScope(Set.of(1L, 7L)));
     when(service.get(anyLong(), any())).thenReturn(DETAIL);
     when(service.create(anyLong(), any(), anyLong())).thenReturn(DETAIL);
-    when(service.decide(anyLong(), any(), any(), anyLong())).thenReturn(DETAIL);
-    when(service.enroll(anyLong(), any(), any(), anyLong())).thenReturn(DETAIL);
+    when(service.update(anyLong(), any(), anyLong(), any(), anyLong())).thenReturn(DETAIL);
+    when(service.interview(anyLong(), any(), anyLong(), any(), anyLong())).thenReturn(DETAIL);
+    when(service.transition(anyLong(), any(), anyLong(), any(), anyLong())).thenReturn(DETAIL);
+    when(service.decide(anyLong(), any(), anyLong(), any(), anyLong())).thenReturn(DETAIL);
+    when(service.enroll(anyLong(), any(), anyLong(), any(), anyLong())).thenReturn(DETAIL);
   }
 
   @Test
@@ -228,7 +237,8 @@ class ApplicantControllerTest {
               post("/applicants/a/decision")
                   .header("X-Store-ID", "1")
                   .contentType("application/json")
-                  .content("{\"version\":0,\"status\":\"HIRED\",\"reason\":\"確認\"}")
+                  .header("If-Match", "\"0\"")
+                  .content("{\"status\":\"HIRED\",\"reason\":\"確認\"}")
                   .with(jwtUser(42L, permissions.toArray(String[]::new))))
           .andExpect(status().isForbidden());
     }
@@ -237,15 +247,17 @@ class ApplicantControllerTest {
             post("/applicants/a/decision")
                 .header("X-Store-ID", "7")
                 .contentType("application/json")
-                .content("{\"version\":0,\"status\":\"HIRED\",\"reason\":\"確認\"}")
+                .header("If-Match", "\"0\"")
+                .content("{\"status\":\"HIRED\",\"reason\":\"確認\"}")
                 .with(jwtUser(42L, "PERM_RECRUITMENT_VIEW", "PERM_RECRUITMENT_DECIDE")))
         .andExpect(status().isOk());
-    verify(service).decide(eq(7L), eq("a"), any(ApplicantCommands.StatusChange.class), eq(42L));
+    verify(service)
+        .decide(eq(7L), eq("a"), eq(0L), any(ApplicantCommands.StatusChange.class), eq(42L));
   }
 
   @Test
   void enrollmentRequiresReadAndCastManageTogether() throws Exception {
-    String body = "{\"version\":0,\"name\":\"花\",\"started_on\":\"2026-11-01\"}";
+    String body = "{\"name\":\"花\",\"started_on\":\"2026-11-01\"}";
     for (List<String> permissions :
         List.of(
             List.of("PERM_RECRUITMENT_VIEW", "PERM_RECRUITMENT_MANAGE", "PERM_RECRUITMENT_DECIDE"),
@@ -253,6 +265,7 @@ class ApplicantControllerTest {
       mvc.perform(
               post("/applicants/a/enrollment")
                   .header("X-Store-ID", "1")
+                  .header("If-Match", "\"0\"")
                   .contentType("application/json")
                   .content(body)
                   .with(jwtUser(42L, permissions.toArray(String[]::new))))
@@ -262,26 +275,27 @@ class ApplicantControllerTest {
     mvc.perform(
             post("/applicants/a/enrollment")
                 .header("X-Store-ID", "7")
+                .header("If-Match", "\"0\"")
                 .contentType("application/json")
                 .content(body)
                 .with(jwtUser(42L, "PERM_RECRUITMENT_VIEW", "PERM_CAST_MANAGE")))
         .andExpect(status().isCreated());
-    var request = ArgumentCaptor.forClass(ApplicantCommands.Enrollment.class);
-    verify(service).enroll(eq(7L), eq("a"), request.capture(), eq(42L));
-    assertThat(request.getValue().cast().startedOn()).isEqualTo(LocalDate.of(2026, 11, 1));
+    var request = ArgumentCaptor.forClass(CastCreateCommand.class);
+    verify(service).enroll(eq(7L), eq("a"), eq(0L), request.capture(), eq(42L));
+    assertThat(request.getValue().startedOn()).isEqualTo(LocalDate.of(2026, 11, 1));
   }
 
   @Test
-  void enrollmentRequiresVersionNameAndStartedOn() throws Exception {
+  void enrollmentRequiresNameAndStartedOn() throws Exception {
     for (String body :
         List.of(
-            "{\"name\":\"花\",\"started_on\":\"2026-11-01\"}",
-            "{\"version\":0,\"name\":\" \",\"started_on\":\"2026-11-01\"}",
-            "{\"version\":0,\"name\":\"花\"}",
-            "{\"version\":0,\"name\":\"花\",\"started_on\":\"2026-11-01\",\"status\":\"WITHDRAWN\"}"))
+            "{\"name\":\" \",\"started_on\":\"2026-11-01\"}",
+            "{\"name\":\"花\"}",
+            "{\"name\":\"花\",\"started_on\":\"2026-11-01\",\"status\":\"WITHDRAWN\"}"))
       mvc.perform(
               post("/applicants/a/enrollment")
                   .header("X-Store-ID", "1")
+                  .header("If-Match", "\"0\"")
                   .contentType("application/json")
                   .content(body)
                   .with(jwtUser(42L, "PERM_RECRUITMENT_VIEW", "PERM_CAST_MANAGE")))
@@ -295,7 +309,8 @@ class ApplicantControllerTest {
             post("/applicants/a/decision")
                 .header("X-Store-ID", "1")
                 .contentType("application/json")
-                .content("{\"version\":0,\"status\":\"REJECTED\",\"reason\":\" \"}")
+                .header("If-Match", "\"0\"")
+                .content("{\"status\":\"REJECTED\",\"reason\":\" \"}")
                 .with(jwtUser(42L, "PERM_RECRUITMENT_VIEW", "PERM_RECRUITMENT_DECIDE")))
         .andExpect(status().isBadRequest());
     verifyNoInteractions(service);
@@ -326,15 +341,88 @@ class ApplicantControllerTest {
     verifyNoInteractions(service);
   }
 
+  private static final String INTAKE =
+      "{\"intake\":{\"name\":\"応募者\",\"channel\":\"WEB\",\"source_type\":\"DIRECT\"}}";
+  private static final String INTERVIEW =
+      "{\"interview_at\":\"2026-11-01T10:00:00+09:00\",\"interviewer\":\"担当\",\"checklist\":{}}";
+  private static final String STATUS = "{\"status\":\"SCREENING\",\"reason\":\"確認\"}";
+  private static final String DECISION = "{\"status\":\"REJECTED\",\"reason\":\"確認\"}";
+  private static final String ENROLLMENT = "{\"name\":\"花\",\"started_on\":\"2026-11-01\"}";
+
+  private ResultActions write(MockHttpServletRequestBuilder request, String ifMatch, String body)
+      throws Exception {
+    request
+        .header("X-Store-ID", "7")
+        .contentType("application/json")
+        .content(body)
+        .with(
+            jwtUser(
+                42L,
+                "PERM_RECRUITMENT_VIEW",
+                "PERM_RECRUITMENT_MANAGE",
+                "PERM_RECRUITMENT_DECIDE",
+                "PERM_CAST_MANAGE"));
+    if (ifMatch != null) request.header("If-Match", ifMatch);
+    return mvc.perform(request);
+  }
+
   @Test
-  void updateRequiresVersion() throws Exception {
-    mvc.perform(
-            put("/applicants/a")
-                .header("X-Store-ID", "1")
-                .contentType("application/json")
-                .content(
-                    "{\"intake\":{\"name\":\"応募者\",\"channel\":\"WEB\",\"source_type\":\"DIRECT\"}}")
-                .with(jwtUser(42L, "PERM_RECRUITMENT_VIEW", "PERM_RECRUITMENT_MANAGE")))
+  @DisplayName("受付・面接・状態変更・採否・在籍登録は応募者の版を If-Match で受け取り、サービスへ渡すこと")
+  void writesTakeTheApplicantVersionFromIfMatch() throws Exception {
+    write(put("/applicants/a"), "\"1\"", INTAKE).andExpect(status().isOk());
+    write(put("/applicants/a/interview"), "\"2\"", INTERVIEW).andExpect(status().isOk());
+    write(post("/applicants/a/transitions"), "\"3\"", STATUS).andExpect(status().isOk());
+    write(post("/applicants/a/decision"), "\"4\"", DECISION).andExpect(status().isOk());
+    write(post("/applicants/a/enrollment"), "\"5\"", ENROLLMENT).andExpect(status().isCreated());
+    verify(service).update(eq(7L), eq("a"), eq(1L), any(ApplicantIntake.class), eq(42L));
+    verify(service).interview(eq(7L), eq("a"), eq(2L), any(ApplicantInterview.class), eq(42L));
+    verify(service)
+        .transition(
+            7L, "a", 3L, new ApplicantCommands.StatusChange(ApplicantStatus.SCREENING, "確認"), 42L);
+    verify(service)
+        .decide(
+            7L, "a", 4L, new ApplicantCommands.StatusChange(ApplicantStatus.REJECTED, "確認"), 42L);
+    verify(service).enroll(eq(7L), eq("a"), eq(5L), any(CastCreateCommand.class), eq(42L));
+  }
+
+  @Test
+  @DisplayName("If-Match の欠落は 428、形式違いは 400 で、サービスに届かないこと")
+  void missingIfMatchIs428AndMalformedIs400() throws Exception {
+    write(put("/applicants/a"), null, INTAKE).andExpect(status().is(428));
+    write(put("/applicants/a/interview"), null, INTERVIEW).andExpect(status().is(428));
+    write(post("/applicants/a/transitions"), null, STATUS).andExpect(status().is(428));
+    write(post("/applicants/a/decision"), null, DECISION).andExpect(status().is(428));
+    write(post("/applicants/a/enrollment"), null, ENROLLMENT).andExpect(status().is(428));
+    write(put("/applicants/a"), "1", INTAKE).andExpect(status().isBadRequest());
+    write(post("/applicants/a/decision"), "W/\"4\"", DECISION).andExpect(status().isBadRequest());
+    write(post("/applicants/a/enrollment"), "\"-1\"", ENROLLMENT)
         .andExpect(status().isBadRequest());
+    verifyNoInteractions(service);
+  }
+
+  @Test
+  @DisplayName("本文に残した応募者の版は未知の項目として 400 になること")
+  void applicantVersionLeftInTheBodyIsRejected() throws Exception {
+    String withVersion = "{\"version\":1,";
+    write(put("/applicants/a"), "\"1\"", INTAKE.replaceFirst("\\{", withVersion))
+        .andExpect(status().isBadRequest());
+    write(put("/applicants/a/interview"), "\"1\"", INTERVIEW.replaceFirst("\\{", withVersion))
+        .andExpect(status().isBadRequest());
+    write(post("/applicants/a/transitions"), "\"1\"", STATUS.replaceFirst("\\{", withVersion))
+        .andExpect(status().isBadRequest());
+    write(post("/applicants/a/decision"), "\"1\"", DECISION.replaceFirst("\\{", withVersion))
+        .andExpect(status().isBadRequest());
+    write(post("/applicants/a/enrollment"), "\"1\"", ENROLLMENT.replaceFirst("\\{", withVersion))
+        .andExpect(status().isBadRequest());
+    verifyNoInteractions(service);
+  }
+
+  @Test
+  @DisplayName("見た版より応募者が新しければ 412 になること")
+  void staleApplicantVersionIsPreconditionFailed() throws Exception {
+    when(service.transition(eq(7L), eq("a"), eq(3L), any(), eq(42L)))
+        .thenThrow(new PreconditionFailedException("応募者情報が更新されています。再読み込みして確認してください"));
+    write(post("/applicants/a/transitions"), "\"3\"", STATUS)
+        .andExpect(status().isPreconditionFailed());
   }
 }
