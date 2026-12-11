@@ -130,11 +130,12 @@ function Conditions({ storeId, storeName }: { storeId: string; storeName: string
     setMessage('');
     const outcome = await write(
       () =>
-        ownServiceApi.decide(storeId, item.id, {
-          terms_version: item.terms_version,
-          consent_version: consentVersion,
-          decision,
-        }),
+        ownServiceApi.decide(
+          storeId,
+          item.id,
+          { terms_version: item.terms_version, decision },
+          consentVersion
+        ),
       {
         success: '意思を保存しました',
         failure: '意思の保存に失敗しました。もう一度操作してください。',

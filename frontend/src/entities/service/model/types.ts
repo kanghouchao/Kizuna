@@ -8,9 +8,7 @@ export interface ServiceCreateRequest {
   price: number;
   remuneration: number;
 }
-export type ServiceUpdateRequest = Omit<ServiceCreateRequest, 'kind'> & {
-  expected_version: number;
-};
+export type ServiceUpdateRequest = Omit<ServiceCreateRequest, 'kind'>;
 export interface ServiceSummary extends ServiceCreateRequest {
   id: string;
   version: number;
@@ -46,6 +44,5 @@ export interface OwnServiceConditionSummary extends ServiceCreateRequest {
 }
 export interface OwnConsentRequest {
   terms_version: number;
-  consent_version: number;
   decision: ConsentDecision;
 }

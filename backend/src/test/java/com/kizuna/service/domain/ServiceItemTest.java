@@ -3,7 +3,7 @@ package com.kizuna.service.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -65,8 +65,9 @@ class ServiceItemTest {
     var next = new ServiceTerms(ServiceKind.COURSE, "改定", 90, null, 15000, 9000);
     assertThat(item.replace(next, 1)).isTrue();
     assertThat(item.getRevisionNumber()).isEqualTo(2);
-    assertThatThrownBy(() -> item.replace(first, 1)).isInstanceOf(ConflictException.class);
-    assertThatThrownBy(() -> item.delete(1)).isInstanceOf(ConflictException.class);
+    assertThatThrownBy(() -> item.replace(first, 1))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(() -> item.delete(1)).isInstanceOf(PreconditionFailedException.class);
     assertThatThrownBy(
             () -> item.replace(new ServiceTerms(ServiceKind.SURCHARGE, "加算", null, null, 1, 0), 2))
         .isInstanceOf(ServiceException.class);
@@ -76,6 +77,22 @@ class ServiceItemTest {
     assertThat(item.getTerms()).isEqualTo(next);
     assertThatThrownBy(() -> item.delete(3)).isInstanceOf(ServiceException.class);
     assertThatThrownBy(() -> item.replace(first, 3)).isInstanceOf(ServiceException.class);
+  }
+
+  @Test
+  void aStaleVersionIsJudgedBeforeTheDeletion() {
+    var item =
+        ServiceItem.create(
+            STORE_ID, new ServiceTerms(ServiceKind.COURSE, "基本", 60, null, 12000, 7000));
+    item.delete(1);
+    assertThatThrownBy(() -> item.delete(1)).isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(
+            () ->
+                item.replace(new ServiceTerms(ServiceKind.COURSE, "改定", 60, null, 12000, 7000), 1))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(() -> item.delete(2))
+        .isInstanceOf(ServiceException.class)
+        .hasMessage("削除済みのサービスは変更できません");
   }
 
   @ParameterizedTest

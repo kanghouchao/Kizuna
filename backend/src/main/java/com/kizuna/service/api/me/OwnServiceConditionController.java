@@ -4,6 +4,7 @@ import com.kizuna.service.api.dto.OwnConsentRequest;
 import com.kizuna.service.api.dto.OwnServiceConditionSummary;
 import com.kizuna.service.application.OwnServiceConditionService;
 import com.kizuna.service.domain.ServiceKind;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.validation.Valid;
 import java.security.Principal;
@@ -47,9 +48,10 @@ public class OwnServiceConditionController {
   public OwnServiceConditionSummary decide(
       @PathVariable String id,
       @RequestParam("store_id") Long storeId,
+      @IfMatchVersion long version,
       @Valid @RequestBody OwnConsentRequest request,
       Principal principal) {
     return OwnServiceConditionSummary.of(
-        service.decide(storeId, JwtClaims.userIdOf(principal), id, request.command()));
+        service.decide(storeId, JwtClaims.userIdOf(principal), id, version, request.command()));
   }
 }
