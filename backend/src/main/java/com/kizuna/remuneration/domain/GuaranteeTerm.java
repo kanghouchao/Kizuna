@@ -1,5 +1,6 @@
 package com.kizuna.remuneration.domain;
 
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import com.kizuna.shared.persistence.Timestamps;
@@ -43,6 +44,11 @@ public class GuaranteeTerm extends StoreScopedEntity {
       Long personId, LocalDate date, GuaranteeState state, Long amount, String reason) {
     this.personId = personId;
     replace(date, state, amount, reason);
+  }
+
+  public void requireVersion(long expected) {
+    if (getVersion() != expected)
+      throw new PreconditionFailedException("保証条件が他の操作で更新されています。最新の状態を取得してやり直してください");
   }
 
   public void replace(LocalDate date, GuaranteeState state, Long amount, String reason) {

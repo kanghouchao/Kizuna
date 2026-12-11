@@ -71,7 +71,8 @@ public class RemunerationManagementService {
           if (!canCorrect && command.effectiveFrom().isBefore(dates.currentBusinessDate()))
             throw new AccessDeniedException("過去日の保証条件には訂正権限が必要です");
           var timeline = records.lockedTimeline(storeId, command.personId());
-          timeline.advance(command.expectedVersion());
+          timeline.requireRevision(command.expectedVersion());
+          timeline.advance();
           var terms = records.activeTerms(storeId, command.personId());
           if (!terms.isEmpty()
               && !command.effectiveFrom().isAfter(terms.getLast().getEffectiveFrom()))
@@ -113,9 +114,7 @@ public class RemunerationManagementService {
         () -> {
           var term = records.term(storeId, id);
           requirePerson(storeId, term.getPersonId());
-          var timeline = records.lockedTimeline(storeId, term.getPersonId());
-          timeline.advance(command.expectedVersion());
-          records.refreshForWrite(term);
+          var timeline = lockedForChange(storeId, term, command.expectedVersion());
           var before = GuaranteeView.of(term);
           for (var other : records.activeTerms(storeId, term.getPersonId())) {
             if (other.getId().equals(id)) continue;
@@ -153,9 +152,7 @@ public class RemunerationManagementService {
         () -> {
           var term = records.term(storeId, id);
           requirePerson(storeId, term.getPersonId());
-          var timeline = records.lockedTimeline(storeId, term.getPersonId());
-          timeline.advance(command.expectedVersion());
-          records.refreshForWrite(term);
+          var timeline = lockedForChange(storeId, term, command.expectedVersion());
           var before = GuaranteeView.of(term);
           term.cancel();
           records.flush();
@@ -173,6 +170,15 @@ public class RemunerationManagementService {
           return guaranteeCommitted("CANCELLED", term, timeline, change);
         },
         receipt -> guarantee(storeId, receipt));
+  }
+
+  // 時間線の錠の下で読み直した条件の行の版を照合する。時間線は版によらず進め、同じ本人への登録に変化を知らせる。
+  private GuaranteeTimeline lockedForChange(Long storeId, GuaranteeTerm term, long version) {
+    var timeline = records.lockedTimeline(storeId, term.getPersonId());
+    records.refreshForWrite(term);
+    term.requireVersion(version);
+    timeline.advance();
+    return timeline;
   }
 
   /** 保証条件の操作の要求キーの一意制約に敗れた要求を、成立済みの受領から解決する。 */

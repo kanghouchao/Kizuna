@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { remunerationApi, type Statement } from '../../api';
+import { remunerationApi, type Guarantee, type Statement } from '../../api';
+import { LOAD_LATEST_LABEL } from '@/shared/ui';
 import { useMe } from '@/entities/user';
 import { storeSessionToken } from '@/shared/api';
 import type { PermissionCode } from '@/entities/user';
@@ -10,6 +11,11 @@ jest.mock('../../api', () => ({
   remunerationApi: {
     statement: jest.fn(),
     createBonus: jest.fn(),
+    correctBonus: jest.fn(),
+    cancelBonus: jest.fn(),
+    createGuarantee: jest.fn(),
+    correctGuarantee: jest.fn(),
+    cancelGuarantee: jest.fn(),
     guarantees: jest.fn(),
     bonuses: jest.fn(),
     changes: jest.fn(),
@@ -146,6 +152,7 @@ it('ボーナス保存に帰属日と理由と要求キーを送り、起こし�
       personName="本人"
       storeId="1"
       target={{ kind: 'bonus' }}
+      onLatest={jest.fn()}
       onClose={jest.fn()}
       onSaved={saved}
     />
@@ -173,6 +180,7 @@ it('必須入力の不足をブラウザの吹き出しではなく日本語で�
       personName="本人"
       storeId="1"
       target={{ kind: 'bonus' }}
+      onLatest={jest.fn()}
       onClose={jest.fn()}
       onSaved={jest.fn()}
     />
@@ -312,4 +320,124 @@ it('送信中は閉じる操作を止める', async () => {
   expect(screen.getByRole('dialog')).toBeInTheDocument();
   await act(async () => complete());
   expect(saved).toHaveBeenCalledTimes(1);
+});
+
+const stale = { response: { status: 412, data: { error: '他の操作で更新されています' } } };
+const term = (version: number, extra: Partial<Guarantee> = {}): Guarantee => ({
+  id: 'g',
+  person_id: 2,
+  effective_from: '2026-09-01',
+  state: 'ACTIVE',
+  daily_amount: 10000,
+  reason: '契約日額',
+  version,
+  ...extra,
+});
+const allowGuarantee = (entries: Guarantee[], timeline = 4) => {
+  meAs(7, ['GUARANTEE_MANAGE', 'REMUNERATION_CORRECT']);
+  jest
+    .mocked(remunerationApi.guarantees)
+    .mockResolvedValue({ version: timeline, entries: { ...page, content: entries } });
+};
+const management = () =>
+  render(
+    <RemunerationManagement
+      personId={2}
+      personName="本人"
+      month="2026-09"
+      refreshKey={0}
+      onSaved={jest.fn()}
+    />
+  );
+it('保証条件の訂正は条件の行の版を送り、412 の後は入力を残して止め、読み込みで最新の行に置き換える', async () => {
+  allowGuarantee([term(3)]);
+  const correct = jest.mocked(remunerationApi.correctGuarantee);
+  correct.mockRejectedValueOnce(stale).mockResolvedValue();
+  management();
+  fireEvent.click(await screen.findByRole('button', { name: '保証条件を訂正' }));
+  fireEvent.change(screen.getByLabelText('日額（円）'), { target: { value: '12000' } });
+  fireEvent.change(screen.getByLabelText('訂正理由（内部記録）'), { target: { value: '転記' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+  expect(await screen.findByRole('button', { name: LOAD_LATEST_LABEL })).toBeEnabled();
+  expect(correct).toHaveBeenLastCalledWith(
+    'g',
+    3,
+    expect.objectContaining({ daily_amount: 12000, correction_reason: '転記' }),
+    { headers: { 'X-Store-ID': '1' } }
+  );
+  expect(screen.getByLabelText('日額（円）')).toHaveValue(12000);
+  expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
+
+  allowGuarantee([term(5, { daily_amount: 11000, reason: '改定' })], 6);
+  fireEvent.click(screen.getByRole('button', { name: LOAD_LATEST_LABEL }));
+  await waitFor(() => expect(screen.getByLabelText('日額（円）')).toHaveValue(11000));
+  expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('訂正理由（内部記録）'), { target: { value: '再訂正' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+  await waitFor(() => expect(correct).toHaveBeenCalledTimes(2));
+  expect(correct.mock.calls[1][1]).toBe(5);
+});
+it('最新の行が取り消されていたら、読み込んでも送信を止めたまま一覧での確認を促す', async () => {
+  allowGuarantee([term(3)]);
+  jest.mocked(remunerationApi.cancelGuarantee).mockRejectedValueOnce(stale);
+  management();
+  fireEvent.click(await screen.findByRole('button', { name: '保証条件を取り消す' }));
+  fireEvent.change(screen.getByLabelText('取消理由'), { target: { value: '誤記' } });
+  fireEvent.click(screen.getByRole('button', { name: '取消内容を確認' }));
+  fireEvent.click(await screen.findByRole('button', { name: '取り消す' }));
+  allowGuarantee([term(4, { cancelled_at: '2026-10-01T00:00:00Z' })], 5);
+  fireEvent.click(await screen.findByRole('button', { name: LOAD_LATEST_LABEL }));
+  expect(await screen.findByText(/取り消されたか一覧に見つかりません/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '取消内容を確認' })).toBeDisabled();
+  expect(remunerationApi.cancelGuarantee).toHaveBeenCalledWith(
+    'g',
+    3,
+    expect.objectContaining({ reason: '誤記' }),
+    { headers: { 'X-Store-ID': '1' } }
+  );
+});
+it('保証条件の登録は時間線の版を送り、412 ならすぐ最新の版を読み、入力を残したまま送り直せる', async () => {
+  allowGuarantee([], 4);
+  const create = jest.mocked(remunerationApi.createGuarantee);
+  create.mockRejectedValueOnce(stale).mockResolvedValue();
+  management();
+  fireEvent.click(await screen.findByRole('button', { name: '保証条件を追加・停止' }));
+  fireEvent.change(screen.getByLabelText('適用開始日'), { target: { value: '2026-10-01' } });
+  fireEvent.change(screen.getByLabelText('日額（円）'), { target: { value: '9000' } });
+  fireEvent.change(screen.getByLabelText('理由・説明'), { target: { value: '新条件' } });
+  allowGuarantee([term(0)], 7);
+  fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+  expect(await screen.findByText(/最新の保証条件を読み込みました/)).toBeInTheDocument();
+  expect(create).toHaveBeenLastCalledWith(2, 4, expect.objectContaining({ daily_amount: 9000 }), {
+    headers: { 'X-Store-ID': '1' },
+  });
+  expect(screen.getByLabelText('日額（円）')).toHaveValue(9000);
+  await waitFor(() => expect(screen.getByRole('button', { name: '保存する' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  expect(create.mock.calls[1][1]).toBe(7);
+});
+it('ボーナスの訂正はボーナスの版を送り、412 の後は読み込むまで送らない', async () => {
+  meAs(7, ['BONUS_AWARD', 'REMUNERATION_CORRECT']);
+  const bonus = {
+    id: 'b',
+    person_id: 2,
+    award_date: '2026-09-30',
+    amount: 1000,
+    effective_amount: 1000,
+    reason: '付与',
+    version: 2,
+  };
+  jest.mocked(remunerationApi.bonuses).mockResolvedValue({ ...page, content: [bonus] });
+  const correct = jest.mocked(remunerationApi.correctBonus);
+  correct.mockRejectedValueOnce(stale);
+  management();
+  fireEvent.click(await screen.findByRole('button', { name: 'ボーナスを訂正' }));
+  fireEvent.change(screen.getByLabelText('訂正理由（内部記録）'), { target: { value: '訂正' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+  expect(await screen.findByRole('button', { name: LOAD_LATEST_LABEL })).toBeEnabled();
+  expect(correct).toHaveBeenCalledWith('b', 2, expect.anything(), {
+    headers: { 'X-Store-ID': '1' },
+  });
+  expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
 });

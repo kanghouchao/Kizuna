@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.kizuna.remuneration.domain.AttendanceDuration.Interval;
 import com.kizuna.remuneration.domain.DailyGuarantee.Status;
-import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -100,8 +100,12 @@ class GuaranteeCalculationTest {
     assertThatThrownBy(() -> term.replace(DAY, GuaranteeState.ACTIVE, 0L, "訂正"))
         .isInstanceOf(ServiceException.class);
     var timeline = new GuaranteeTimeline(1L);
-    timeline.advance(0);
-    assertThatThrownBy(() -> timeline.advance(0)).isInstanceOf(ConflictException.class);
+    timeline.requireRevision(0);
+    timeline.advance();
+    assertThatThrownBy(() -> timeline.requireRevision(0))
+        .isInstanceOf(PreconditionFailedException.class);
+    timeline.advance();
+    assertThat(timeline.getRevision()).isEqualTo(2);
   }
 
   @Test

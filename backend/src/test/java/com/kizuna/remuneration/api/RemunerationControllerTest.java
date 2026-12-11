@@ -57,6 +57,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -238,13 +239,121 @@ class RemunerationControllerTest {
   }
 
   private static final String PAST_GUARANTEE =
-      "{\"person_id\":34,\"effective_from\":\"2026-09-30\",\"state\":\"ACTIVE\",\"daily_amount\":10000,\"reason\":\"日額\",\"expected_version\":0,\"request_id\":\"37caf776-d07e-418d-ad80-75c88de60480\"}";
+      "{\"effective_from\":\"2026-09-30\",\"state\":\"ACTIVE\",\"daily_amount\":10000,\"reason\":\"日額\",\"request_id\":\"37caf776-d07e-418d-ad80-75c88de60480\"}";
+  private static final String GUARANTEE_CORRECTION =
+      "{\"effective_from\":\"2026-09-30\",\"state\":\"ACTIVE\",\"daily_amount\":12000,\"reason\":\"日額\",\"correction_reason\":\"訂正\",\"request_id\":\"37caf776-d07e-418d-ad80-75c88de60480\"}";
+  private static final String BONUS_CORRECTION =
+      "{\"award_date\":\"2026-09-30\",\"amount\":2000,\"reason\":\"付与\",\"correction_reason\":\"訂正\",\"request_id\":\"37caf776-d07e-418d-ad80-75c88de60480\"}";
+  private static final String CANCELLATION =
+      "{\"reason\":\"取消\",\"request_id\":\"37caf776-d07e-418d-ad80-75c88de60480\"}";
+
+  private ResultActions write(String path, String ifMatch, String body) throws Exception {
+    var request =
+        post(path)
+            .with(person())
+            .header("X-Store-ID", "1")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(body);
+    if (ifMatch != null) request.header("If-Match", ifMatch);
+    return mvc.perform(request);
+  }
+
+  private static <T extends StoreScopedEntity> T stored(T row, String id, long version) {
+    ReflectionTestUtils.setField(row, "id", id);
+    ReflectionTestUtils.setField(row, "version", version);
+    return row;
+  }
+
+  private GuaranteeTimeline timelineAt(long revision) {
+    var timeline = new GuaranteeTimeline(34L);
+    ReflectionTestUtils.setField(timeline, "revision", revision);
+    when(records.lockedTimeline(1L, 34L)).thenReturn(timeline);
+    return timeline;
+  }
+
+  private void persistAs(String id) {
+    doAnswer(
+            invocation -> {
+              Object row = invocation.getArgument(0);
+              stored((StoreScopedEntity) row, id, 0L);
+              if (row instanceof GuaranteeTerm term)
+                when(records.findTerm(1L, id)).thenReturn(Optional.of(term));
+              return null;
+            })
+        .when(records)
+        .persist(any());
+  }
 
   @Test
-  void pastDatedGuaranteeIsRefusedWithoutCorrectionPermission() throws Exception {
+  @DisplayName("保証条件の登録は本人の下に置き、時間線の版を If-Match で受けること")
+  void guaranteeCreationIsUnderThePersonAndTakesTheTimelineRevisionFromIfMatch() throws Exception {
+    var timeline = timelineAt(2);
+    when(records.activeTerms(1L, 34L)).thenReturn(List.of());
+    persistAs("new");
+    write("/cast-persons/34/remuneration-guarantees", "\"2\"", PAST_GUARANTEE)
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.guarantee.id").value("new"))
+        .andExpect(jsonPath("$.guarantee.version").value(0))
+        .andExpect(jsonPath("$.version").value(3));
+    assertThat(timeline.getRevision()).isEqualTo(3);
+    write("/remuneration-guarantees", "\"3\"", "{\"person_id\":34," + PAST_GUARANTEE.substring(1))
+        .andExpect(status().isMethodNotAllowed());
+  }
+
+  @Test
+  @DisplayName("五つの書き込みは If-Match の欠落で 428、形式違いで 400 になり、行を読まないこと")
+  void missingIfMatchIs428AndMalformedIs400() throws Exception {
+    var writes =
+        List.of(
+            List.of("/cast-persons/34/remuneration-guarantees", PAST_GUARANTEE),
+            List.of("/remuneration-guarantees/g/corrections", GUARANTEE_CORRECTION),
+            List.of("/remuneration-guarantees/g/cancellation", CANCELLATION),
+            List.of("/bonus-awards/b/corrections", BONUS_CORRECTION),
+            List.of("/bonus-awards/b/cancellation", CANCELLATION));
+    for (var w : writes) {
+      write(w.get(0), null, w.get(1)).andExpect(status().is(428));
+      write(w.get(0), "0", w.get(1)).andExpect(status().isBadRequest());
+    }
+    verify(records, times(0)).lockedTimeline(anyLong(), anyLong());
+    verify(records, times(0)).term(anyLong(), anyString());
+    verify(records, times(0)).bonus(anyLong(), anyString());
+  }
+
+  @Test
+  @DisplayName("本文に残した版と、登録の本文に残した本人は未知の項目として 400 になること")
+  void versionAndPersonLeftInTheBodyAreRejected() throws Exception {
+    String version = "{\"expected_version\":0,";
+    write(
+            "/cast-persons/34/remuneration-guarantees",
+            "\"0\"",
+            version + PAST_GUARANTEE.substring(1))
+        .andExpect(status().isBadRequest());
+    write(
+            "/cast-persons/34/remuneration-guarantees",
+            "\"0\"",
+            "{\"person_id\":34," + PAST_GUARANTEE.substring(1))
+        .andExpect(status().isBadRequest());
+    write(
+            "/remuneration-guarantees/g/corrections",
+            "\"0\"",
+            version + GUARANTEE_CORRECTION.substring(1))
+        .andExpect(status().isBadRequest());
+    write("/remuneration-guarantees/g/cancellation", "\"0\"", version + CANCELLATION.substring(1))
+        .andExpect(status().isBadRequest());
+    write("/bonus-awards/b/corrections", "\"0\"", version + BONUS_CORRECTION.substring(1))
+        .andExpect(status().isBadRequest());
+    write("/bonus-awards/b/cancellation", "\"0\"", version + CANCELLATION.substring(1))
+        .andExpect(status().isBadRequest());
+    verify(operations, times(0)).once(any(), anyString(), any(), any());
+  }
+
+  @Test
+  @DisplayName("古い時間線の版での登録は、過去日の権限不足の後、日付の前後より先に 412 になること")
+  void staleTimelineRevisionIsCheckedBeforeBusinessRejections() throws Exception {
+    timelineAt(1);
     when(dates.currentBusinessDate()).thenReturn(DAY.plusDays(1));
     mvc.perform(
-            post("/remuneration-guarantees")
+            post("/cast-persons/34/remuneration-guarantees")
                 .with(
                     jwtUser(
                         USER_ID,
@@ -252,6 +361,93 @@ class RemunerationControllerTest {
                         "PERM_REMUNERATION_VIEW",
                         "PERM_GUARANTEE_MANAGE"))
                 .header("X-Store-ID", "1")
+                .header("If-Match", "\"0\"")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(PAST_GUARANTEE))
+        .andExpect(status().isForbidden());
+    write("/cast-persons/34/remuneration-guarantees", "\"0\"", PAST_GUARANTEE)
+        .andExpect(status().isPreconditionFailed());
+    write("/cast-persons/34/remuneration-guarantees", "\"1\"", PAST_GUARANTEE)
+        .andExpect(status().isConflict());
+    write("/cast-persons/999/remuneration-guarantees", "\"0\"", PAST_GUARANTEE)
+        .andExpect(status().isNotFound());
+    verify(records, times(0)).persist(any());
+  }
+
+  @Test
+  @DisplayName("保証条件の訂正・取消は条件の行の版を照合し、重なりや取消済みより先に 412 になること")
+  void guaranteeCorrectionComparesTheTermRowVersionBeforeBusinessRejections() throws Exception {
+    var timeline = timelineAt(5);
+    var term = stored(new GuaranteeTerm(34L, DAY, GuaranteeState.ACTIVE, 10000L, "日額"), "g", 3L);
+    var next =
+        stored(
+            new GuaranteeTerm(34L, DAY.plusDays(1), GuaranteeState.STOPPED, null, "停止"), "n", 0L);
+    when(records.term(1L, "g")).thenReturn(term);
+    when(records.activeTerms(1L, 34L)).thenReturn(List.of(term, next));
+    String overlapping = GUARANTEE_CORRECTION.replace("2026-09-30", "2026-10-02");
+    write("/remuneration-guarantees/g/corrections", "\"2\"", overlapping)
+        .andExpect(status().isPreconditionFailed());
+    write("/remuneration-guarantees/g/corrections", "\"5\"", GUARANTEE_CORRECTION)
+        .andExpect(status().isPreconditionFailed());
+    verify(records, times(2)).refreshForWrite(term);
+    write("/remuneration-guarantees/g/corrections", "\"3\"", overlapping)
+        .andExpect(status().isConflict());
+    assertThat(timeline.getRevision()).isEqualTo(6);
+    term.cancel();
+    write("/remuneration-guarantees/g/cancellation", "\"2\"", CANCELLATION)
+        .andExpect(status().isPreconditionFailed());
+    write("/remuneration-guarantees/g/cancellation", "\"3\"", CANCELLATION)
+        .andExpect(status().isBadRequest());
+    verify(records, times(0)).persist(any());
+  }
+
+  @Test
+  @DisplayName("保証条件の訂正は時間線の版によらず進め、成立した条件の行の版と時間線の版を返すこと")
+  void guaranteeCorrectionAdvancesTheTimelineWhateverItsRevision() throws Exception {
+    var timeline = timelineAt(5);
+    var term = stored(new GuaranteeTerm(34L, DAY, GuaranteeState.ACTIVE, 10000L, "日額"), "g", 3L);
+    when(records.term(1L, "g")).thenReturn(term);
+    when(records.findTerm(1L, "g")).thenReturn(Optional.of(term));
+    when(records.activeTerms(1L, 34L)).thenReturn(List.of(term));
+    persistAs("c");
+    write("/remuneration-guarantees/g/corrections", "\"3\"", GUARANTEE_CORRECTION)
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.guarantee.version").value(3))
+        .andExpect(jsonPath("$.guarantee.daily_amount").value(12000))
+        .andExpect(jsonPath("$.version").value(6));
+    assertThat(timeline.getRevision()).isEqualTo(6);
+  }
+
+  @Test
+  @DisplayName("ボーナスの訂正・取消はボーナスの行の版を照合し、取消済みより先に 412 になること")
+  void bonusWritesCompareTheRowVersionBeforeBusinessRejections() throws Exception {
+    var bonus = stored(new BonusAward(34L, DAY, 1000, "付与"), "b", 4L);
+    when(records.bonus(1L, "b")).thenReturn(bonus);
+    write("/bonus-awards/b/corrections", "\"3\"", BONUS_CORRECTION)
+        .andExpect(status().isPreconditionFailed());
+    bonus.cancel();
+    write("/bonus-awards/b/cancellation", "\"3\"", CANCELLATION)
+        .andExpect(status().isPreconditionFailed());
+    write("/bonus-awards/b/cancellation", "\"4\"", CANCELLATION).andExpect(status().isBadRequest());
+    write("/bonus-awards/b/corrections", "\"4\"", BONUS_CORRECTION)
+        .andExpect(status().isBadRequest());
+    verify(records, times(0)).persist(any());
+  }
+
+  @Test
+  void pastDatedGuaranteeIsRefusedWithoutCorrectionPermission() throws Exception {
+    when(dates.currentBusinessDate()).thenReturn(DAY.plusDays(1));
+    timelineAt(0);
+    mvc.perform(
+            post("/cast-persons/34/remuneration-guarantees")
+                .with(
+                    jwtUser(
+                        USER_ID,
+                        "PERM_ORDER_MANAGE",
+                        "PERM_REMUNERATION_VIEW",
+                        "PERM_GUARANTEE_MANAGE"))
+                .header("X-Store-ID", "1")
+                .header("If-Match", "\"0\"")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(PAST_GUARANTEE))
         .andExpect(status().isForbidden());
@@ -261,25 +457,10 @@ class RemunerationControllerTest {
   @Test
   void pastDatedGuaranteeIsRegisteredWithCorrectionPermission() throws Exception {
     when(dates.currentBusinessDate()).thenReturn(DAY.plusDays(1));
-    when(records.lockedTimeline(1L, 34L)).thenReturn(new GuaranteeTimeline(34L));
+    timelineAt(0);
     when(records.activeTerms(1L, 34L)).thenReturn(List.of());
-    doAnswer(
-            invocation -> {
-              Object row = invocation.getArgument(0);
-              ReflectionTestUtils.setField(row, "id", "new");
-              ReflectionTestUtils.setField(row, "version", 0L);
-              if (row instanceof GuaranteeTerm term)
-                when(records.findTerm(1L, "new")).thenReturn(Optional.of(term));
-              return null;
-            })
-        .when(records)
-        .persist(any());
-    mvc.perform(
-            post("/remuneration-guarantees")
-                .with(person())
-                .header("X-Store-ID", "1")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(PAST_GUARANTEE))
+    persistAs("new");
+    write("/cast-persons/34/remuneration-guarantees", "\"0\"", PAST_GUARANTEE)
         .andExpect(status().isCreated())
         .andExpect(jsonPath("$.guarantee.id").value("new"));
   }
@@ -438,24 +619,15 @@ class RemunerationControllerTest {
           base.contains("bonus-awards")
               ? "\"award_date\":\"2026-09-30\",\"amount\":1000"
               : "\"effective_from\":\"2026-09-30\",\"state\":\"ACTIVE\",\"daily_amount\":10000";
-      mvc.perform(
-              post(base + "/corrections")
-                  .with(person())
-                  .header("X-Store-ID", "1")
-                  .contentType(MediaType.APPLICATION_JSON)
-                  .content(
-                      "{"
-                          + correction
-                          + ",\"reason\":\"条件\",\"correction_reason\":\"訂正\",\"expected_version\":0,\"request_id\":\"37caf776-d07e-418d-ad80-75c88de60480\"}"))
+      // 他店舗の本人の行は版を照合する前に 404 にする。版が合わなくても 412 で存在を漏らさない
+      write(
+              base + "/corrections",
+              "\"9\"",
+              "{"
+                  + correction
+                  + ",\"reason\":\"条件\",\"correction_reason\":\"訂正\",\"request_id\":\"37caf776-d07e-418d-ad80-75c88de60480\"}")
           .andExpect(status().isNotFound());
-      mvc.perform(
-              post(base + "/cancellation")
-                  .with(person())
-                  .header("X-Store-ID", "1")
-                  .contentType(MediaType.APPLICATION_JSON)
-                  .content(
-                      "{\"reason\":\"取消\",\"expected_version\":0,\"request_id\":\"37caf776-d07e-418d-ad80-75c88de60480\"}"))
-          .andExpect(status().isNotFound());
+      write(base + "/cancellation", "\"9\"", CANCELLATION).andExpect(status().isNotFound());
     }
   }
 

@@ -28,6 +28,7 @@ import {
   getAuthorizedStores,
   openLoginForm,
   dayLabel,
+  ifMatch,
   storeUrl,
 } from "./store-api";
 const { Given, When, Then, After } = createBdd();
@@ -219,28 +220,29 @@ When(
     await dialog.getByLabel("適用開始日").fill(date);
     await dialog.getByLabel("日額（円）").fill("10000");
     await dialog.getByLabel("理由・説明").fill("日額契約");
-    const competing = await request.post("/api/remuneration-guarantees", {
-      headers: headers(),
-      data: {
-        person_id: personId,
-        effective_from: month + "-01",
-        state: "ACTIVE",
-        daily_amount: 9000,
-        reason: "先行した契約",
-        expected_version: 0,
-        request_id: randomUUID(),
+    const competing = await request.post(
+      `/api/cast-persons/${personId}/remuneration-guarantees`,
+      {
+        headers: { ...headers(), ...ifMatch(0) },
+        data: {
+          effective_from: month + "-01",
+          state: "ACTIVE",
+          daily_amount: 9000,
+          reason: "先行した契約",
+          request_id: randomUUID(),
+        },
       },
-    });
+    );
     expect(competing.status(), await competing.text()).toBe(201);
     await dialog.getByRole("button", { name: "保存する" }).click();
     await expect(
-      page.getByText("保証条件が更新されています。再読み込みしてください", {
+      page.getByText("保証条件が他の操作で更新されています。最新の状態を取得してやり直してください", {
         exact: true,
       }),
     ).toBeVisible();
     await expect(dialog).toBeVisible();
     const notice = page.getByRole("dialog", {
-      name: "保証条件が更新されています。再読み込みしてください",
+      name: "保証条件が他の操作で更新されています。最新の状態を取得してやり直してください",
       exact: true,
     });
     await notice.hover();
@@ -393,31 +395,33 @@ Then(
   },
 );
 When("担当が翌月から保証を停止して未終了実績を残す", async ({ request }) => {
-  const first = await request.post("/api/remuneration-guarantees", {
-    headers: headers(),
-    data: {
-      person_id: personId,
-      effective_from: date,
-      state: "ACTIVE",
-      daily_amount: 10000,
-      reason: "日額契約",
-      expected_version: 0,
-      request_id: randomUUID(),
+  const first = await request.post(
+    `/api/cast-persons/${personId}/remuneration-guarantees`,
+    {
+      headers: { ...headers(), ...ifMatch(0) },
+      data: {
+        effective_from: date,
+        state: "ACTIVE",
+        daily_amount: 10000,
+        reason: "日額契約",
+        request_id: randomUUID(),
+      },
     },
-  });
+  );
   expect(first.status(), await first.text()).toBe(201);
-  const stopped = await request.post("/api/remuneration-guarantees", {
-    headers: headers(),
-    data: {
-      person_id: personId,
-      effective_from: nextDate,
-      state: "STOPPED",
-      daily_amount: null,
-      reason: "保証停止",
-      expected_version: 1,
-      request_id: randomUUID(),
+  const stopped = await request.post(
+    `/api/cast-persons/${personId}/remuneration-guarantees`,
+    {
+      headers: { ...headers(), ...ifMatch((await first.json()).version) },
+      data: {
+        effective_from: nextDate,
+        state: "STOPPED",
+        daily_amount: null,
+        reason: "保証停止",
+        request_id: randomUUID(),
+      },
     },
-  });
+  );
   expect(stopped.status(), await stopped.text()).toBe(201);
   await recordAttendance(request, manager, {
     cast_id: secondEnrollment,
@@ -463,13 +467,12 @@ Then(
     const correction = await request.post(
       `/api/bonus-awards/${created.bonus.id}/corrections`,
       {
-        headers: headers(),
+        headers: { ...headers(), ...ifMatch(created.bonus.version) },
         data: {
           award_date: date,
           amount: 2345,
           reason: body.reason,
           correction_reason: "金額訂正",
-          expected_version: created.bonus.version,
           request_id: randomUUID(),
         },
       },
@@ -721,18 +724,19 @@ async function awardBonus(request: APIRequestContext, amount: number) {
   expect(response.status(), await response.text()).toBe(201);
 }
 Given("担当が原月の日額保証を記録している", async ({ request }) => {
-  const response = await request.post("/api/remuneration-guarantees", {
-    headers: headers(),
-    data: {
-      person_id: personId,
-      effective_from: date,
-      state: "ACTIVE",
-      daily_amount: 10000,
-      reason: "日額契約",
-      expected_version: 0,
-      request_id: randomUUID(),
+  const response = await request.post(
+    `/api/cast-persons/${personId}/remuneration-guarantees`,
+    {
+      headers: { ...headers(), ...ifMatch(0) },
+      data: {
+        effective_from: date,
+        state: "ACTIVE",
+        daily_amount: 10000,
+        reason: "日額契約",
+        request_id: randomUUID(),
+      },
     },
-  });
+  );
   expect(response.status(), await response.text()).toBe(201);
 });
 When(

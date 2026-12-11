@@ -9,6 +9,7 @@ import com.kizuna.remuneration.api.dto.RemunerationRequests.CancellationRequest;
 import com.kizuna.remuneration.application.RemunerationManagementService;
 import com.kizuna.shared.exception.DbConstraint;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.shared.web.Replays;
 import jakarta.validation.Valid;
@@ -71,9 +72,10 @@ public class BonusController {
   public BonusMutationResponse correct(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody BonusCorrectionRequest request,
       Principal principal) {
-    var command = request.command(id);
+    var command = request.command(id, version);
     return BonusMutationResponse.of(
         Replays.write(
             DbConstraint.UQ_T_OPERATION_RECEIPTS_KEY,
@@ -87,9 +89,10 @@ public class BonusController {
   public BonusMutationResponse cancel(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody CancellationRequest request,
       Principal principal) {
-    var command = request.bonusCommand(id);
+    var command = request.bonusCommand(id, version);
     return BonusMutationResponse.of(
         Replays.write(
             DbConstraint.UQ_T_OPERATION_RECEIPTS_KEY,

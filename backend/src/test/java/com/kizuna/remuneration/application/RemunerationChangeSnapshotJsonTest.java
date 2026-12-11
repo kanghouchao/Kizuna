@@ -24,7 +24,8 @@ class RemunerationChangeSnapshotJsonTest {
   void writesTheShapeOfTheStoredRows() {
     assertThat(
             mapper.writeValueAsString(
-                new GuaranteeView("g1", 7L, DAY, GuaranteeState.ACTIVE, null, "理由", null, AT, AT)))
+                new GuaranteeView(
+                    "g1", 7L, DAY, GuaranteeState.ACTIVE, null, "理由", 3L, null, AT, AT)))
         .isEqualTo(
             "{\"id\":\"g1\",\"person_id\":7,\"effective_from\":\"2026-10-01\",\"state\":\"ACTIVE\","
                 + "\"reason\":\"理由\",\"created_at\":\"2026-11-03T01:02:03.123456Z\","

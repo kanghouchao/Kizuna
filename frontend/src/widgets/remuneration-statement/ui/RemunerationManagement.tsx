@@ -78,6 +78,23 @@ export function RemunerationManagement({
     () => remunerationApi.bonuses(personId, month, bonusPage),
     [personId, month, bonusPage, revision, refreshKey]
   );
+  // 版の食い違いの後に一覧を取り直し、同じ対象の最新の行を返す。取り消された行は送れる対象ではない。
+  const latest = async (target: EditTarget, owner: number): Promise<EditTarget | null> => {
+    setRevision(v => v + 1);
+    const shown = owner === personId;
+    if (target.kind === 'guarantee') {
+      const list = await remunerationApi.guarantees(owner, shown ? guaranteePage : 0);
+      if (!target.item) return { kind: 'guarantee', timelineVersion: list.version };
+      const id = target.item.id;
+      const item = list.entries.content.find(entry => entry.id === id);
+      return item && !item.cancelled_at ? { kind: 'guarantee', item, cancel: target.cancel } : null;
+    }
+    if (!target.item) return null;
+    const id = target.item.id;
+    const list = await remunerationApi.bonuses(owner, month, shown ? bonusPage : 0);
+    const item = list.content.find(entry => entry.id === id);
+    return item && !item.cancelled_at ? { kind: 'bonus', item, cancel: target.cancel } : null;
+  };
   const g = !guarantees.isLoading && guarantees.failure === null ? guarantees.data : null;
   const b = !bonuses.isLoading && bonuses.failure === null ? bonuses.data : null;
   return (
@@ -108,7 +125,7 @@ export function RemunerationManagement({
             <Button
               type="button"
               disabled={blocked}
-              onClick={() => edit({ kind: 'guarantee', version: g.version })}
+              onClick={() => edit({ kind: 'guarantee', timelineVersion: g.version })}
             >
               保証条件を追加・停止
             </Button>
@@ -138,7 +155,7 @@ export function RemunerationManagement({
                       type="button"
                       variant="outline"
                       disabled={blocked}
-                      onClick={() => edit({ kind: 'guarantee', item, version: g.version })}
+                      onClick={() => edit({ kind: 'guarantee', item })}
                     >
                       保証条件を訂正
                     </Button>
@@ -146,9 +163,7 @@ export function RemunerationManagement({
                       type="button"
                       variant="outline"
                       disabled={blocked}
-                      onClick={() =>
-                        edit({ kind: 'guarantee', item, version: g.version, cancel: true })
-                      }
+                      onClick={() => edit({ kind: 'guarantee', item, cancel: true })}
                     >
                       保証条件を取り消す
                     </Button>
@@ -231,6 +246,7 @@ export function RemunerationManagement({
           personName={editor.personName}
           storeId={storeId}
           recovery={editor.recovery}
+          onLatest={target => latest(target, editor.personId)}
           onClose={() => setEditor(current => current && { ...current, open: false })}
           onSaved={() => {
             setRevision(v => v + 1);

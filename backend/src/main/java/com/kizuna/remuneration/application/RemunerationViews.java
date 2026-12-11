@@ -1,5 +1,6 @@
 package com.kizuna.remuneration.application;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.kizuna.remuneration.domain.BonusAward;
 import com.kizuna.remuneration.domain.GuaranteeState;
 import com.kizuna.remuneration.domain.GuaranteeTerm;
@@ -20,6 +21,8 @@ public final class RemunerationViews {
       GuaranteeState state,
       Long dailyAmount,
       String reason,
+      // 条件の行の版は訂正・取消の If-Match に使う。変更履歴の写しには載せず、既存の行と形を揃える
+      @JsonIgnore long version,
       OffsetDateTime cancelledAt,
       OffsetDateTime createdAt,
       OffsetDateTime updatedAt) {
@@ -31,6 +34,7 @@ public final class RemunerationViews {
           t.getState(),
           t.getDailyAmount(),
           t.getReason(),
+          t.getVersion(),
           utc(t.getCancelledAt()),
           utc(t.getCreatedAt()),
           utc(t.getUpdatedAt()));
