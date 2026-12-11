@@ -92,14 +92,21 @@ describe('SystemSettingsPage', () => {
     expect(mockGetAllConfigs).toHaveBeenCalledTimes(1);
   });
 
-  // 412 は表示中の版が古い合図。取り直して編集を閉じ、最新の値を見てから編集し直せる
-  it('保存の 412 は一覧を取り直し、取り直した版で保存し直せる', async () => {
+  // 412 で入力を勝手に捨てない。案内の読み込みを押して初めて取り直し、最新の値を見てから編集し直す
+  it('保存の 412 は入力を残して案内を出し、読み込みを押すと取り直した版で保存し直せる', async () => {
     mockUpdateConfig.mockRejectedValueOnce({ response: { status: 412, data: {} } });
     render(<SystemSettingsPage />);
     fireEvent.click(await screen.findByText('25'));
     mockGetAllConfigs.mockResolvedValue([{ ...configs[0], config_value: '2525', version: 5 }]);
     fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '587' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    const notice = await screen.findByRole('alert');
+    expect(screen.getByRole('spinbutton')).toHaveValue(587);
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+    expect(mockGetAllConfigs).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(notice).getByRole('button'));
 
     fireEvent.click(await screen.findByText('2525'));
     expect(mockGetAllConfigs).toHaveBeenCalledTimes(2);

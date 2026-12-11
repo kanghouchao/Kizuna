@@ -3,7 +3,15 @@
 import { useState } from 'react';
 import { SystemConfigResponse, systemConfigService } from '@/entities/system-config';
 import { useResource, useVersionedWrite } from '@/shared/lib';
-import { Badge, Button, Card, Input, RegionError, Textarea } from '@/shared/ui';
+import {
+  Badge,
+  Button,
+  Card,
+  Input,
+  RegionError,
+  Textarea,
+  VersionConflictNotice,
+} from '@/shared/ui';
 
 type ConfigGroup = {
   [category: string]: SystemConfigResponse[];
@@ -38,7 +46,7 @@ export default function SystemSettingsPage() {
     const config = configs?.find(c => c.config_key === editingKey);
     if (!config) return;
     const configKey = config.config_key;
-    const outcome = await writer.write(
+    await writer.write(
       () =>
         systemConfigService.updateConfig(configKey, { config_value: editValue }, config.version),
       {
@@ -53,11 +61,12 @@ export default function SystemSettingsPage() {
         },
       }
     );
-    // 版が古ければ取り直して編集を閉じる。入力のまま送り直すと、他の変更を見ないまま上書きする
-    if (outcome === 'conflict') {
-      await writer.reload();
-      handleCancel();
-    }
+  };
+
+  // 版が古いときは入力を残して案内を出す。取り直して編集を閉じるのは、利用者が読み込みかキャンセルを押してから
+  const reloadAndClose = async () => {
+    await writer.reload();
+    handleCancel();
   };
 
   // カテゴリごとにグループ化
@@ -148,15 +157,28 @@ export default function SystemSettingsPage() {
                             <Button
                               variant="outline"
                               size="sm"
-                              onClick={handleCancel}
+                              onClick={() =>
+                                writer.conflict ? void reloadAndClose() : handleCancel()
+                              }
                               disabled={saving}
                             >
                               キャンセル
                             </Button>
-                            <Button size="sm" onClick={() => void handleSave()} disabled={saving}>
+                            <Button
+                              size="sm"
+                              onClick={() => void handleSave()}
+                              disabled={saving || writer.conflict}
+                            >
                               {saving ? '保存中...' : '保存'}
                             </Button>
                           </div>
+                          {writer.conflict && (
+                            <VersionConflictNotice
+                              className="mt-3"
+                              busy={saving}
+                              onLoad={() => void reloadAndClose()}
+                            />
+                          )}
                         </div>
                       ) : (
                         <div
