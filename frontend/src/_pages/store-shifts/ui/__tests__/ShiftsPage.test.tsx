@@ -45,6 +45,13 @@ const mockedRecord = attendanceApi.record as jest.Mock;
 const mockedCorrect = attendanceApi.correct as jest.Mock;
 const mockedCancel = attendanceApi.cancel as jest.Mock;
 
+const STALE_SHIFT = {
+  response: {
+    status: 412,
+    data: { error: 'シフトが他の操作で更新されています。最新の状態を取得してやり直してください' },
+  },
+};
+
 /** 月グリッドの先頭 6 セル・末尾 14 セルにしか他月は現れないため、15 日は常に当月で一意。 */
 const DAY_IN_MONTH = 15;
 
@@ -257,6 +264,7 @@ describe('シフトの公開可否', () => {
     end_time: '23:00:00',
     status: 'CONFIRMED',
     published: true,
+    version: 0,
   };
   /** 非公開の確定シフト（あおい 19:00–22:00）。 */
   const hidden = {
@@ -300,7 +308,7 @@ describe('シフトの公開可否', () => {
       await screen.findByRole('button', { name: 'さくら 18:00–23:00 を非公開にする' })
     );
 
-    await waitFor(() => expect(mockedChangePublication).toHaveBeenCalledWith('s1', false));
+    await waitFor(() => expect(mockedChangePublication).toHaveBeenCalledWith('s1', false, 0));
     // 取り直しではなく応答の差し替えで反映する — 目玉が裏返り、押し直せば戻せる
     expect(
       await screen.findByRole('button', { name: 'さくら 18:00–23:00 を公開する' })
@@ -319,7 +327,7 @@ describe('シフトの公開可否', () => {
 
     // 既に公開中の s1 まで送ると、一括 API の無い逐行呼びが無用に倍化する
     await waitFor(() => expect(mockedChangePublication).toHaveBeenCalledTimes(1));
-    expect(mockedChangePublication).toHaveBeenCalledWith('s2', true);
+    expect(mockedChangePublication).toHaveBeenCalledWith('s2', true, 0);
   });
 
   it('非公開のシフトが破線中抜きバーとパネルの件数で区別されること', async () => {
@@ -406,7 +414,46 @@ describe('シフトの公開可否', () => {
     fireEvent.click(await screen.findByRole('button', { name: '全て非公開' }));
 
     await waitFor(() => expect(mockedChangePublication).toHaveBeenCalledTimes(1));
-    expect(mockedChangePublication).toHaveBeenCalledWith('s1', false);
+    expect(mockedChangePublication).toHaveBeenCalledWith('s1', false, 0);
+  });
+
+  it('切り替えた後の二度目の切替は、応答の行の新しい版を送ること', async () => {
+    mockedShiftList.mockResolvedValue([shown]);
+    mockedChangePublication
+      .mockResolvedValueOnce({ ...shown, published: false, version: 1 })
+      .mockResolvedValueOnce({ ...shown, published: true, version: 2 });
+    await openTimeline();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'さくら 18:00–23:00 を非公開にする' })
+    );
+    const flipped = await screen.findByRole('button', { name: 'さくら 18:00–23:00 を公開する' });
+    await waitFor(() => expect(flipped).toBeEnabled());
+    fireEvent.click(flipped);
+
+    await waitFor(() => expect(mockedChangePublication).toHaveBeenLastCalledWith('s1', true, 1));
+  });
+
+  it('版が古い（412）なら警告を出して一覧を取り直し、取り直した版で切り替えられること', async () => {
+    mockedShiftList.mockResolvedValueOnce([shown]).mockResolvedValue([{ ...shown, version: 4 }]);
+    mockedChangePublication
+      .mockRejectedValueOnce(STALE_SHIFT)
+      .mockResolvedValueOnce({ ...shown, published: false, version: 5 });
+    await openTimeline();
+    const callsBefore = mockedShiftList.mock.calls.length;
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'さくら 18:00–23:00 を非公開にする' })
+    );
+
+    await waitFor(() => expect(notify.warning).toHaveBeenCalled());
+    await waitFor(() => expect(mockedShiftList.mock.calls.length).toBeGreaterThan(callsBefore));
+    expect(notify.error).not.toHaveBeenCalled();
+
+    const eye = await screen.findByRole('button', { name: 'さくら 18:00–23:00 を非公開にする' });
+    await waitFor(() => expect(eye).toBeEnabled());
+    fireEvent.click(eye);
+    await waitFor(() => expect(mockedChangePublication).toHaveBeenLastCalledWith('s1', false, 4));
   });
 
   it('パネルの Switch も同じ切替の口へ入ること', async () => {
@@ -416,7 +463,7 @@ describe('シフトの公開可否', () => {
 
     fireEvent.click(await screen.findByRole('switch', { name: 'さくら 18:00–23:00 を公開する' }));
 
-    await waitFor(() => expect(mockedChangePublication).toHaveBeenCalledWith('s1', false));
+    await waitFor(() => expect(mockedChangePublication).toHaveBeenCalledWith('s1', false, 0));
   });
 });
 
@@ -434,6 +481,7 @@ describe('日別一覧からのシフト削除', () => {
     end_time: '23:00:00',
     status: 'CONFIRMED',
     published: true,
+    version: 0,
   };
   /** あおいの仮シフト 20:00–21:00。 */
   const tentative = {
@@ -485,7 +533,7 @@ describe('日別一覧からのシフト削除', () => {
     const callsBeforeDelete = mockedShiftList.mock.calls.length;
     fireEvent.click(within(dialog).getByRole('button', { name: '削除する' }));
 
-    await waitFor(() => expect(mockedShiftDelete).toHaveBeenCalledWith('s1'));
+    await waitFor(() => expect(mockedShiftDelete).toHaveBeenCalledWith('s1', 0));
     await waitFor(() =>
       expect(mockedShiftList.mock.calls.length).toBeGreaterThan(callsBeforeDelete)
     );
@@ -504,7 +552,7 @@ describe('日別一覧からのシフト削除', () => {
     fireEvent.click(
       within(await screen.findByRole('alertdialog')).getByRole('button', { name: '削除する' })
     );
-    await waitFor(() => expect(mockedShiftDelete).toHaveBeenCalledWith('s1'));
+    await waitFor(() => expect(mockedShiftDelete).toHaveBeenCalledWith('s1', 0));
     const other = () => screen.getByRole('button', { name: 'あおい 20:00–21:00 を削除' });
     expect(other()).toBeDisabled();
 
@@ -547,7 +595,7 @@ describe('日別一覧からのシフト削除', () => {
       within(await screen.findByRole('alertdialog')).getByRole('button', { name: '削除する' })
     );
 
-    await waitFor(() => expect(mockedShiftDelete).toHaveBeenCalledWith('s2'));
+    await waitFor(() => expect(mockedShiftDelete).toHaveBeenCalledWith('s2', 0));
   });
 
   it('未取消の実績が付いた行には削除の口を出さず、理由と代わりの手順を示すこと', async () => {
@@ -597,6 +645,22 @@ describe('日別一覧からのシフト削除', () => {
     ).toBeInTheDocument();
   });
 
+  it('版が古い（412）削除は警告を出して一覧を取り直すこと', async () => {
+    mockedShiftList.mockResolvedValue([confirmed]);
+    mockedShiftDelete.mockRejectedValueOnce(STALE_SHIFT);
+    await openTimeline();
+    const callsBefore = mockedShiftList.mock.calls.length;
+
+    fireEvent.click(await screen.findByRole('button', { name: 'さくら 18:00–23:00 を削除' }));
+    fireEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: '削除する' })
+    );
+
+    await waitFor(() => expect(notify.warning).toHaveBeenCalled());
+    await waitFor(() => expect(mockedShiftList.mock.calls.length).toBeGreaterThan(callsBefore));
+    expect(notify.error).not.toHaveBeenCalled();
+  });
+
   it('削除に失敗したら理由を名乗ること', async () => {
     mockedShiftList.mockResolvedValue([confirmed]);
     mockedShiftDelete.mockRejectedValue(new Error('boom'));
@@ -631,6 +695,7 @@ describe('当日実績の記録・訂正・取消', () => {
     scheduled_end_at: `${NEXT_CALENDAR_DAY}T23:00:00`,
     status: 'CONFIRMED',
     published: true,
+    version: 0,
   };
   /** 同じさくらの二枠目 20:00–23:00。実績は営業日に 1 行しか立たない。 */
   const secondSlot = { ...shift, id: 's2', start_time: '20:00:00' };
@@ -646,6 +711,7 @@ describe('当日実績の記録・訂正・取消', () => {
     actual_start_at: `${TODAY}T18:05:00`,
     actual_end_at: `${TODAY}T23:10:00`,
     waiting_place: '控室',
+    version: 0,
   };
 
   beforeEach(() => {
@@ -771,12 +837,16 @@ describe('当日実績の記録・訂正・取消', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '保存する' }));
 
     await waitFor(() => expect(mockedCorrect).toHaveBeenCalledTimes(1));
-    expect(mockedCorrect).toHaveBeenCalledWith('a1', {
-      business_date: TODAY,
-      actual_start_at: `${TODAY}T18:05:00`,
-      actual_end_at: null,
-      waiting_place: null,
-    });
+    expect(mockedCorrect).toHaveBeenCalledWith(
+      'a1',
+      {
+        business_date: TODAY,
+        actual_start_at: `${TODAY}T18:05:00`,
+        actual_end_at: null,
+        waiting_place: null,
+      },
+      0
+    );
   });
 
   it('待機場所だけの訂正では開始・終了の秒と小数秒を保つこと', async () => {
@@ -800,7 +870,8 @@ describe('当日実績の記録・訂正・取消', () => {
           actual_start_at: precise.actual_start_at,
           actual_end_at: precise.actual_end_at,
           waiting_place: '別室',
-        })
+        }),
+        0
       )
     );
   });
@@ -853,7 +924,64 @@ describe('当日実績の記録・訂正・取消', () => {
     });
     fireEvent.click(within(dialog).getByRole('button', { name: '取り消す' }));
 
-    await waitFor(() => expect(mockedCancel).toHaveBeenCalledWith('a1', '二重記録'));
+    await waitFor(() => expect(mockedCancel).toHaveBeenCalledWith('a1', '二重記録', 0));
+  });
+
+  it('取消の 412 は理由の入力を残して実績を取り直し、取り直した版で送り直せること', async () => {
+    mockedShiftList.mockResolvedValue([shift]);
+    mockedAttendanceList
+      .mockResolvedValueOnce([attendance])
+      .mockResolvedValue([{ ...attendance, version: 1 }]);
+    mockedCancel
+      .mockRejectedValueOnce({
+        response: {
+          status: 412,
+          data: {
+            error: '当日実績が他の操作で更新されています。最新の状態を取得してやり直してください',
+          },
+        },
+      })
+      .mockResolvedValueOnce(undefined);
+    await openBoard();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'さくらの実績を取消' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('取消の理由'), {
+      target: { value: '二重記録' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: '取り消す' }));
+
+    await waitFor(() => expect(notify.warning).toHaveBeenCalled());
+    await waitFor(() => expect(mockedAttendanceList.mock.calls.length).toBeGreaterThan(1));
+    expect(within(dialog).getByLabelText('取消の理由')).toHaveValue('二重記録');
+
+    const submit = await within(dialog).findByRole('button', { name: '取り消す' });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(() => expect(mockedCancel).toHaveBeenLastCalledWith('a1', '二重記録', 1));
+  });
+
+  it('訂正の後の取消は、取り直した行の新しい版を送ること', async () => {
+    mockedShiftList.mockResolvedValue([shift]);
+    mockedAttendanceList
+      .mockResolvedValueOnce([attendance])
+      .mockResolvedValue([{ ...attendance, waiting_place: '別室', version: 1 }]);
+    mockedCorrect.mockResolvedValue({ ...attendance, waiting_place: '別室', version: 1 });
+    mockedCancel.mockResolvedValue(undefined);
+    await openBoard();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'さくらの実績を訂正' }));
+    const edit = await screen.findByRole('dialog');
+    fireEvent.change(within(edit).getByLabelText('待機場所'), { target: { value: '別室' } });
+    fireEvent.click(within(edit).getByRole('button', { name: '保存する' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    fireEvent.click(await screen.findByRole('button', { name: 'さくらの実績を取消' }));
+    const cancel = await screen.findByRole('dialog');
+    fireEvent.change(within(cancel).getByLabelText('取消の理由'), { target: { value: '誤記録' } });
+    fireEvent.click(within(cancel).getByRole('button', { name: '取り消す' }));
+
+    await waitFor(() => expect(mockedCancel).toHaveBeenCalledWith('a1', '誤記録', 1));
   });
 
   it('実績を書き換えたら欠勤の導出も取り直すこと', async () => {

@@ -1,4 +1,4 @@
-import { apiClient } from '@/shared/api';
+import { apiClient, ifMatch } from '@/shared/api';
 import { requireId } from '@/shared/lib';
 import {
   AbsenceResponse,
@@ -27,16 +27,23 @@ export const attendanceApi = {
   /** 実績を訂正する。訂正できる項目の全量を送る。 */
   correct: async (
     id: string | undefined,
-    data: AttendanceCorrectionRequest
+    data: AttendanceCorrectionRequest,
+    version: number
   ): Promise<AttendanceResponse> => {
-    const response = await apiClient.put(`/attendances/${requireId(id, '当日実績')}`, data);
+    const response = await apiClient.put(
+      `/attendances/${requireId(id, '当日実績')}`,
+      data,
+      ifMatch(version)
+    );
     return response.data;
   },
   /** 実績に取消標記を付ける。理由は必須で、経緯を辿れる根拠はここにしか残らない。 */
-  cancel: async (id: string | undefined, reason: string): Promise<void> => {
-    await apiClient.post(`/attendances/${requireId(id, '当日実績')}/cancellation`, {
-      reason,
-    });
+  cancel: async (id: string | undefined, reason: string, version: number): Promise<void> => {
+    await apiClient.post(
+      `/attendances/${requireId(id, '当日実績')}/cancellation`,
+      { reason },
+      ifMatch(version)
+    );
   },
   /**
    * 指定営業日の欠勤を取得する。行ではなく導出なので、営業日の終了と当該キャストの最遅予定終了の

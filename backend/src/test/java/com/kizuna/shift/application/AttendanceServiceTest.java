@@ -3,6 +3,7 @@ package com.kizuna.shift.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -12,6 +13,7 @@ import com.kizuna.cast.application.CastService;
 import com.kizuna.settings.application.BusinessDateService;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shift.application.ShiftCommand.CorrectAttendance;
 import com.kizuna.shift.application.ShiftCommand.RecordAttendance;
@@ -19,6 +21,7 @@ import com.kizuna.shift.domain.Attendance;
 import com.kizuna.shift.domain.AttendanceCorrection;
 import com.kizuna.shift.domain.AttendanceCorrectionRepository;
 import com.kizuna.shift.domain.AttendanceRepository;
+import com.kizuna.shift.domain.AttendanceStateException;
 import com.kizuna.shift.domain.Shift;
 import com.kizuna.shift.domain.ShiftRepository;
 import com.kizuna.shift.domain.ShiftStatus;
@@ -26,6 +29,7 @@ import com.kizuna.user.application.BusinessAudit;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.hibernate.exception.ConstraintViolationException;
@@ -38,6 +42,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class AttendanceServiceTest {
@@ -91,6 +96,19 @@ class AttendanceServiceTest {
 
   private CorrectAttendance correctionRequest(LocalDate businessDate) {
     return new CorrectAttendance(businessDate, START, START.plusHours(4), "2番待機室");
+  }
+
+  private static final long VERSION = 4L;
+
+  /** 訂正・取消が下見するシフトの参照と、押さえて読む実績を置く。 */
+  private void stubLocked(Attendance attendance) {
+    ReflectionTestUtils.setField(attendance, "version", VERSION);
+    String shiftId = attendance.getShiftId();
+    lenient()
+        .when(attendanceRepository.findShiftLink("att-1", STORE_ID))
+        .thenReturn(Optional.of(() -> shiftId));
+    when(attendanceRepository.findByIdAndStoreIdForUpdate("att-1", STORE_ID))
+        .thenReturn(Optional.of(attendance));
   }
 
   private Attendance saved() {
@@ -187,11 +205,11 @@ class AttendanceServiceTest {
     Attendance attendance =
         Attendance.record(
             STORE_ID, CAST_ID, null, DERIVED_BUSINESS_DATE, START, null, "1番待機室", ACTOR_ID);
-    when(attendanceRepository.findByIdAndStoreId("att-1", STORE_ID))
-        .thenReturn(Optional.of(attendance));
+    stubLocked(attendance);
     when(attendanceRepository.saveAndFlush(any())).thenAnswer(call -> call.getArgument(0));
 
-    attendanceService.correct(STORE_ID, "att-1", correctionRequest(SHIFT_WORK_DATE), ACTOR_ID);
+    attendanceService.correct(
+        STORE_ID, "att-1", VERSION, correctionRequest(SHIFT_WORK_DATE), ACTOR_ID);
 
     ArgumentCaptor<AttendanceCorrection> captor =
         ArgumentCaptor.forClass(AttendanceCorrection.class);
@@ -214,15 +232,18 @@ class AttendanceServiceTest {
     Attendance attendance =
         Attendance.record(
             STORE_ID, CAST_ID, SHIFT_ID, SHIFT_WORK_DATE, START, null, null, ACTOR_ID);
-    when(attendanceRepository.findByIdAndStoreId("att-1", STORE_ID))
-        .thenReturn(Optional.of(attendance));
+    stubLocked(attendance);
     when(shiftRepository.findByIdAndStoreIdForUpdate(SHIFT_ID, STORE_ID))
         .thenReturn(Optional.of(shift(CAST_ID)));
 
     assertThatThrownBy(
             () ->
                 attendanceService.correct(
-                    STORE_ID, "att-1", correctionRequest(SHIFT_WORK_DATE.minusDays(1)), ACTOR_ID))
+                    STORE_ID,
+                    "att-1",
+                    VERSION,
+                    correctionRequest(SHIFT_WORK_DATE.minusDays(1)),
+                    ACTOR_ID))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("営業日");
     verify(correctionRepository, never()).save(any());
@@ -234,10 +255,9 @@ class AttendanceServiceTest {
     Attendance attendance =
         Attendance.record(
             STORE_ID, CAST_ID, null, DERIVED_BUSINESS_DATE, START, null, null, ACTOR_ID);
-    when(attendanceRepository.findByIdAndStoreId("att-1", STORE_ID))
-        .thenReturn(Optional.of(attendance));
+    stubLocked(attendance);
 
-    attendanceService.cancel(STORE_ID, "att-1", "誤って記録したため", ACTOR_ID);
+    attendanceService.cancel(STORE_ID, "att-1", VERSION, "誤って記録したため", ACTOR_ID);
 
     assertThat(attendance.isCancelled()).isTrue();
     assertThat(attendance.getCancelledBy()).isEqualTo(ACTOR_ID);
@@ -272,5 +292,65 @@ class AttendanceServiceTest {
             null,
             ConstraintViolationException.ConstraintKind.UNIQUE,
             constraintName));
+  }
+
+  @Test
+  @DisplayName("訂正はシフト → 実績の順に押さえ、版が古ければ営業日の拒否より先に 412 で止まること")
+  void correctionLocksTheShiftBeforeTheAttendanceAndChecksTheVersionFirst() {
+    Attendance attendance =
+        Attendance.record(
+            STORE_ID, CAST_ID, SHIFT_ID, SHIFT_WORK_DATE, START, null, null, ACTOR_ID);
+    stubLocked(attendance);
+    when(shiftRepository.findByIdAndStoreIdForUpdate(SHIFT_ID, STORE_ID))
+        .thenReturn(Optional.of(shift(CAST_ID)));
+
+    assertThatThrownBy(
+            () ->
+                attendanceService.correct(
+                    STORE_ID,
+                    "att-1",
+                    VERSION - 1,
+                    correctionRequest(SHIFT_WORK_DATE.minusDays(1)),
+                    ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
+
+    var order = inOrder(attendanceRepository, shiftRepository);
+    order.verify(attendanceRepository).findShiftLink("att-1", STORE_ID);
+    order.verify(shiftRepository).findByIdAndStoreIdForUpdate(SHIFT_ID, STORE_ID);
+    order.verify(attendanceRepository).findByIdAndStoreIdForUpdate("att-1", STORE_ID);
+    verify(correctionRepository, never()).save(any());
+  }
+
+  @Test
+  @DisplayName("訂正は実績が無ければ 404 で、何も押さえないこと")
+  void correctionOfAnUnknownAttendanceIsNotFound() {
+    when(attendanceRepository.findShiftLink("missing", STORE_ID)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(
+            () ->
+                attendanceService.correct(
+                    STORE_ID, "missing", VERSION, correctionRequest(SHIFT_WORK_DATE), ACTOR_ID))
+        .isInstanceOf(NotFoundException.class);
+    verify(shiftRepository, never()).findByIdAndStoreIdForUpdate(any(), any());
+  }
+
+  @Test
+  @DisplayName("取消は版が古ければ、取消済みの拒否より先に 412 で止まり、標記を書き換えないこと")
+  void cancellationRejectsAStaleVersionBeforeTheStateRejection() {
+    Attendance attendance =
+        Attendance.record(
+            STORE_ID, CAST_ID, null, DERIVED_BUSINESS_DATE, START, null, null, ACTOR_ID);
+    attendance.cancel("最初の理由", 7L, OffsetDateTime.now());
+    stubLocked(attendance);
+
+    assertThatThrownBy(
+            () -> attendanceService.cancel(STORE_ID, "att-1", VERSION + 1, "二度目", ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThat(attendance.getCancelledReason()).isEqualTo("最初の理由");
+
+    assertThatThrownBy(() -> attendanceService.cancel(STORE_ID, "att-1", VERSION, "二度目", ACTOR_ID))
+        .isInstanceOf(AttendanceStateException.class)
+        .hasMessage("既に取消済みの実績です");
+    verify(attendanceRepository, never()).save(any());
   }
 }

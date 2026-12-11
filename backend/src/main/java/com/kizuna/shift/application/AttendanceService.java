@@ -101,9 +101,17 @@ public class AttendanceService {
 
   /** 記入の誤りを訂正し、同一トランザクションで編集前の姿を訂正履歴へ残す。 */
   @Transactional
-  public Attendance correct(Long storeId, String id, CorrectAttendance command, long actorId) {
-    Attendance attendance = findAttendance(storeId, id);
-    requireInheritedBusinessDate(storeId, attendance, command.businessDate());
+  public Attendance correct(
+      Long storeId, String id, long version, CorrectAttendance command, long actorId) {
+    // 押さえる順序はシフト → 実績（ADR 0016）。シフトの参照は不変なので、下見の値で先に押さえてよい。
+    String shiftId =
+        attendanceRepository
+            .findShiftLink(id, storeId)
+            .orElseThrow(() -> new NotFoundException("実績が見つかりません: " + id))
+            .getShiftId();
+    Shift shift = shiftId == null ? null : findShiftForUpdate(storeId, shiftId);
+    Attendance attendance = findAttendanceForUpdate(storeId, id, version);
+    requireInheritedBusinessDate(shift, command.businessDate());
 
     var before = ShiftAuditSnapshot.of(attendance);
     var correction =
@@ -131,8 +139,8 @@ public class AttendanceService {
 
   /** 誤建の実績に取消標記を付ける。行は残り、導出・照会から外れるだけである。 */
   @Transactional
-  public void cancel(Long storeId, String id, String reason, long actorId) {
-    Attendance attendance = findAttendance(storeId, id);
+  public void cancel(Long storeId, String id, long version, String reason, long actorId) {
+    Attendance attendance = findAttendanceForUpdate(storeId, id, version);
     var before = ShiftAuditSnapshot.of(attendance);
     attendance.cancel(reason, actorId, Timestamps.now());
     attendanceRepository.save(attendance);
@@ -167,12 +175,11 @@ public class AttendanceService {
   }
 
   /** シフト紐づきの実績の営業日は継承であって選択ではない。訂正でずらせてしまうと予実が別の営業日へ割れる。 */
-  private void requireInheritedBusinessDate(
-      Long storeId, Attendance attendance, LocalDate businessDate) {
-    if (attendance.getShiftId() == null) {
+  private static void requireInheritedBusinessDate(Shift shift, LocalDate businessDate) {
+    if (shift == null) {
       return;
     }
-    if (!findShiftForUpdate(storeId, attendance.getShiftId()).getWorkDate().equals(businessDate)) {
+    if (!shift.getWorkDate().equals(businessDate)) {
       throw new ServiceException("シフトに紐づく実績の営業日はシフトの勤務日と一致していなければなりません");
     }
   }
@@ -182,10 +189,13 @@ public class AttendanceService {
         () -> attendanceRepository.saveAndFlush(attendance), DUPLICATE_ACTIVE_ATTENDANCE);
   }
 
-  private Attendance findAttendance(Long storeId, String id) {
-    return attendanceRepository
-        .findByIdAndStoreId(id, storeId)
-        .orElseThrow(() -> new NotFoundException("実績が見つかりません: " + id));
+  private Attendance findAttendanceForUpdate(Long storeId, String id, long version) {
+    Attendance attendance =
+        attendanceRepository
+            .findByIdAndStoreIdForUpdate(id, storeId)
+            .orElseThrow(() -> new NotFoundException("実績が見つかりません: " + id));
+    attendance.requireVersion(version);
+    return attendance;
   }
 
   /**

@@ -6,6 +6,7 @@ import {
   isForbidden,
   isNotFound,
   isPreconditionFailed,
+  type FieldErrorPeers,
   type FieldErrorTarget,
 } from '../apiError';
 import { announceFailure, useWrite } from './useWrite';
@@ -27,6 +28,8 @@ interface VersionedWriteOptions<R> {
   onFailure?: (error: unknown, kind: WriteFailure) => unknown;
   /** useWrite と同じ。すべてを欄に出せた失敗は 'failed' で、競合を立てない。 */
   form?: FieldErrorTarget;
+  /** useWrite と同じ。組で一つの誤りを出す欄の、組の他の欄 */
+  fieldErrorPeers?: FieldErrorPeers;
 }
 
 const failureKind = (error: unknown): WriteFailure => {
@@ -54,7 +57,7 @@ export function useVersionedWrite<T = void>(reloadTarget: () => T | Promise<T>) 
 
   const write = async <R>(
     send: () => Promise<R>,
-    { success, failure, onSuccess, onFailure, form }: VersionedWriteOptions<R>
+    { success, failure, onSuccess, onFailure, form, fieldErrorPeers }: VersionedWriteOptions<R>
   ): Promise<WriteOutcome> => {
     if (conflictRef.current) return 'refused';
     // すべてを欄に出せた失敗では failure が呼ばれず、種類は failed のまま残る
@@ -70,6 +73,7 @@ export function useVersionedWrite<T = void>(reloadTarget: () => T | Promise<T>) 
       },
       onSuccess,
       form,
+      fieldErrorPeers,
       onFailure: async error => {
         if (failedAs === 'conflict') {
           // busy が戻るのと同じ描画で競合を見せる。先に見せると、押しても送信中として捨てられる案内が出る

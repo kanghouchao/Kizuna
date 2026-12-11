@@ -5,7 +5,12 @@ import { useMemo, useState } from 'react';
 import { notify } from '@/shared/notify';
 import { CastResponse, castApi } from '@/entities/cast';
 import { AttendanceResponse, ShiftResponse, attendanceApi, shiftApi } from '@/entities/shift';
-import { getApiErrorMessage, useResource, useWrite } from '@/shared/lib';
+import {
+  getApiErrorMessage,
+  isPreconditionFailed,
+  useResource,
+  useVersionedWrite,
+} from '@/shared/lib';
 import { ConfirmDialog, RegionError, Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui';
 import { attendanceByShift, castsWithAttendance } from '../lib/attendance';
 import { monthRange, toDateStr } from '../lib/datetime';
@@ -34,8 +39,6 @@ export default function ShiftsPage() {
   const [selectedDate, setSelectedDate] = useState(() => toDateStr(new Date()));
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ShiftResponse | null>(null);
-  const publication = useWrite();
-  const deletion = useWrite();
   const [attendanceTargetOpen, setAttendanceTargetOpen] = useState(false);
   const [attendanceTarget, setAttendanceTarget] = useState<AttendanceFormTarget | null>(null);
   const [cancellingOpen, setCancellingOpen] = useState(false);
@@ -78,6 +81,9 @@ export default function ShiftsPage() {
     failure: shiftsFailure,
     reload: reloadShifts,
   } = useResource(() => shiftApi.list(range), [range]);
+  // 公開切替・削除・編集はどれも同じシフトの版を送るので、一つの書き込みが競合を受け持つ
+  const shiftWriter = useVersionedWrite(reloadShifts);
+  const shiftLocked = shiftWriter.busy || shiftWriter.conflict;
   // 読めなかった区間を空のまま見せると「この月は誰も出勤しない」に化けるため、失敗時は
   // 一覧そのものを出さない（下の失敗態へ倒す）
   const shifts = shiftsData ?? [];
@@ -131,64 +137,83 @@ export default function ShiftsPage() {
   }, [casts, attendances]);
 
   /** 実績を書き換えたら、欠勤の導出も編集面の可否も同じ書き込みで変わる。 */
-  const reloadAttendanceViews = () => {
-    void reloadAttendances();
-    void reloadAbsences();
+  const reloadAttendanceViews = async () => {
+    await Promise.all([reloadAttendances(), reloadAbsences()]);
   };
+  // 訂正と取消は同じ実績の版を送るので、一つの書き込みが競合を受け持つ
+  const attendanceWriter = useVersionedWrite(reloadAttendanceViews);
+
+  /** 公開切替の応答の行で一覧の行を差し替える。次の切替が取り直しを待たずに新しい版を送れる。 */
+  const replaceShift = (saved: ShiftResponse) =>
+    setShiftsData(rows => rows && rows.map(s => (s.id === saved.id ? saved : s)));
 
   /**
    * 公開可否を切り替える。行内の目玉とパネルの Switch・一括はすべてここへ入る — 二つの入口が
    * 同じ状態を映すのは、切替がこの一箇所を通るから。
    *
-   * <p>一括は UI 上の操作にすぎず、データは逐行更新する（一括エンドポイントは無い — ADR 0015）。
-   * 途中で落ちた行があっても成功した行だけを差し替えるので、画面はそのあとも本当のことを言う。
+   * <p>一括は UI 上の操作にすぎず、データは行ごとにその行の版で更新する（一括エンドポイントは無い — ADR 0015）。
+   * 通った行は落ちた行があっても応答で差し替える。版の競合で落ちた行があれば一覧を取り直す。
    */
-  const changePublication = (targets: ShiftResponse[], published: boolean) => {
-    const ids = targets.map(s => s.id).filter((id): id is string => id !== undefined);
-    if (ids.length === 0) return;
-    return publication.write(
+  const changePublication = async (targets: ShiftResponse[], published: boolean) => {
+    const rows = targets.filter(s => s.id !== undefined && s.version !== undefined);
+    if (rows.length === 0) return;
+    let failedCount = 0;
+    const outcome = await shiftWriter.write(
       async () => {
         const results = await Promise.allSettled(
-          ids.map(id => shiftApi.changePublication(id, published))
+          rows.map(s => shiftApi.changePublication(s.id, published, s.version as number))
         );
-        // 行ごとの結末で案内を選ぶ。送信の側で出すので、画面が外れた後も届く
+        // 取り直しに倒すと、切り替えたばかりのタイムラインが読み込み表示で一瞬消える
+        results.forEach(r => r.status === 'fulfilled' && replaceShift(r.value));
         const rejected = results.filter(r => r.status === 'rejected');
-        if (rejected.length === 0) {
-          notify.success(`${ids.length}件のシフトを${published ? '公開' : '非公開に'}しました`);
-        } else if (rejected.length === ids.length) {
-          notify.error(getApiErrorMessage(rejected[0].reason, '公開状態の変更に失敗しました'));
-        } else {
-          notify.error(`${rejected.length}件のシフトの公開状態を変更できませんでした`);
-        }
-        const updated = new Map<string, ShiftResponse>();
-        for (const r of results) {
-          if (r.status === 'fulfilled' && r.value?.id !== undefined)
-            updated.set(r.value.id, r.value);
-        }
-        return updated;
+        failedCount = rejected.length;
+        // 版の競合を優先して投げる。競合の扱い（取り直し）が他の失敗より先に要る
+        const stale = rejected.find(r => isPreconditionFailed(r.reason)) ?? rejected[0];
+        if (stale) throw stale.reason;
       },
       {
-        failure: '公開状態の変更に失敗しました',
-        // 取り直しに倒すと、切り替えたばかりのタイムラインが読み込み表示で一瞬消える
-        onSuccess: updated => {
-          if (updated.size > 0) {
-            setShiftsData(rows =>
-              (rows ?? []).map(s => (s.id !== undefined ? (updated.get(s.id) ?? s) : s))
+        success: `${rows.length}件のシフトを${published ? '公開' : '非公開に'}しました`,
+        failure: (error, kind) => {
+          if (kind === 'conflict')
+            notify.warning(
+              `他の操作で更新されたシフトがあるため、${failedCount}件の公開状態を変更できませんでした。最新の状態を表示します`
             );
-          }
+          else if (failedCount === rows.length)
+            notify.error(getApiErrorMessage(error, '公開状態の変更に失敗しました'));
+          else notify.error(`${failedCount}件のシフトの公開状態を変更できませんでした`);
         },
       }
     );
+    if (outcome === 'conflict') await shiftWriter.reload();
   };
 
-  /** 確認を経た削除。行が消えるので公開切替のような局所差し替えは効かず、取り直しで映す。 */
-  const deleteShift = (shift: ShiftResponse) =>
-    deletion.write(() => shiftApi.delete(shift.id), {
+  /** 確認を経た削除。版は確認の時点の一覧の行から引く。行が消えるので取り直しで映す。 */
+  const deleteShift = async (target: ShiftResponse) => {
+    const version = shifts.find(s => s.id === target.id)?.version;
+    if (version === undefined) {
+      notify.error('このシフトは一覧に見つかりません。削除された可能性があります');
+      return;
+    }
+    const outcome = await shiftWriter.write(() => shiftApi.delete(target.id, version), {
       success: 'シフトを削除しました',
-      failure: 'シフトの削除に失敗しました',
+      failure: (error, kind) => {
+        if (kind === 'conflict')
+          notify.warning(
+            getApiErrorMessage(
+              error,
+              '他の操作で更新されたため削除できませんでした。最新の状態を表示します'
+            )
+          );
+        else notify.error(getApiErrorMessage(error, 'シフトの削除に失敗しました'));
+      },
       // 取り直しが終わるまで削除口を塞ぐ。消えた行をもう一度削除させない
       onSuccess: () => reloadShifts(),
     });
+    if (outcome === 'conflict') await shiftWriter.reload();
+    // 確認ダイアログは押した時点で閉じるので、送らなかったことを黙って捨てない
+    else if (outcome === 'refused')
+      notify.error('前の操作が終わってから、もう一度実行してください');
+  };
 
   const openAdd = () => {
     setEditing(null);
@@ -285,7 +310,7 @@ export default function ShiftsPage() {
             onChangeDate={setSelectedDate}
             onAddShift={openAdd}
             onEditShift={openEdit}
-            publishing={publication.busy}
+            publishing={shiftLocked}
             onChangePublication={(targets, published) => void changePublication(targets, published)}
           />
           {/* 取得失敗はタイムラインが名乗る。同じ取得を映すパネルにまで二重に名乗らせず、
@@ -294,8 +319,8 @@ export default function ShiftsPage() {
             <ShiftDayList
               shifts={dayShifts}
               casts={casts}
-              publishing={publication.busy}
-              deleting={deletion.busy}
+              publishing={shiftLocked}
+              deleting={shiftLocked}
               attendedShiftIds={attendedShiftIds}
               attendanceLoading={attendancesLoading}
               onChangePublication={(targets, published) =>
@@ -350,6 +375,8 @@ export default function ShiftsPage() {
         onClose={() => setModalOpen(false)}
         casts={casts}
         editing={editing}
+        version={editing === null ? undefined : shifts.find(s => s.id === editing.id)?.version}
+        writer={shiftWriter}
         hasAttendance={editing?.id !== undefined && attendedShifts.has(editing.id)}
         defaultDate={selectedDate}
         onSaved={() => void reloadShifts()}
@@ -362,14 +389,24 @@ export default function ShiftsPage() {
         castOptions={walkInCastOptions}
         casts={casts}
         defaultDate={selectedDate}
-        onSaved={reloadAttendanceViews}
+        version={
+          attendanceTarget?.attendance
+            ? attendances.find(a => a.id === attendanceTarget.attendance?.id)?.version
+            : undefined
+        }
+        writer={attendanceWriter}
+        onSaved={() => void reloadAttendanceViews()}
       />
 
       <AttendanceCancelDialog
         open={cancellingOpen}
         onClose={() => setCancellingOpen(false)}
         attendance={cancelling}
-        onCancelled={reloadAttendanceViews}
+        version={
+          cancelling === null ? undefined : attendances.find(a => a.id === cancelling.id)?.version
+        }
+        writer={attendanceWriter}
+        onCancelled={() => void reloadAttendanceViews()}
       />
 
       {/* 一覧の行から呼ばれるので、どの行を消すのかは確認の側でも名乗る */}

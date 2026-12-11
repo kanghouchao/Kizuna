@@ -1,6 +1,7 @@
 package com.kizuna.shift.api;
 
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.shift.api.dto.ShiftApprovalRequest;
 import com.kizuna.shift.api.dto.ShiftRequestMapper;
@@ -44,20 +45,25 @@ public class ShiftRequestController {
   public ResponseEntity<StoreShiftRequestResponse> approve(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @RequestBody(required = false) ShiftApprovalRequest request,
       Principal principal) {
     Boolean published = request == null ? null : request.getPublished();
     return ResponseEntity.ok(
         shiftRequestMapper.toStoreResponse(
-            shiftRequestService.approve(storeId, id, published, JwtClaims.userIdOf(principal))));
+            shiftRequestService.approve(
+                storeId, id, version, published, JwtClaims.userIdOf(principal))));
   }
 
   @PostMapping("/{id}/rejection")
   @PreAuthorize("hasAuthority('PERM_SHIFT_MANAGE')")
   public ResponseEntity<StoreShiftRequestResponse> decline(
-      @CurrentStore Long storeId, @PathVariable String id, Principal principal) {
+      @CurrentStore Long storeId,
+      @PathVariable String id,
+      @IfMatchVersion long version,
+      Principal principal) {
     return ResponseEntity.ok(
         shiftRequestMapper.toStoreResponse(
-            shiftRequestService.decline(storeId, id, JwtClaims.userIdOf(principal))));
+            shiftRequestService.decline(storeId, id, version, JwtClaims.userIdOf(principal))));
   }
 }

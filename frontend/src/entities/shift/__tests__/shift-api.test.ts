@@ -31,24 +31,34 @@ describe('shiftApi', () => {
       })
     ).toEqual({ ok: true, url: '/shifts' });
   });
-  it('update は /shifts/:id を PUT する', async () => {
-    expect(await shiftApi.update('s1', { status: 'CONFIRMED' })).toEqual({
+  it('update は /shifts/:id へ版を If-Match に載せて PUT する', async () => {
+    expect(await shiftApi.update('s1', { status: 'CONFIRMED' }, 3)).toEqual({
       ok: true,
       url: '/shifts/s1',
     });
+    expect(apiClient.put).toHaveBeenLastCalledWith(
+      '/shifts/s1',
+      { status: 'CONFIRMED' },
+      { headers: { 'If-Match': '"3"' } }
+    );
   });
   it('changePublication は /shifts/:id/publication へ望む状態を明示して PUT する', async () => {
     // 相対的な反転で送ると、逐行の一括操作が取りこぼした行を裏返してしまう
-    expect(await shiftApi.changePublication('s1', false)).toEqual({
+    expect(await shiftApi.changePublication('s1', false, 4)).toEqual({
       ok: true,
       url: '/shifts/s1/publication',
     });
-    expect(apiClient.put).toHaveBeenCalledWith('/shifts/s1/publication', {
-      published: false,
-    });
+    expect(apiClient.put).toHaveBeenLastCalledWith(
+      '/shifts/s1/publication',
+      { published: false },
+      { headers: { 'If-Match': '"4"' } }
+    );
   });
-  it('delete は /shifts/:id を DELETE する', async () => {
-    await expect(shiftApi.delete('s1')).resolves.toBeUndefined();
+  it('delete は /shifts/:id へ版を If-Match に載せて DELETE する', async () => {
+    await expect(shiftApi.delete('s1', 5)).resolves.toBeUndefined();
+    expect(apiClient.delete).toHaveBeenLastCalledWith('/shifts/s1', {
+      headers: { 'If-Match': '"5"' },
+    });
   });
   it('confirmedCasts は /shifts/casts を GET する', async () => {
     expect(await shiftApi.confirmedCasts({ store_id: 1, date: '2026-08-10' })).toEqual({
@@ -109,25 +119,32 @@ describe('shiftApi', () => {
       url: '/shift-requests',
     });
   });
-  it('approveShiftRequest は /shift-requests/:id/approval を POST する', async () => {
-    expect(await shiftApi.approveShiftRequest('sr1')).toEqual({
+  it('approveShiftRequest は /shift-requests/:id/approval へ版を If-Match に載せて POST する', async () => {
+    expect(await shiftApi.approveShiftRequest('sr1', 2)).toEqual({
       ok: true,
       url: '/shift-requests/sr1/approval',
     });
     // 本体を付けないことが「既定の公開可で生まれる」の表明。空オブジェクトを送ると
     // 変更申請の承認で後端の拒否条件に触れる
-    expect(apiClient.post).toHaveBeenCalledWith('/shift-requests/sr1/approval', undefined);
-  });
-  it('approveShiftRequest は公開可否を渡すと本体に載せる', async () => {
-    await shiftApi.approveShiftRequest('sr1', false);
-    expect(apiClient.post).toHaveBeenCalledWith('/shift-requests/sr1/approval', {
-      published: false,
+    expect(apiClient.post).toHaveBeenLastCalledWith('/shift-requests/sr1/approval', undefined, {
+      headers: { 'If-Match': '"2"' },
     });
   });
-  it('declineShiftRequest は /shift-requests/:id/rejection を POST する', async () => {
-    expect(await shiftApi.declineShiftRequest('sr1')).toEqual({
+  it('approveShiftRequest は公開可否を渡すと本体に載せる', async () => {
+    await shiftApi.approveShiftRequest('sr1', 2, false);
+    expect(apiClient.post).toHaveBeenLastCalledWith(
+      '/shift-requests/sr1/approval',
+      { published: false },
+      { headers: { 'If-Match': '"2"' } }
+    );
+  });
+  it('declineShiftRequest は /shift-requests/:id/rejection へ版を If-Match に載せて POST する', async () => {
+    expect(await shiftApi.declineShiftRequest('sr1', 6)).toEqual({
       ok: true,
       url: '/shift-requests/sr1/rejection',
+    });
+    expect(apiClient.post).toHaveBeenLastCalledWith('/shift-requests/sr1/rejection', undefined, {
+      headers: { 'If-Match': '"6"' },
     });
   });
 });
@@ -139,11 +156,11 @@ describe('shiftApi', () => {
  */
 describe('識別子を欠いた shiftApi', () => {
   const calls: [string, () => Promise<unknown>, string][] = [
-    ['update', () => shiftApi.update(undefined, {}), 'シフト'],
-    ['changePublication', () => shiftApi.changePublication(undefined, true), 'シフト'],
-    ['delete', () => shiftApi.delete(undefined), 'シフト'],
-    ['approveShiftRequest', () => shiftApi.approveShiftRequest(undefined), '出勤希望'],
-    ['declineShiftRequest', () => shiftApi.declineShiftRequest(undefined), '出勤希望'],
+    ['update', () => shiftApi.update(undefined, {}, 0), 'シフト'],
+    ['changePublication', () => shiftApi.changePublication(undefined, true, 0), 'シフト'],
+    ['delete', () => shiftApi.delete(undefined, 0), 'シフト'],
+    ['approveShiftRequest', () => shiftApi.approveShiftRequest(undefined, 0), '出勤希望'],
+    ['declineShiftRequest', () => shiftApi.declineShiftRequest(undefined, 0), '出勤希望'],
   ];
 
   it.each(calls)('%s は要求を出さず、名乗る失敗を投げる', async (_name, call, label) => {

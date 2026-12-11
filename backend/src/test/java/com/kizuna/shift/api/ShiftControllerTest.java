@@ -88,7 +88,7 @@ class ShiftControllerTest {
   }
 
   @Test
-  @DisplayName("削除は名乗られた店舗の id とトークンの利用者 ID で service を呼ぶこと")
+  @DisplayName("削除は名乗られた店舗の id・If-Match の版・トークンの利用者 ID で service を呼ぶこと")
   void deletePassesTheCurrentStore() throws Exception {
     when(storeExistenceCheck.exists(anyLong())).thenReturn(true);
     when(storeScopeResolver.resolve(any())).thenReturn(new StoreScope(Set.of(STORE_ID)));
@@ -97,10 +97,11 @@ class ShiftControllerTest {
         .perform(
             delete("/shifts/s1")
                 .header("X-Store-ID", STORE_ID.toString())
+                .header("If-Match", "\"2\"")
                 .with(jwtUser(ACTOR_ID, "PERM_SHIFT_MANAGE")))
         .andExpect(status().isNoContent());
 
-    verify(shiftService).delete(STORE_ID, "s1", ACTOR_ID);
+    verify(shiftService).delete(STORE_ID, "s1", 2L, ACTOR_ID);
   }
 
   @Test

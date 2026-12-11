@@ -127,7 +127,7 @@ class ShiftSlotIntegrationTest {
         catchThrowable(
             () ->
                 shifts.update(
-                    cast.store, moved, new ShiftPatch(null, null, TEN, null, null), actor));
+                    cast.store, moved, 0L, new ShiftPatch(null, null, TEN, null, null), actor));
 
     assertDuplicateOfStartTime(lost);
     assertThat(startTimeOf(moved)).isEqualTo("11:00:00");
@@ -149,7 +149,7 @@ class ShiftSlotIntegrationTest {
             () -> shifts.create(cast.store, create(cast, TEN, EIGHTEEN, null), actor),
             () ->
                 shifts.update(
-                    cast.store, moved, new ShiftPatch(null, null, TEN, null, null), actor),
+                    cast.store, moved, 0L, new ShiftPatch(null, null, TEN, null, null), actor),
             "t_cast_enrollments");
 
     assertDuplicateOfStartTime(lost);
@@ -170,7 +170,7 @@ class ShiftSlotIntegrationTest {
             () -> shifts.create(to.store, create(to, TEN, EIGHTEEN, null), actor),
             () ->
                 shifts.update(
-                    from.store, moved, new ShiftPatch(to.id, null, null, null, null), actor),
+                    from.store, moved, 0L, new ShiftPatch(to.id, null, null, null, null), actor),
             "t_cast_enrollments");
 
     assertDuplicateOfStartTime(lost);
@@ -183,9 +183,9 @@ class ShiftSlotIntegrationTest {
     var cast = enroll();
     String first = request(cast, "NEW", null, TEN, EIGHTEEN);
     String second = request(cast, "NEW", null, TEN, EIGHTEEN);
-    decisions.approve(cast.store, first, null, actor);
+    decisions.approve(cast.store, first, 0L, null, actor);
 
-    Throwable lost = catchThrowable(() -> decisions.approve(cast.store, second, null, actor));
+    Throwable lost = catchThrowable(() -> decisions.approve(cast.store, second, 0L, null, actor));
 
     assertConflictWithoutDetails(lost);
     assertThat(slots(cast)).isEqualTo(1);
@@ -201,8 +201,8 @@ class ShiftSlotIntegrationTest {
 
     Throwable lost =
         loserWhileHeld(
-            () -> decisions.approve(cast.store, first, null, actor),
-            () -> decisions.approve(cast.store, second, null, actor),
+            () -> decisions.approve(cast.store, first, 0L, null, actor),
+            () -> decisions.approve(cast.store, second, 0L, null, actor),
             "t_cast_enrollments");
 
     assertConflictWithoutDetails(lost);
@@ -221,7 +221,7 @@ class ShiftSlotIntegrationTest {
             .getId();
     String change = request(cast, "CHANGE", target, ELEVEN, EIGHTEEN);
 
-    Throwable lost = catchThrowable(() -> decisions.approve(cast.store, change, null, actor));
+    Throwable lost = catchThrowable(() -> decisions.approve(cast.store, change, 0L, null, actor));
 
     assertConflictWithoutDetails(lost);
     assertThat(startTimeOf(target)).isEqualTo("10:00:00");

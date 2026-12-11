@@ -26,4 +26,5 @@ public class AttendanceResponse {
   private String waitingPlace;
   private OffsetDateTime createdAt;
   private OffsetDateTime updatedAt;
+  private Long version;
 }

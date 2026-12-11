@@ -3,6 +3,7 @@ import { ShiftFormModal } from '../ShiftFormModal';
 import { CastResponse } from '@/entities/cast';
 import { ShiftResponse, shiftApi } from '@/entities/shift';
 import { notify } from '@/shared/notify';
+import { useVersionedWrite } from '@/shared/lib';
 
 jest.mock('@/entities/shift', () => ({
   shiftApi: {
@@ -47,22 +48,37 @@ const EDITING: ShiftResponse = {
 const CAST_SELECT = 0;
 const STATUS_SELECT = 1;
 
-function renderModal(props: Partial<React.ComponentProps<typeof ShiftFormModal>> = {}) {
+type ModalProps = React.ComponentProps<typeof ShiftFormModal>;
+
+const reloadShifts = jest.fn(async () => {});
+
+/** 画面と同じく、シフトの版を送る書き込みを親が持って渡す。 */
+function Harness(props: Omit<ModalProps, 'writer'>) {
+  const writer = useVersionedWrite(reloadShifts);
+  return <ShiftFormModal {...props} writer={writer} />;
+}
+
+function renderModal(props: Partial<Omit<ModalProps, 'writer'>> = {}) {
   const onClose = jest.fn();
   const onSaved = jest.fn();
-  const view = render(
-    <ShiftFormModal
-      open
-      onClose={onClose}
-      casts={CASTS}
-      editing={null}
-      hasAttendance={false}
-      defaultDate="2026-08-01"
-      onSaved={onSaved}
-      {...props}
-    />
-  );
-  return { ...view, onClose, onSaved };
+  const base = {
+    open: true,
+    onClose,
+    casts: CASTS,
+    editing: null,
+    version: props.editing ? 3 : undefined,
+    hasAttendance: false,
+    defaultDate: '2026-08-01',
+    onSaved,
+  };
+  const view = render(<Harness {...base} {...props} />);
+  return {
+    ...view,
+    onClose,
+    onSaved,
+    rerenderWith: (next: Partial<Omit<ModalProps, 'writer'>>) =>
+      view.rerender(<Harness {...base} {...props} {...next} />),
+  };
 }
 
 function selectAt(index: number) {
@@ -203,23 +219,13 @@ describe('シフトフォームのセレクト配線と送信ペイロード', (
   });
 
   it('編集でも未確定のシフトには案内を出し、確定のシフトには出さないこと', async () => {
-    const { rerender } = renderModal({ editing: EDITING });
+    const { rerenderWith } = renderModal({ editing: EDITING });
     await waitFor(() => expect(selectedLabel(STATUS_SELECT)).toBe('確定'));
     expect(
       screen.queryByText('未確定のシフトは公開サイトに表示されません')
     ).not.toBeInTheDocument();
 
-    rerender(
-      <ShiftFormModal
-        open
-        onClose={jest.fn()}
-        casts={CASTS}
-        editing={{ ...EDITING, id: 'shift-2', status: 'TENTATIVE' }}
-        hasAttendance={false}
-        defaultDate="2026-08-01"
-        onSaved={jest.fn()}
-      />
-    );
+    rerenderWith({ editing: { ...EDITING, id: 'shift-2', status: 'TENTATIVE' } });
     expect(
       await screen.findByText('未確定のシフトは公開サイトに表示されません')
     ).toBeInTheDocument();
@@ -274,13 +280,17 @@ describe('シフトフォームのセレクト配線と送信ペイロード', (
     submit();
 
     await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1));
-    expect(mockedUpdate).toHaveBeenCalledWith('shift-1', {
-      cast_id: 'cast-2',
-      work_date: '2026-08-02',
-      start_time: '19:30:00',
-      end_time: '01:00:00',
-      status: 'CONFIRMED',
-    });
+    expect(mockedUpdate).toHaveBeenCalledWith(
+      'shift-1',
+      {
+        cast_id: 'cast-2',
+        work_date: '2026-08-02',
+        start_time: '19:30:00',
+        end_time: '01:00:00',
+        status: 'CONFIRMED',
+      },
+      3
+    );
     expect(mockedCreate).not.toHaveBeenCalled();
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -571,5 +581,66 @@ describe('同じ枠の重複（409）', () => {
     await act(async () => fail(duplicate()));
 
     await expectErrorOnTheStartInput(onClose, '18:00');
+  });
+});
+
+describe('シフトの版の競合（412）', () => {
+  const STALE = 'シフトが他の操作で更新されています。最新の状態を取得してやり直してください';
+  const stale = () => ({ response: { status: 412, data: { error: STALE } } });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('編集の 412 は入力を残したまま一覧を取り直し、取り直した版で送り直せること', async () => {
+    mockedUpdate.mockRejectedValueOnce(stale()).mockResolvedValueOnce({ ...EDITING, version: 5 });
+    const { onClose, onSaved, rerenderWith } = renderModal({ editing: EDITING, version: 3 });
+    await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('19:30'));
+    fireEvent.change(screen.getByLabelText('開始'), { target: { value: '20:00' } });
+
+    submit();
+
+    await waitFor(() => expect(reloadShifts).toHaveBeenCalledTimes(1));
+    expect(notify.warning).toHaveBeenCalledWith(STALE);
+    expect(screen.getByLabelText('開始')).toHaveValue('20:00');
+    expect(onClose).not.toHaveBeenCalled();
+
+    // 取り直した一覧の行が新しい版を渡す。入力はそのまま残る
+    rerenderWith({ version: 4 });
+    expect(screen.getByLabelText('開始')).toHaveValue('20:00');
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存する' })).toBeEnabled());
+    submit();
+
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(2));
+    expect(mockedUpdate.mock.calls[1][1].start_time).toBe('20:00:00');
+    expect(mockedUpdate.mock.calls[1][2]).toBe(4);
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+  });
+
+  it('編集中の行が一覧から消えたら、理由を示して保存を止めること', async () => {
+    renderModal({ editing: EDITING, version: undefined });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('このシフトは一覧に見つかりません');
+    expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
+  });
+
+  it('編集の重複は応答を待つ間に終了を変えたら開始の欄に出さないこと', async () => {
+    const DUPLICATE = '同じキャストの同じ日時のシフトが既に登録されています';
+    let fail: (reason: unknown) => void = () => {};
+    mockedUpdate.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    renderModal({ editing: EDITING });
+    await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('19:30'));
+    submit();
+    await screen.findByRole('button', { name: '保存中...' });
+
+    fireEvent.change(screen.getByLabelText('終了'), { target: { value: '23:00' } });
+    await act(async () =>
+      fail({
+        response: { status: 409, data: { error: DUPLICATE, details: { start_time: DUPLICATE } } },
+      })
+    );
+
+    await screen.findByRole('button', { name: '保存する' });
+    expect(screen.getByLabelText('開始')).not.toBeInvalid();
   });
 });

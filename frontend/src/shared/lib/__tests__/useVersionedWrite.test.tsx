@@ -460,4 +460,26 @@ describe('useVersionedWrite', () => {
     expect(form.errors.name?.message).toBe('名前の重複');
     expect(notify.error).toHaveBeenCalledWith('値が重複しています');
   });
+
+  it('fieldErrorPeers の組の欄を応答を待つ間に書き換えた 409 は、名指された欄に出さない', async () => {
+    const { result } = setup();
+    const form = formWith('start_time', 'work_date');
+    let reject: (reason: unknown) => void = () => {};
+
+    let pending: Promise<unknown> = Promise.resolve();
+    act(() => {
+      pending = result.current.write(() => new Promise((_, rej) => (reject = rej)), {
+        ...messages,
+        form,
+        fieldErrorPeers: { start_time: ['work_date'] },
+      });
+    });
+    form.values.work_date = '2030-01-03';
+    await act(async () => {
+      reject(duplicate('start_time'));
+      await pending;
+    });
+
+    expect(form.errors).toEqual({});
+  });
 });

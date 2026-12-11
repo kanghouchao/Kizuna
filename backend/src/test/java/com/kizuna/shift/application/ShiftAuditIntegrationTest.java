@@ -14,7 +14,8 @@ import com.kizuna.cast.domain.CastEnrollmentRepository;
 import com.kizuna.cast.domain.CastProfileRepository;
 import com.kizuna.settings.application.BusinessDateService;
 import com.kizuna.settings.application.SystemConfigService;
-import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
+import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
 import com.kizuna.shift.api.dto.AttendanceCancellationRequest;
@@ -43,7 +44,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -60,7 +60,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
 import org.springframework.orm.jpa.SharedEntityManagerCreator;
@@ -133,6 +132,10 @@ class ShiftAuditIntegrationTest {
     return r;
   }
 
+  private long version(String table, String id) {
+    return jdbc.queryForObject("select version from " + table + " where id=?", Long.class, id);
+  }
+
   private long count(String table) {
     return jdbc.queryForObject("select count(*) from " + table, Long.class);
   }
@@ -153,11 +156,11 @@ class ShiftAuditIntegrationTest {
     var id = shifts.create(1L, shiftRequest().command(), 9L).shift().getId();
     var patch = new ShiftUpdateRequest();
     patch.setStartTime(LocalTime.of(11, 0));
-    shifts.update(1L, id, patch.command(), 9L);
-    shifts.update(1L, id, patch.command(), 9L);
-    shifts.changePublication(1L, id, false, 9L);
-    shifts.changePublication(1L, id, false, 9L);
-    shifts.delete(1L, id, 9L);
+    shifts.update(1L, id, version("t_shifts", id), patch.command(), 9L);
+    shifts.update(1L, id, version("t_shifts", id), patch.command(), 9L);
+    shifts.changePublication(1L, id, version("t_shifts", id), false, 9L);
+    shifts.changePublication(1L, id, version("t_shifts", id), false, 9L);
+    shifts.delete(1L, id, version("t_shifts", id), 9L);
     var rows =
         jdbc.queryForList(
             "select action, before_values ->> 'version' as old_version, after_values ->> 'version' as new_version from t_audit_events where target_type='SHIFT' and target_id=? order by id",
@@ -177,7 +180,8 @@ class ShiftAuditIntegrationTest {
     long shiftsBefore = count("t_shifts"), audits = count("t_audit_events");
     reject("SHIFT_REQUEST_APPROVED");
     try {
-      assertThatThrownBy(() -> decisions.approve(1L, id, false, 9L))
+      assertThatThrownBy(
+              () -> decisions.approve(1L, id, version("t_shift_requests", id), false, 9L))
           .isInstanceOf(RuntimeException.class);
       assertThat(
               jdbc.queryForMap(
@@ -195,9 +199,9 @@ class ShiftAuditIntegrationTest {
   @Test
   void deletionUnlinksRequestWithoutInventingVersionAndKeepsSafeSnapshots() {
     var id = submit();
-    var approved = decisions.approve(1L, id, false, 9L);
+    var approved = decisions.approve(1L, id, version("t_shift_requests", id), false, 9L);
     var shiftId = approved.getShiftId();
-    shifts.delete(1L, shiftId, 9L);
+    shifts.delete(1L, shiftId, version("t_shifts", shiftId), 9L);
     assertThat(jdbc.queryForMap("select shift_id, version from t_shift_requests where id=?", id))
         .containsEntry("shift_id", null)
         .containsEntry("version", 1L);
@@ -222,11 +226,13 @@ class ShiftAuditIntegrationTest {
   @Test
   void rejectedDeletionRestoresShiftLinkAndBothAudits() {
     var id = submit();
-    var shiftId = decisions.approve(1L, id, false, 9L).getShiftId();
+    var shiftId =
+        decisions.approve(1L, id, version("t_shift_requests", id), false, 9L).getShiftId();
     long audits = count("t_audit_events");
     reject("SHIFT_DELETED");
     try {
-      assertThatThrownBy(() -> shifts.delete(1L, shiftId, 9L)).isInstanceOf(RuntimeException.class);
+      assertThatThrownBy(() -> shifts.delete(1L, shiftId, version("t_shifts", shiftId), 9L))
+          .isInstanceOf(RuntimeException.class);
       assertThat(
               jdbc.queryForObject(
                   "select shift_id from t_shift_requests where id=?", String.class, id))
@@ -245,7 +251,7 @@ class ShiftAuditIntegrationTest {
     var id = shifts.create(1L, shiftRequest().command(), 9L).shift().getId();
     var patch = new ShiftUpdateRequest();
     patch.setStatus(ShiftStatus.CONFIRMED);
-    shifts.update(1L, id, patch.command(), 9L);
+    shifts.update(1L, id, version("t_shifts", id), patch.command(), 9L);
     var r = attendance(id);
     long audits = count("t_audit_events"), records = count("t_attendances");
     reject("ATTENDANCE_RECORDED");
@@ -266,7 +272,14 @@ class ShiftAuditIntegrationTest {
     audits = count("t_audit_events");
     reject("ATTENDANCE_CORRECTED");
     try {
-      assertThatThrownBy(() -> actuals.correct(1L, attendanceId, correction.command(), 9L))
+      assertThatThrownBy(
+              () ->
+                  actuals.correct(
+                      1L,
+                      attendanceId,
+                      version("t_attendances", attendanceId),
+                      correction.command(),
+                      9L))
           .isInstanceOf(RuntimeException.class);
       assertThat(count("t_attendance_corrections")).isEqualTo(histories);
       assertThat(count("t_audit_events")).isEqualTo(audits);
@@ -277,7 +290,8 @@ class ShiftAuditIntegrationTest {
     } finally {
       allow();
     }
-    actuals.correct(1L, attendanceId, correction.command(), 9L);
+    actuals.correct(
+        1L, attendanceId, version("t_attendances", attendanceId), correction.command(), 9L);
     var source =
         jdbc.queryForObject(
             "select source_id from t_audit_events where action='ATTENDANCE_CORRECTED' and target_id=?",
@@ -294,7 +308,14 @@ class ShiftAuditIntegrationTest {
     audits = count("t_audit_events");
     reject("ATTENDANCE_CANCELLED");
     try {
-      assertThatThrownBy(() -> actuals.cancel(1L, attendanceId, cancel.getReason(), 9L))
+      assertThatThrownBy(
+              () ->
+                  actuals.cancel(
+                      1L,
+                      attendanceId,
+                      version("t_attendances", attendanceId),
+                      cancel.getReason(),
+                      9L))
           .isInstanceOf(RuntimeException.class);
       assertThat(
               jdbc.queryForObject(
@@ -306,9 +327,11 @@ class ShiftAuditIntegrationTest {
     } finally {
       allow();
     }
-    actuals.cancel(1L, attendanceId, cancel.getReason(), 9L);
+    actuals.cancel(
+        1L, attendanceId, version("t_attendances", attendanceId), cancel.getReason(), 9L);
     audits = count("t_audit_events");
-    assertThatThrownBy(() -> shifts.delete(1L, id, 9L)).isInstanceOf(RuntimeException.class);
+    assertThatThrownBy(() -> shifts.delete(1L, id, version("t_shifts", id), 9L))
+        .isInstanceOf(RuntimeException.class);
     assertThat(count("t_audit_events")).isEqualTo(audits);
     assertThat(
             jdbc.queryForList(
@@ -340,7 +363,7 @@ class ShiftAuditIntegrationTest {
                       var em = context.getBean(EntityManager.class);
                       em.find(Shift.class, id);
                       jdbc.update("update t_shifts set version=version+1 where id=?", id);
-                      shifts.changePublication(1L, id, false, 9L);
+                      shifts.changePublication(1L, id, 0L, false, 9L);
                     }))
         .isInstanceOf(RuntimeException.class);
     assertThat(count("t_audit_events")).isEqualTo(audits);
@@ -349,55 +372,66 @@ class ShiftAuditIntegrationTest {
         .isTrue();
   }
 
+  /** 承認は申請行を押さえて読んでから版を照合する。却下と同じ版を送った承認は却下の確定を待ち、412 で何も書かずに終わる。 */
   @Test
-  void twoApprovalsOfTheSameVersionCommitOnlyOneDerivedShift() throws Exception {
+  void approvalOfTheVersionADeclineIsCommittingWaitsAndFailsThePrecondition() throws Exception {
     var id = submit();
     long rows = count("t_shifts"), audits = count("t_audit_events");
-    var read = new CountDownLatch(2);
+    var declined = new CountDownLatch(1);
     var release = new CountDownLatch(1);
     try (var pool = Executors.newFixedThreadPool(2)) {
-      Callable<Boolean> approve =
-          () -> {
-            try {
-              transactions.executeWithoutResult(
-                  status -> {
-                    context.getBean(EntityManager.class).find(ShiftRequest.class, id);
-                    read.countDown();
-                    try {
-                      if (!release.await(10, TimeUnit.SECONDS))
-                        throw new IllegalStateException("競合待機が終了しません");
-                    } catch (InterruptedException ex) {
-                      Thread.currentThread().interrupt();
-                      throw new IllegalStateException(ex);
-                    }
-                    decisions.approve(1L, id, false, 9L);
-                  });
-              return true;
-            } catch (ObjectOptimisticLockingFailureException ex) {
-              return false;
-            }
-          };
-      var first = pool.submit(approve);
-      var second = pool.submit(approve);
+      var decline =
+          pool.submit(
+              () ->
+                  transactions.executeWithoutResult(
+                      status -> {
+                        decisions.decline(1L, id, 0L, 9L);
+                        declined.countDown();
+                        try {
+                          if (!release.await(10, TimeUnit.SECONDS))
+                            throw new IllegalStateException("承認の待機が始まりません");
+                        } catch (InterruptedException ex) {
+                          Thread.currentThread().interrupt();
+                          throw new IllegalStateException(ex);
+                        }
+                      }));
+      assertThat(declined.await(10, TimeUnit.SECONDS)).isTrue();
+      var approval = pool.submit(() -> decisions.approve(1L, id, 0L, false, 9L));
       try {
-        assertThat(read.await(10, TimeUnit.SECONDS)).isTrue();
+        awaitLockWaitOn("t_shift_requests");
       } finally {
         release.countDown();
       }
-      assertThat(List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)))
-          .containsExactlyInAnyOrder(true, false);
+      decline.get(15, TimeUnit.SECONDS);
+      assertThatThrownBy(() -> approval.get(15, TimeUnit.SECONDS))
+          .hasCauseInstanceOf(PreconditionFailedException.class);
     }
-    assertThat(count("t_shifts")).isEqualTo(rows + 1);
-    assertThat(count("t_audit_events")).isEqualTo(audits + 2);
-    assertThat(
-            jdbc.queryForObject("select version from t_shift_requests where id=?", Long.class, id))
-        .isEqualTo(1L);
+    assertThat(count("t_shifts")).isEqualTo(rows);
+    assertThat(count("t_audit_events")).isEqualTo(audits + 1);
+    assertThat(jdbc.queryForMap("select status,version from t_shift_requests where id=?", id))
+        .containsEntry("status", "DECLINED")
+        .containsEntry("version", 1L);
+  }
+
+  /** 別の接続が表の行ロックを待ち始めるまで待つ。 */
+  private void awaitLockWaitOn(String table) throws InterruptedException {
+    for (int i = 0; i < 200; i++) {
+      Long waiting =
+          jdbc.queryForObject(
+              "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and query like ?",
+              Long.class,
+              "%" + table + "%");
+      if (waiting != null && waiting > 0) return;
+      Thread.sleep(50);
+    }
+    throw new IllegalStateException(table + " の行ロック待ちが始まりません");
   }
 
   @Test
   void deletionWinsAgainstAnAlreadyReadChangeApprovalWithoutGhostSuccess() throws Exception {
     var newId = submit();
-    var shiftId = decisions.approve(1L, newId, false, 9L).getShiftId();
+    var shiftId =
+        decisions.approve(1L, newId, version("t_shift_requests", newId), false, 9L).getShiftId();
     var change = new ShiftChangeRequestCreateRequest();
     change.setShiftId(shiftId);
     change.setWorkDate(date);
@@ -405,6 +439,8 @@ class ShiftAuditIntegrationTest {
     change.setEndTime(LocalTime.of(18, 0));
     var changeId = own.submitChange(10L, change.command()).getId();
     long audits = count("t_audit_events");
+    long shiftVersion = version("t_shifts", shiftId);
+    long changeVersion = version("t_shift_requests", changeId);
     var locked = new CountDownLatch(1);
     var read = new CountDownLatch(1);
     try (var pool = Executors.newFixedThreadPool(2)) {
@@ -425,7 +461,7 @@ class ShiftAuditIntegrationTest {
                         Thread.currentThread().interrupt();
                         throw new IllegalStateException(ex);
                       }
-                      shifts.delete(1L, shiftId, 9L);
+                      shifts.delete(1L, shiftId, shiftVersion, 9L);
                     });
               });
       var approval =
@@ -441,9 +477,10 @@ class ShiftAuditIntegrationTest {
                                         .getBean(EntityManager.class)
                                         .find(ShiftRequest.class, changeId);
                                     read.countDown();
-                                    decisions.approve(1L, changeId, null, 9L);
+                                    decisions.approve(1L, changeId, changeVersion, null, 9L);
                                   }))
-                      .isInstanceOf(NotFoundException.class);
+                      .isInstanceOf(ServiceException.class)
+                      .hasMessageContaining("既に削除されています");
                 } finally {
                   read.countDown();
                 }

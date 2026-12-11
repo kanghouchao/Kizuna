@@ -4,7 +4,8 @@ import { useEffect, useMemo } from 'react';
 import { useForm } from 'react-hook-form';
 import { CastResponse } from '@/entities/cast';
 import { ShiftResponse, shiftApi } from '@/entities/shift';
-import { useWrite } from '@/shared/lib';
+import { getApiErrorMessage, useVersionedWrite, useWrite } from '@/shared/lib';
+import { notify } from '@/shared/notify';
 import { SELECT_NONE, castValue } from '../lib/cast-select';
 import { hhmm } from '../lib/datetime';
 import { ShiftDialogShell } from './ShiftDialogShell';
@@ -39,8 +40,12 @@ interface ShiftFormModalProps {
   open: boolean;
   onClose: () => void;
   casts: CastResponse[];
-  /** 編集対象。null なら新規作成。 */
+  /** 編集対象（開いた時点の写し）。null なら新規作成。 */
   editing: ShiftResponse | null;
+  /** 送る版。一覧の今の行から引く。行が一覧に無ければ undefined */
+  version: number | undefined;
+  /** シフトの版を送る書き込み。公開切替・削除と共有し、競合を一つで受け持つ */
+  writer: Pick<ReturnType<typeof useVersionedWrite>, 'busy' | 'conflict' | 'write' | 'reload'>;
   /**
    * 編集対象に未取消の当日実績が付いているか。実績は記録時に営業日とキャストを物化しているので、
    * 事後の付け替えは後端が拒む（ADR 0014）。この画面はその可否を先に映す。
@@ -71,6 +76,8 @@ export function ShiftFormModal({
   onClose,
   casts,
   editing,
+  version,
+  writer,
   hasAttendance,
   defaultDate,
   onSaved,
@@ -86,7 +93,9 @@ export function ShiftFormModal({
     },
   });
   const { handleSubmit, reset, control } = form;
-  const { busy, write } = useWrite();
+  const creation = useWrite();
+  const busy = creation.busy || writer.busy;
+  const gone = editing !== null && version === undefined;
   // 実績が付くのは既存のシフトだけ。新規作成の面は何も塞がない
   const locked = editing !== null && hasAttendance;
 
@@ -136,7 +145,7 @@ export function ShiftFormModal({
     }
   }, [open, editing, defaultDate, selectableCasts, reset]);
 
-  const submit = (values: ShiftFormValues) => {
+  const submit = async (values: ShiftFormValues) => {
     const payload = {
       cast_id: values.cast_id,
       work_date: values.work_date,
@@ -144,23 +153,39 @@ export function ShiftFormModal({
       end_time: `${values.end_time}:00`,
       status: values.status,
     };
-    return write(
-      () =>
-        editing
-          ? // 更新の送信物は公開可否の欄を持たない — 切替は専用の口が受ける
-            shiftApi.update(editing.id, payload)
-          : shiftApi.create({ ...payload, published: values.published }),
-      {
-        success: editing ? 'シフトを更新しました' : 'シフトを追加しました',
-        failure: 'シフトの保存に失敗しました',
+    const onSuccess = () => {
+      onSaved();
+      onClose();
+    };
+    if (!editing) {
+      return creation.write(() => shiftApi.create({ ...payload, published: values.published }), {
         form,
         fieldErrorPeers: SLOT_ERROR_PEERS,
-        onSuccess: () => {
-          onSaved();
-          onClose();
-        },
-      }
-    );
+        onSuccess,
+        success: 'シフトを追加しました',
+        failure: 'シフトの保存に失敗しました',
+      });
+    }
+    if (version === undefined) return;
+    // 入力はダイアログにあり、取り直すのは背後の一覧なので、競合ではすぐ取り直し、入力は残して送り直させる。
+    // 更新の送信物は公開可否の欄を持たない — 切替は専用の口が受ける
+    const outcome = await writer.write(() => shiftApi.update(editing.id, payload, version), {
+      form,
+      fieldErrorPeers: SLOT_ERROR_PEERS,
+      onSuccess,
+      success: 'シフトを更新しました',
+      failure: (error, kind) => {
+        if (kind === 'conflict')
+          notify.warning(
+            getApiErrorMessage(
+              error,
+              '他の操作で更新されたため保存できませんでした。最新の内容を確認してください'
+            )
+          );
+        else notify.error(getApiErrorMessage(error, 'シフトの保存に失敗しました'));
+      },
+    });
+    if (outcome === 'conflict') await writer.reload();
   };
 
   return (
@@ -180,7 +205,7 @@ export function ShiftFormModal({
             <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
               キャンセル
             </Button>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy || writer.conflict || gone}>
               {busy ? '保存中...' : '保存する'}
             </Button>
           </>
@@ -188,6 +213,11 @@ export function ShiftFormModal({
       >
         {/* 塞いだ欄の手前で理由を述べる。無効化したコントロールは焦点を取れず、欄に紐づけた説明は
               読み上げに届かない — 押せない口の理由は本文の側に置く */}
+        {gone && (
+          <p role="alert" className="text-sm text-destructive-strong">
+            このシフトは一覧に見つかりません。削除された可能性があります。
+          </p>
+        )}
         {locked && (
           <div className="rounded-md bg-muted px-3 py-2 text-xs text-foreground">
             勤務日とキャストの変更 —

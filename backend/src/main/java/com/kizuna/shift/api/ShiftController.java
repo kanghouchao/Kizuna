@@ -1,6 +1,7 @@
 package com.kizuna.shift.api;
 
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.shift.api.dto.PublicShiftResponse;
 import com.kizuna.shift.api.dto.ShiftCreateRequest;
@@ -100,11 +101,13 @@ public class ShiftController {
   public ResponseEntity<ShiftResponse> update(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody ShiftUpdateRequest request,
       Principal principal) {
     return ResponseEntity.ok(
         shiftMapper.toResponse(
-            shiftService.update(storeId, id, request.command(), JwtClaims.userIdOf(principal))));
+            shiftService.update(
+                storeId, id, version, request.command(), JwtClaims.userIdOf(principal))));
   }
 
   @PutMapping("/{id}/publication")
@@ -112,19 +115,23 @@ public class ShiftController {
   public ResponseEntity<ShiftResponse> changePublication(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody ShiftPublicationRequest request,
       Principal principal) {
     return ResponseEntity.ok(
         shiftMapper.toResponse(
             shiftService.changePublication(
-                storeId, id, request.getPublished(), JwtClaims.userIdOf(principal))));
+                storeId, id, version, request.getPublished(), JwtClaims.userIdOf(principal))));
   }
 
   @DeleteMapping("/{id}")
   @PreAuthorize("hasAuthority('PERM_SHIFT_MANAGE')")
   public ResponseEntity<Void> delete(
-      @CurrentStore Long storeId, @PathVariable String id, Principal principal) {
-    shiftService.delete(storeId, id, JwtClaims.userIdOf(principal));
+      @CurrentStore Long storeId,
+      @PathVariable String id,
+      @IfMatchVersion long version,
+      Principal principal) {
+    shiftService.delete(storeId, id, version, JwtClaims.userIdOf(principal));
     return ResponseEntity.noContent().build();
   }
 

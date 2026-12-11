@@ -23,6 +23,27 @@ public interface ShiftRequestRepository extends StoreScopedRepository<ShiftReque
       @Param("afterId") String afterId,
       Limit limit);
 
+  interface LockTargets {
+    String getCastId();
+
+    String getShiftId();
+  }
+
+  /**
+   * 申請より先に押さえる行（在籍・対象シフト）を、申請をロックせず実体も読み込まずに引く。押さえる順序は在籍 → シフト → 申請 （ADR
+   * 0016）で、申請を先に押さえるとシフトの削除・キャストの削除の連鎖と環になる。
+   */
+  @Query(
+      "select r.castId as castId, r.shiftId as shiftId from ShiftRequest r"
+          + " where r.id = :id and r.storeId = :storeId")
+  Optional<LockTargets> findLockTargets(@Param("id") String id, @Param("storeId") Long storeId);
+
+  /** 承認・却下が版を照合して書く申請行を押さえて引く。その取引での申請の最初の読み込みでなければならない。 */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select r from ShiftRequest r where r.id = :id and r.storeId = :storeId")
+  Optional<ShiftRequest> findByIdAndStoreIdForUpdate(
+      @Param("id") String id, @Param("storeId") Long storeId);
+
   List<ShiftRequest> findByStoreIdAndStatusOrderByCreatedAtAsc(
       Long storeId, ShiftRequestStatus status);
 

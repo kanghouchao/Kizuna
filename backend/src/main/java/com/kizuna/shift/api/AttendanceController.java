@@ -1,6 +1,7 @@
 package com.kizuna.shift.api;
 
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.shift.api.dto.AttendanceCancellationRequest;
 import com.kizuna.shift.api.dto.AttendanceCorrectionRequest;
@@ -69,12 +70,13 @@ public class AttendanceController {
   public ResponseEntity<AttendanceResponse> correct(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody AttendanceCorrectionRequest request,
       Principal principal) {
     return ResponseEntity.ok(
         attendanceMapper.toResponse(
             attendanceService.correct(
-                storeId, id, request.command(), JwtClaims.userIdOf(principal))));
+                storeId, id, version, request.command(), JwtClaims.userIdOf(principal))));
   }
 
   @PostMapping("/{id}/cancellation")
@@ -82,9 +84,11 @@ public class AttendanceController {
   public ResponseEntity<Void> cancel(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody AttendanceCancellationRequest request,
       Principal principal) {
-    attendanceService.cancel(storeId, id, request.getReason(), JwtClaims.userIdOf(principal));
+    attendanceService.cancel(
+        storeId, id, version, request.getReason(), JwtClaims.userIdOf(principal));
     return ResponseEntity.noContent().build();
   }
 }

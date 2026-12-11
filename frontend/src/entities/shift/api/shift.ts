@@ -1,4 +1,4 @@
-import { PageResult, apiClient, fromSpringPage } from '@/shared/api';
+import { PageResult, apiClient, fromSpringPage, ifMatch } from '@/shared/api';
 import { requireId } from '@/shared/lib';
 import {
   CastScheduleItem,
@@ -39,20 +39,34 @@ export const shiftApi = {
     return response.data;
   },
   /** シフトを更新する */
-  update: async (id: string | undefined, data: ShiftUpdateRequest): Promise<ShiftResponse> => {
-    const response = await apiClient.put(`/shifts/${requireId(id, 'シフト')}`, data);
+  update: async (
+    id: string | undefined,
+    data: ShiftUpdateRequest,
+    version: number
+  ): Promise<ShiftResponse> => {
+    const response = await apiClient.put(
+      `/shifts/${requireId(id, 'シフト')}`,
+      data,
+      ifMatch(version)
+    );
     return response.data;
   },
   /** シフトの公開可否を切り替える（承認とは独立の軸 — ADR 0015）。望む状態を明示して送る。 */
-  changePublication: async (id: string | undefined, published: boolean): Promise<ShiftResponse> => {
-    const response = await apiClient.put(`/shifts/${requireId(id, 'シフト')}/publication`, {
-      published,
-    });
+  changePublication: async (
+    id: string | undefined,
+    published: boolean,
+    version: number
+  ): Promise<ShiftResponse> => {
+    const response = await apiClient.put(
+      `/shifts/${requireId(id, 'シフト')}/publication`,
+      { published },
+      ifMatch(version)
+    );
     return response.data;
   },
   /** シフトを削除する */
-  delete: async (id: string | undefined): Promise<void> => {
-    await apiClient.delete(`/shifts/${requireId(id, 'シフト')}`);
+  delete: async (id: string | undefined, version: number): Promise<void> => {
+    await apiClient.delete(`/shifts/${requireId(id, 'シフト')}`, ifMatch(version));
   },
   /** 出勤希望を提出する（本人・cast）。 */
   submitShiftRequest: async (data: ShiftRequestCreateRequest): Promise<ShiftRequestResponse> => {
@@ -89,17 +103,26 @@ export const shiftApi = {
    */
   approveShiftRequest: async (
     id: string | undefined,
+    version: number,
     published?: boolean
   ): Promise<StoreShiftRequestItem> => {
     const response = await apiClient.post(
       `/shift-requests/${requireId(id, '出勤希望')}/approval`,
-      published === undefined ? undefined : { published }
+      published === undefined ? undefined : { published },
+      ifMatch(version)
     );
     return response.data;
   },
   /** 出勤希望を却下する。 */
-  declineShiftRequest: async (id: string | undefined): Promise<StoreShiftRequestItem> => {
-    const response = await apiClient.post(`/shift-requests/${requireId(id, '出勤希望')}/rejection`);
+  declineShiftRequest: async (
+    id: string | undefined,
+    version: number
+  ): Promise<StoreShiftRequestItem> => {
+    const response = await apiClient.post(
+      `/shift-requests/${requireId(id, '出勤希望')}/rejection`,
+      undefined,
+      ifMatch(version)
+    );
     return response.data;
   },
 };

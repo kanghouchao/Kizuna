@@ -128,7 +128,7 @@ public class ShiftService {
   }
 
   @Transactional
-  public ShiftView update(Long storeId, String id, ShiftPatch patch, long actorId) {
+  public ShiftView update(Long storeId, String id, long version, ShiftPatch patch, long actorId) {
     // 時刻だけの編集も今のキャストの在籍行を押さえ、同じキャストの枠への書き込みを作成・承認と同じ所で直列にする。
     // 押さえないと、枠を入れ替える編集同士が互いの未確定の行を一意索引で待ち合って環になる。
     String assignee =
@@ -136,11 +136,16 @@ public class ShiftService {
             .findCastIdByIdAndStoreId(id, storeId)
             .orElseThrow(() -> new NotFoundException("シフトが見つかりません: " + id));
     Map<String, CastEnrollment> locked = lockEnrollments(storeId, assignee, patch.castId());
-    CastEnrollment target = patch.castId() == null ? null : locked.get(patch.castId());
 
     // 実績の有無を読んで可否を決める以上、実績の記録・訂正と直列でなければ守衛は素通りされる。
     // ロックはこの取引でのシフトの最初の読み込みでなければならない（{@link ShiftRepository#findByIdAndStoreIdForUpdate}）。
     Shift shift = findShiftForUpdate(storeId, id);
+    shift.requireVersion(version);
+    CastEnrollment target = null;
+    if (patch.castId() != null) {
+      target = locked.get(patch.castId());
+      if (target == null) throw new NotFoundException("キャストが見つかりません: " + patch.castId());
+    }
     // 下見から押さえるまでに付け替えが確定した。今のキャストを押さえ直すとシフトの後に在籍を待つことになり順序を破る。
     if (!shift.getCastId().equals(assignee)) {
       throw new ResourceLockedException("同じシフトへの別の変更と競合しました。時間をおいて再試行してください");
@@ -197,14 +202,21 @@ public class ShiftService {
         DUPLICATE_SLOT);
   }
 
-  /** 今のキャストと行き先の在籍を id 順に押さえる。逆向きの付け替え同士が在籍行で環にならないよう、順序は要求の向きに依らない。 */
+  /**
+   * 今のキャストと行き先の在籍を id 順に押さえる。逆向きの付け替え同士が在籍行で環にならないよう、順序は要求の向きに依らない。 見つからない在籍は結果に含めず、拒否は版の照合の後に回す。
+   */
   private Map<String, CastEnrollment> lockEnrollments(
       Long storeId, String assignee, String destination) {
+    storeRepository.lockAgainstDeletion(storeId);
     var locked = new HashMap<String, CastEnrollment>();
     Stream.concat(Stream.of(assignee), Stream.ofNullable(destination))
         .distinct()
         .sorted()
-        .forEach(castId -> locked.put(castId, lockEnrollment(storeId, castId)));
+        .forEach(
+            castId ->
+                enrollments
+                    .findByIdAndStoreIdForUpdate(castId, storeId)
+                    .ifPresent(enrollment -> locked.put(castId, enrollment)));
     return locked;
   }
 
@@ -230,8 +242,10 @@ public class ShiftService {
 
   /** 店外への露出可否は承認と独立した軸なので、状態や時間帯の更新とは別の口で受ける。 */
   @Transactional
-  public ShiftView changePublication(Long storeId, String id, boolean published, long actorId) {
-    Shift shift = findShift(storeId, id);
+  public ShiftView changePublication(
+      Long storeId, String id, long version, boolean published, long actorId) {
+    Shift shift = findShiftForUpdate(storeId, id);
+    shift.requireVersion(version);
     var before = ShiftAuditSnapshot.of(shift);
     shift.changePublication(published);
     shift.stampUpdatedBy(actorId);
@@ -253,8 +267,9 @@ public class ShiftService {
   }
 
   @Transactional
-  public void delete(Long storeId, String id, long actorId) {
+  public void delete(Long storeId, String id, long version, long actorId) {
     Shift shift = findShiftForUpdate(storeId, id);
+    shift.requireVersion(version);
     var before = ShiftAuditSnapshot.of(shift);
     // 実績が参照する限り削除しない。取消済みも数えるのは、参照を外して消すと「予定通りの出勤」が
     // 「飛び込み」へ不可逆に化けるため（ADR 0014）。誤建の組は実績の取消と TENTATIVE 化で中性化する。
@@ -307,12 +322,6 @@ public class ShiftService {
    */
   private ShiftView toView(Shift shift) {
     return new ShiftView(shift, businessDateService.effectiveDateChangeTimeOn(shift.getWorkDate()));
-  }
-
-  private Shift findShift(Long storeId, String id) {
-    return shiftRepository
-        .findByIdAndStoreId(id, storeId)
-        .orElseThrow(() -> new NotFoundException("シフトが見つかりません: " + id));
   }
 
   /** 予実の交差を触る操作のためにシフトを押さえて引く。契約は {@link ShiftRepository#findByIdAndStoreIdForUpdate} にある。 */

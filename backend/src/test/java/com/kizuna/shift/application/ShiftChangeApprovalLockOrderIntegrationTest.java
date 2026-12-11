@@ -97,7 +97,8 @@ class ShiftChangeApprovalLockOrderIntegrationTest {
     try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
       Future<?> holder = locks.hold(executor, "t_shift_requests", request, release);
 
-      Future<?> approval = executor.submit(() -> decisions.approve(store, request, null, actor));
+      Future<?> approval =
+          executor.submit(() -> decisions.approve(store, request, 0L, null, actor));
 
       // 申請行の書き込みは取引の終わりまで遅れているだけで、間に申請行を触る問い合わせが挟まれば Hibernate が先に流して逆転する。
       assertThat(locks.awaitBlockedStatement()).contains("t_shift_requests");

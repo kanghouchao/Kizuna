@@ -25,6 +25,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -159,14 +160,29 @@ public class ShiftRequestService {
    *     公開状態で生まれてから隠すまでの露出窓を作らない（ADR 0015）
    */
   @Transactional
-  public ShiftRequest approve(Long storeId, String id, Boolean published, long actorId) {
-    ShiftRequest request = findOwnRequest(storeId, id);
-    var before = ShiftAuditSnapshot.of(request);
+  public ShiftRequest approve(
+      Long storeId, String id, long version, Boolean published, long actorId) {
+    var targets =
+        shiftRequestRepository
+            .findLockTargets(id, storeId)
+            .orElseThrow(() -> new NotFoundException("出勤希望が見つかりません: " + id));
     storeRepository.lockAgainstDeletion(storeId);
-    enrollments
-        .findByIdAndStoreIdForUpdate(request.getCastId(), storeId)
-        .filter(CastEnrollment::isMembershipActive)
-        .orElseThrow(() -> new ServiceException("退店済みの在籍の出勤希望は承認できません"));
+    boolean activeMembership =
+        enrollments
+            .findByIdAndStoreIdForUpdate(targets.getCastId(), storeId)
+            .filter(CastEnrollment::isMembershipActive)
+            .isPresent();
+    // 適用先は実績の有無を読んでから書き換えるので、実績の記録・訂正と直列にする
+    // （契約は {@link ShiftRepository#findByIdAndStoreIdForUpdate}）。下見の後に消えたシフトは空で返る。
+    Optional<Shift> lockedShift =
+        targets.getShiftId() == null
+            ? Optional.empty()
+            : shiftRepository.findByIdAndStoreIdForUpdate(targets.getShiftId(), storeId);
+    ShiftRequest request = findOwnRequestForUpdate(storeId, id, version);
+    var before = ShiftAuditSnapshot.of(request);
+    if (!activeMembership) {
+      throw new ServiceException("退店済みの在籍の出勤希望は承認できません");
+    }
     request.approve(actorId, Timestamps.now());
 
     // 目標営業日が終了した希望は承認できない。期限切れ NEW の承認は「過去の確定シフト＝即座の導出欠勤」を
@@ -181,15 +197,11 @@ public class ShiftRequestService {
         throw new ServiceException("変更申請の承認では公開可否を指定できません");
       }
       // 対象シフトが削除されると FK（SET NULL）で参照が落ちる。申請は履歴として残るが、適用先が無いため承認はできない。
-      if (request.getShiftId() == null) {
-        throw new ServiceException("対象のシフトは既に削除されています");
-      }
-      // 適用先は実績の有無を読んでから書き換えるので、実績の記録・訂正と直列にする
-      // （契約は {@link ShiftRepository#findByIdAndStoreIdForUpdate}）。
+      // 押さえた申請の参照で判定する。削除の確定は申請の版を進めないので、下見の参照は古いことがある。
       Shift target =
-          shiftRepository
-              .findByIdAndStoreIdForUpdate(request.getShiftId(), storeId)
-              .orElseThrow(() -> new NotFoundException("シフトが見つかりません: " + request.getShiftId()));
+          lockedShift
+              .filter(shift -> shift.getId().equals(request.getShiftId()))
+              .orElseThrow(() -> new ServiceException("対象のシフトは既に削除されています"));
       // 確定済み・申請者本人・申請時点のままのシフトであることは提出時だけでなく適用時にも要求する
       // （提出後に未確定へ編集された・別キャストへ付け替えられた・時間帯を変更されたシフトを上書きしない）。
       if (target.getStatus() != ShiftStatus.CONFIRMED) {
@@ -277,8 +289,8 @@ public class ShiftRequestService {
   }
 
   @Transactional
-  public ShiftRequest decline(Long storeId, String id, long actorId) {
-    ShiftRequest request = findOwnRequest(storeId, id);
+  public ShiftRequest decline(Long storeId, String id, long version, long actorId) {
+    ShiftRequest request = findOwnRequestForUpdate(storeId, id, version);
     var before = ShiftAuditSnapshot.of(request);
     request.decline(actorId, Timestamps.now());
     shiftRequestRepository.save(request);
@@ -296,10 +308,13 @@ public class ShiftRequestService {
     return request;
   }
 
-  private ShiftRequest findOwnRequest(Long storeId, String id) {
-    return shiftRequestRepository
-        .findByIdAndStoreId(id, storeId)
-        .orElseThrow(() -> new NotFoundException("出勤希望が見つかりません: " + id));
+  private ShiftRequest findOwnRequestForUpdate(Long storeId, String id, long version) {
+    ShiftRequest request =
+        shiftRequestRepository
+            .findByIdAndStoreIdForUpdate(id, storeId)
+            .orElseThrow(() -> new NotFoundException("出勤希望が見つかりません: " + id));
+    request.requireVersion(version);
+    return request;
   }
 
   private ShiftRequestStatus parseStatus(String status) {
