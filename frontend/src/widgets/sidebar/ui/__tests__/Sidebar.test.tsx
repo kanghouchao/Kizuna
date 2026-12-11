@@ -20,8 +20,8 @@ const mockedUseMenuTrees = useMenuTrees as jest.MockedFunction<typeof useMenuTre
 const mockedUseStoreContext = useStoreContext as jest.MockedFunction<typeof useStoreContext>;
 
 const STORES = [
-  { id: 1, name: '銀座本店', short_name: '銀' },
-  { id: 2, name: '新宿店', short_name: '新宿店' },
+  { id: 1, name: '銀座本店', short_name: '銀', version: 0 },
+  { id: 2, name: '新宿店', short_name: '新宿店', version: 0 },
 ];
 
 const reload = jest.fn();
@@ -336,7 +336,7 @@ describe('Sidebar', () => {
 
     it('長い店名は見出しで省略表示にし、全文を title に持つ', () => {
       const longName = '長'.repeat(200);
-      withStores([{ id: 1, name: longName, short_name: '長' }]);
+      withStores([{ id: 1, name: longName, short_name: '長', version: 0 }]);
       mockPathname = '/store/1/orders';
 
       render(<Sidebar />);

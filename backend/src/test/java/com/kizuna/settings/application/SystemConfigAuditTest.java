@@ -28,6 +28,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class SystemConfigAuditTest {
   private final SystemConfigRepository configs = mock(SystemConfigRepository.class);
@@ -58,7 +59,7 @@ class SystemConfigAuditTest {
               recorded.add(event);
               return event;
             });
-    when(configs.save(any())).thenAnswer(call -> call.getArgument(0));
+    when(configs.saveAndFlush(any())).thenAnswer(call -> call.getArgument(0));
   }
 
   @ParameterizedTest
@@ -76,7 +77,7 @@ class SystemConfigAuditTest {
   void whitelistedKeysRecordBeforeAndAfter(String key) {
     stored(key, "10", false);
 
-    service.updateConfig(9L, key, "20");
+    service.updateConfig(9L, key, 0L, "20");
 
     assertThat(recorded).hasSize(1);
     var event = recorded.getFirst();
@@ -93,7 +94,7 @@ class SystemConfigAuditTest {
   void secretAndUnknownKeysRecordChangedFlagOnly(String key) {
     stored(key, "old-secret-value", false);
 
-    service.updateConfig(9L, key, "new-secret-value");
+    service.updateConfig(9L, key, 0L, "new-secret-value");
 
     assertThat(recorded).hasSize(1);
     var event = recorded.getFirst();
@@ -106,7 +107,7 @@ class SystemConfigAuditTest {
   void flaggedSecretNeverRecordsValueEvenIfKeyIsListed() {
     stored("smtp_host", "old-secret-value", true);
 
-    service.updateConfig(9L, "smtp_host", "new-secret-value");
+    service.updateConfig(9L, "smtp_host", 0L, "new-secret-value");
 
     var event = recorded.getFirst();
     assertThat(event.getAfterValues()).containsOnly(Map.entry("changed", "true"));
@@ -116,10 +117,10 @@ class SystemConfigAuditTest {
   @Test
   void identicalOrBlankToBlankUpdateLeavesNoAudit() {
     stored("smtp_host", "same", false);
-    service.updateConfig(9L, "smtp_host", "same");
-    service.updateConfig(9L, "smtp_host", null);
+    service.updateConfig(9L, "smtp_host", 0L, "same");
+    service.updateConfig(9L, "smtp_host", 0L, null);
     stored("smtp_from", null, false);
-    service.updateConfig(9L, "smtp_from", "");
+    service.updateConfig(9L, "smtp_from", 0L, "");
     assertThat(recorded).isEmpty();
   }
 
@@ -129,16 +130,17 @@ class SystemConfigAuditTest {
     when(configs.findByConfigKey("smtp_port"))
         .thenReturn(
             Optional.of(
-                SystemConfig.builder()
-                    .configKey("smtp_port")
-                    .configValue("25")
-                    .valueType("NUMBER")
-                    .build()));
-    assertThatThrownBy(() -> service.updateConfig(9L, "smtp_port", "leaky-abc"))
+                versioned(
+                    SystemConfig.builder()
+                        .configKey("smtp_port")
+                        .configValue("25")
+                        .valueType("NUMBER")
+                        .build())));
+    assertThatThrownBy(() -> service.updateConfig(9L, "smtp_port", 0L, "leaky-abc"))
         .isInstanceOf(ServiceException.class)
         .hasMessageNotContaining("leaky-abc");
     when(configs.findByConfigKey("missing")).thenReturn(Optional.empty());
-    assertThatThrownBy(() -> service.updateConfig(9L, "missing", "x"))
+    assertThatThrownBy(() -> service.updateConfig(9L, "missing", 0L, "x"))
         .isInstanceOf(NotFoundException.class);
     assertThat(recorded).isEmpty();
   }
@@ -147,6 +149,16 @@ class SystemConfigAuditTest {
     when(configs.findByConfigKey(key))
         .thenReturn(
             Optional.of(
-                SystemConfig.builder().configKey(key).configValue(value).secret(secret).build()));
+                versioned(
+                    SystemConfig.builder()
+                        .configKey(key)
+                        .configValue(value)
+                        .secret(secret)
+                        .build())));
+  }
+
+  private static SystemConfig versioned(SystemConfig config) {
+    ReflectionTestUtils.setField(config, "version", 0L);
+    return config;
   }
 }

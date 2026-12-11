@@ -47,7 +47,7 @@ export default function CreateStorePage() {
       async () => {
         await adminStoreApi.create({ ...values, short_name: values.short_name.trim() });
         // 店舗一覧は画面をまたいで共有される。反映は画面を離れると呼ばれないので、応答の直後に取り直す
-        reloadStores();
+        void reloadStores();
       },
       {
         success: '店舗を作成しました。店舗一覧に戻ります',

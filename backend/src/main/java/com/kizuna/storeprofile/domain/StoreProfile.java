@@ -1,5 +1,6 @@
 package com.kizuna.storeprofile.domain;
 
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import io.hypersistence.utils.hibernate.type.json.JsonBinaryType;
 import jakarta.persistence.Column;
@@ -88,6 +89,11 @@ public class StoreProfile extends StoreScopedEntity {
             .build();
     profile.setStoreId(storeId);
     return profile;
+  }
+
+  public void requireVersion(long expected) {
+    if (!getVersion().equals(expected))
+      throw new PreconditionFailedException("店舗設定が他の操作で更新されています。最新の状態を取得してやり直してください");
   }
 
   /** 集合は中身を書き換えず写しで置き換える。更新前に読んだ集合は参照のまま比べられる。 */

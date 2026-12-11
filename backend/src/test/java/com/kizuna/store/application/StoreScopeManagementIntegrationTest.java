@@ -8,7 +8,9 @@ import com.kizuna.audit.domain.AuditEventRepository;
 import com.kizuna.audit.recording.AuditWriter;
 import com.kizuna.point.application.PointLedgerService;
 import com.kizuna.shared.config.AppProperties;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
 import com.kizuna.shared.storescope.StoreScope;
@@ -18,6 +20,7 @@ import com.kizuna.store.domain.AttendanceRecordCheck;
 import com.kizuna.store.domain.CompletedOrderCheck;
 import com.kizuna.store.domain.StorePatch;
 import com.kizuna.store.domain.StoreRepository;
+import com.kizuna.store.domain.StoreStatus;
 import com.kizuna.storeprofile.domain.StoreProfileRepository;
 import com.kizuna.user.application.BusinessAudit;
 import com.kizuna.user.application.CreatedStoreGrant;
@@ -42,6 +45,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
+import org.springframework.cache.CacheManager;
+import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -161,9 +166,10 @@ class StoreScopeManagementIntegrationTest {
     assertThatThrownBy(() -> stores.getById(onlyA, outside)).isInstanceOf(NotFoundException.class);
     assertThatThrownBy(
             () ->
-                stores.update(actor, onlyA, outside, new StorePatch("改名", StoreShortNames.next())))
+                stores.update(
+                    actor, onlyA, outside, 0L, new StorePatch("改名", StoreShortNames.next())))
         .isInstanceOf(NotFoundException.class);
-    assertThatThrownBy(() -> stores.delete(actor, onlyA, outside))
+    assertThatThrownBy(() -> stores.delete(actor, onlyA, outside, 0L))
         .isInstanceOf(NotFoundException.class);
 
     assertThat(stores.getById(new StoreScope(Set.of(storeB)), outside).name()).isEqualTo("検証店");
@@ -179,12 +185,34 @@ class StoreScopeManagementIntegrationTest {
     var scope = new StoreScope(Set.of(target));
     String id = String.valueOf(target);
 
-    assertThat(stores.getById(scope, id).id()).isEqualTo(target);
-    stores.update(actor, scope, id, new StorePatch("改名後", StoreShortNames.next()));
-    stores.delete(actor, scope, id);
+    assertThat(stores.getById(scope, id).version()).isZero();
+    stores.update(actor, scope, id, 0L, new StorePatch("改名後", StoreShortNames.next()));
+    assertThat(stores.getById(scope, id).version()).isEqualTo(1L);
+    stores.delete(actor, scope, id, 1L);
 
     assertThat(jdbc.queryForObject("select count(*) from t_stores where id=?", Long.class, target))
         .isZero();
+  }
+
+  // 稼働は不可逆なので、読み直した版で繰り返しても成功扱いにせず 409。古い版はそれより先に 412
+  @Test
+  void activationBumpsTheVersionAndRefusesARepeat() {
+    actor = hqId;
+    long target = create();
+    var scope = new StoreScope(Set.of(target));
+    String id = String.valueOf(target);
+    var activation = context.getBean(StoreActivationService.class);
+
+    activation.activate(target, 0L, actor);
+
+    assertThat(stores.getById(scope, id).status()).isEqualTo(StoreStatus.ACTIVE);
+    assertThat(stores.getById(scope, id).version()).isEqualTo(1L);
+    assertThatThrownBy(() -> activation.activate(target, 0L, actor))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(() -> activation.activate(target, 1L, actor))
+        .isInstanceOf(ConflictException.class)
+        .hasMessage("この店舗は既に稼働中です");
+    assertThat(stores.getById(scope, id).version()).isEqualTo(1L);
   }
 
   @Test
@@ -264,6 +292,7 @@ class StoreScopeManagementIntegrationTest {
     BusinessAudit.class,
     CreatedStoreGrant.class,
     InitialSetupService.class,
+    StoreActivationService.class,
     StoreRegistryService.class,
     StoreScopeHolder.class
   })
@@ -304,6 +333,11 @@ class StoreScopeManagementIntegrationTest {
     @Bean
     PlatformTransactionManager transactionManager(EntityManagerFactory f) {
       return new JpaTransactionManager(f);
+    }
+
+    @Bean
+    CacheManager cacheManager() {
+      return new ConcurrentMapCacheManager();
     }
 
     @Bean

@@ -2,6 +2,7 @@ package com.kizuna.store.api;
 
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.shared.storescope.StoreScopeHolder;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.store.api.dto.AdminStoreCreationResponse;
 import com.kizuna.store.api.dto.AdminStoreResponse;
@@ -97,15 +98,19 @@ public class StoreController {
   @PutMapping("/{id}")
   @PreAuthorize("hasAuthority('PERM_STORE_MANAGE')")
   public ResponseEntity<Void> update(
-      @PathVariable String id, @Valid @RequestBody StoreUpdateDTO store, Principal principal) {
-    storeRegistryService.update(JwtClaims.userIdOf(principal), scope(), id, store.patch());
+      @PathVariable String id,
+      @IfMatchVersion long version,
+      @Valid @RequestBody StoreUpdateDTO store,
+      Principal principal) {
+    storeRegistryService.update(JwtClaims.userIdOf(principal), scope(), id, version, store.patch());
     return ResponseEntity.noContent().build();
   }
 
   @DeleteMapping("/{id}")
   @PreAuthorize("hasAuthority('PERM_STORE_MANAGE')")
-  public ResponseEntity<Void> delete(@PathVariable String id, Principal principal) {
-    storeRegistryService.delete(JwtClaims.userIdOf(principal), scope(), id);
+  public ResponseEntity<Void> delete(
+      @PathVariable String id, @IfMatchVersion long version, Principal principal) {
+    storeRegistryService.delete(JwtClaims.userIdOf(principal), scope(), id, version);
     return ResponseEntity.noContent().build();
   }
 

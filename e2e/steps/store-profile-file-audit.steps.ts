@@ -11,6 +11,7 @@ import {
   authorizedStoreIds,
   getAuditEvent,
   getStoreConfig,
+  ifMatch,
   listAuditEvents,
   loginUser,
 } from "./store-api";
@@ -84,13 +85,14 @@ When(
     originalDescription = (current.description as string | null) ?? "";
 
     const denied = await request.put("/api/config", {
-      headers: headers(limited),
+      headers: { ...headers(limited), ...ifMatch(current.version as number) },
       data: { description },
     });
     expect(denied.status()).toBe(403);
     for (let i = 0; i < 2; i++) {
+      const { version } = await getStoreConfig(request, operator);
       const response = await request.put("/api/config", {
-        headers: headers(operator),
+        headers: { ...headers(operator), ...ifMatch(version as number) },
         data: { description },
       });
       expect(response.status(), await response.text()).toBe(200);
@@ -152,8 +154,9 @@ Then(
 // 共有店舗の紹介文を検証値のまま残さない。退避に成功した場合だけ戻す。
 After({ tags: "@store-profile-file-audit" }, async ({ request }) => {
   if (originalDescription === null) return;
+  const { version } = await getStoreConfig(request, operator);
   const response = await request.put("/api/config", {
-    headers: headers(operator),
+    headers: { ...headers(operator), ...ifMatch(version as number) },
     data: { description: originalDescription },
   });
   expect(response.status(), await response.text()).toBe(200);

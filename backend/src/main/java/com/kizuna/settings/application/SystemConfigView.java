@@ -13,7 +13,8 @@ public record SystemConfigView(
     String valueType,
     Boolean secret,
     OffsetDateTime createdAt,
-    OffsetDateTime updatedAt) {
+    OffsetDateTime updatedAt,
+    Long version) {
 
   static SystemConfigView masked(SystemConfig config) {
     return new SystemConfigView(
@@ -25,6 +26,7 @@ public record SystemConfigView(
         config.getValueType(),
         config.getSecret(),
         config.getCreatedAt(),
-        config.getUpdatedAt());
+        config.getUpdatedAt(),
+        config.getVersion());
   }
 }

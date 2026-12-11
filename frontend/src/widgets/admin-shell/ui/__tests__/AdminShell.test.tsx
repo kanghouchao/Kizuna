@@ -32,9 +32,9 @@ const reload = jest.fn();
 
 type StoreContextValue = ReturnType<typeof useStoreContext>;
 const storeContext = (overrides: Partial<StoreContextValue>): StoreContextValue => ({
-  stores: [{ id: 1, name: '店舗A', status: 'ACTIVE' }],
+  stores: [{ id: 1, name: '店舗A', status: 'ACTIVE', version: 0 }],
   currentStoreId: '1',
-  currentStore: { id: 1, name: '店舗A', status: 'ACTIVE' },
+  currentStore: { id: 1, name: '店舗A', status: 'ACTIVE', version: 0 },
   loadFailed: false,
   reload,
   ...overrides,
@@ -101,8 +101,8 @@ describe('AdminShell', () => {
     });
 
     it.each([
-      ['授権店舗に無い店舗の', '/store/99/orders', [{ id: 1, name: '店舗A' }], '99'],
-      ['店舗 id の無い', '/store/orders', [{ id: 1, name: '店舗A' }], undefined],
+      ['授権店舗に無い店舗の', '/store/99/orders', [{ id: 1, name: '店舗A', version: 0 }], '99'],
+      ['店舗 id の無い', '/store/orders', [{ id: 1, name: '店舗A', version: 0 }], undefined],
       ['授権店舗が空の者が開いた店舗の', '/store/1/orders', [], '1'],
     ])('%s画面は本文を描かず、警告して着地へ戻す', (_, pathname, stores, id) => {
       mockPathname = pathname;
@@ -126,11 +126,11 @@ describe('AdminShell', () => {
       mockedUseStoreContext.mockReturnValue(
         storeContext({
           stores: [
-            { id: 1, name: '店舗A' },
-            { id: 2, name: '店舗B' },
+            { id: 1, name: '店舗A', version: 0 },
+            { id: 2, name: '店舗B', version: 0 },
           ],
           currentStoreId: '2',
-          currentStore: { id: 2, name: '店舗B' },
+          currentStore: { id: 2, name: '店舗B', version: 0 },
         })
       );
       rerender(

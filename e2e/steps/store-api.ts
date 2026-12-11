@@ -186,8 +186,13 @@ export async function setTemplateKey(
   token: string,
   templateKey: string,
 ): Promise<void> {
+  const { version } = await getStoreConfig(request, token);
   const res = await request.put("/api/config", {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    headers: {
+      ...STORE_HEADERS,
+      Authorization: `Bearer ${token}`,
+      ...ifMatch(version as number),
+    },
     data: { template_key: templateKey },
   });
   if (!res.ok()) {
@@ -238,8 +243,13 @@ export async function setAccessNote(
   token: string,
   accessNote: string,
 ): Promise<void> {
+  const { version } = await getStoreConfig(request, token);
   const res = await request.put("/api/config", {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    headers: {
+      ...STORE_HEADERS,
+      Authorization: `Bearer ${token}`,
+      ...ifMatch(version as number),
+    },
     data: { access_note: accessNote },
   });
   if (!res.ok()) {
@@ -1376,6 +1386,22 @@ export async function findRoleIdByName(request: APIRequestContext, token: string
   const role = ((await response.json()) as { id: number; name: string }[]).find((row) => row.name === name);
   expect(role, `ロール ${name} がありません`).toBeDefined();
   return role!.id;
+}
+
+/** 店舗の現在の版（GET /stores/{id}, PERM_STORE_MANAGE）。店舗の更新・削除・稼働の If-Match に送る。 */
+export async function storeVersion(request: APIRequestContext, token: string, id: string): Promise<number> {
+  const response = await request.get(`/api/stores/${id}`, { headers: { Authorization: `Bearer ${token}` } });
+  expect(response.status(), await response.text()).toBe(200);
+  return (await response.json()).version;
+}
+
+/** システム設定の現在の版（GET /system-configs, PERM_SYSTEM_CONFIG_MANAGE）。設定の更新の If-Match に送る。 */
+export async function systemConfigVersion(request: APIRequestContext, token: string, key: string): Promise<number> {
+  const response = await request.get('/api/system-configs', { headers: { Authorization: `Bearer ${token}` } });
+  expect(response.status(), await response.text()).toBe(200);
+  const config = ((await response.json()) as { config_key: string; version: number }[]).find((row) => row.config_key === key);
+  expect(config, `設定 ${key} がありません`).toBeDefined();
+  return config!.version;
 }
 
 /** 店舗ドメインから id を引く（GET /stores, PERM_STORE_MANAGE）。検索は部分一致のため、ドメインの完全一致で選び直す。 */

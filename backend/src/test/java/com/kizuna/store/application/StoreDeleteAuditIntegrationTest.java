@@ -7,6 +7,7 @@ import static org.mockito.Mockito.mock;
 import com.kizuna.audit.domain.AuditEventRepository;
 import com.kizuna.audit.recording.AuditWriter;
 import com.kizuna.point.application.PointLedgerService;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
@@ -108,10 +109,10 @@ class StoreDeleteAuditIntegrationTest {
     long id = create();
     jdbc.update("insert into t_cascade_child(store_id) values (?), (?)", id, id);
     var rename = new StorePatch("改名後", StoreShortNames.next());
-    stores.update(ordinaryId, only(id), String.valueOf(id), rename);
-    stores.update(ordinaryId, only(id), String.valueOf(id), rename);
+    stores.update(ordinaryId, only(id), String.valueOf(id), 0L, rename);
+    stores.update(ordinaryId, only(id), String.valueOf(id), 1L, rename);
 
-    stores.delete(ordinaryId, only(id), String.valueOf(id));
+    stores.delete(ordinaryId, only(id), String.valueOf(id), 1L);
 
     assertThat(count("select count(*) from t_stores where id=?", id)).isZero();
     assertThat(count("select count(*) from t_cascade_child where store_id=?", id)).isZero();
@@ -142,13 +143,32 @@ class StoreDeleteAuditIntegrationTest {
         .doesNotContain("改名後");
   }
 
+  // 照合はロックして読んだ行の版で行う。古い版は記録の数え上げにも削除にも進まない
+  @Test
+  void staleVersionFailsThePreconditionAndKeepsTheRows() {
+    long id = create();
+    stores.update(
+        ordinaryId,
+        only(id),
+        String.valueOf(id),
+        0L,
+        new StorePatch("改名後", StoreShortNames.next()));
+
+    assertThatThrownBy(() -> stores.delete(ordinaryId, only(id), String.valueOf(id), 0L))
+        .isInstanceOf(PreconditionFailedException.class);
+
+    assertThat(deleteAudits(id)).isZero();
+    assertThat(count("select count(*) from t_stores where id=?", id)).isEqualTo(1);
+    assertThat(count("select version from t_stores where id=?", id)).isEqualTo(1);
+  }
+
   @Test
   void foreignKeyRejectionLeavesNoDeleteAuditAndKeepsRows() {
     long id = create();
     jdbc.update("insert into t_services(store_id) values (?)", id);
     long audits = deleteAudits(id);
 
-    assertThatThrownBy(() -> stores.delete(ordinaryId, only(id), String.valueOf(id)))
+    assertThatThrownBy(() -> stores.delete(ordinaryId, only(id), String.valueOf(id), 0L))
         .isInstanceOf(ServiceException.class)
         .hasMessage("サービス設定が存在する店舗は削除できません");
 
@@ -163,7 +183,7 @@ class StoreDeleteAuditIntegrationTest {
     jdbc.execute(
         "alter table t_audit_events add constraint ck_store_delete_audit_test check(action <> 'STORE_DELETED') not valid");
     try {
-      assertThatThrownBy(() -> stores.delete(ordinaryId, only(id), String.valueOf(id)))
+      assertThatThrownBy(() -> stores.delete(ordinaryId, only(id), String.valueOf(id), 0L))
           .isInstanceOf(DataIntegrityViolationException.class);
     } finally {
       jdbc.execute("alter table t_audit_events drop constraint ck_store_delete_audit_test");
