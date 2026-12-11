@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * ロールの応答。permissions は権限コード（PermissionCode enum 名）の昇順で、権限行の id は API 面に出さない。system
- * は既定ロール（改名・削除不可、権限は編集可）。 version は楽観ロックの往復用（編集リクエストがそのまま返送し、不一致は 409）。
+ * は既定ロール（改名・削除不可、権限は編集可）。 version は更新・削除が If-Match で送る版。
  */
 public record RoleResponse(
     Long id, String name, boolean system, List<String> permissions, long version) {

@@ -69,6 +69,7 @@ const withMe = (permissions: PermissionCode[] | null) =>
             permissions,
             line_linked: false,
             email_verified: false,
+            version: 0,
           },
     isLoading: permissions === null,
     failure: null,

@@ -86,18 +86,18 @@ describe('従業員の権限編集ページ', () => {
     );
   });
 
-  it('保存は取得した version を往復し、成功したら一覧へ戻る', async () => {
+  it('保存は取得した版を If-Match へ渡し、成功したら一覧へ戻る', async () => {
     render(<StaffEditPage />);
     fireEvent.click(await screen.findByRole('checkbox', { name: '経理' }));
     fireEvent.click(screen.getByRole('button', { name: 'すべて選択' }));
     fireEvent.click(screen.getByRole('button', { name: '保存する' }));
 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/admin/staff'));
-    expect(mockedStaffApi.update).toHaveBeenCalledWith(42, {
-      role_ids: [10, 11],
-      store_ids: [1, 2],
-      version: 7,
-    });
+    expect(mockedStaffApi.update).toHaveBeenCalledWith(
+      42,
+      { role_ids: [10, 11], store_ids: [1, 2] },
+      7
+    );
     expect(mockedNotify.success).toHaveBeenCalledWith('権限を更新しました');
   });
 
@@ -120,15 +120,15 @@ describe('従業員の権限編集ページ', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存する' }));
 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/admin/staff'));
-    expect(mockedStaffApi.update).toHaveBeenLastCalledWith(42, {
-      role_ids: [10, 11],
-      store_ids: [],
-      version: 7,
-    });
+    expect(mockedStaffApi.update).toHaveBeenLastCalledWith(
+      42,
+      { role_ids: [10, 11], store_ids: [] },
+      7
+    );
   });
 
-  it('409 は入力を残して保存のボタンのそばに案内を出し、読み込むと最新の授権と version で描き直す', async () => {
-    mockedStaffApi.update.mockRejectedValueOnce({ response: { status: 409, data: {} } });
+  it('412 は入力を残して保存のボタンのそばに案内を出し、読み込むと最新の授権と版で描き直す', async () => {
+    mockedStaffApi.update.mockRejectedValueOnce({ response: { status: 412, data: {} } });
     render(<StaffEditPage />);
     fireEvent.click(await screen.findByRole('checkbox', { name: '経理' }));
     fireEvent.click(screen.getByRole('button', { name: '保存する' }));
@@ -152,10 +152,7 @@ describe('従業員の権限編集ページ', () => {
     expect(screen.getByRole('checkbox', { name: '経理' })).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: '保存する' }));
     await waitFor(() =>
-      expect(mockedStaffApi.update).toHaveBeenLastCalledWith(
-        42,
-        expect.objectContaining({ version: 9 })
-      )
+      expect(mockedStaffApi.update).toHaveBeenLastCalledWith(42, expect.anything(), 9)
     );
   });
 
@@ -177,7 +174,8 @@ describe('従業員の権限編集ページ', () => {
     await waitFor(() =>
       expect(mockedStaffApi.update).toHaveBeenCalledWith(
         42,
-        expect.objectContaining({ role_ids: [10] })
+        expect.objectContaining({ role_ids: [10] }),
+        7
       )
     );
   });

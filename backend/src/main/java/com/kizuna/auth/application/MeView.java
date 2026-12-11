@@ -9,4 +9,5 @@ public record MeView(
     String userType,
     List<String> permissions,
     boolean lineLinked,
-    boolean emailVerified) {}
+    boolean emailVerified,
+    long version) {}

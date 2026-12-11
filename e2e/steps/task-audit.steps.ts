@@ -4,6 +4,7 @@ import { APP_URL } from '../base-url';
 import {
   createPermissionRole,
   createServiceIdentity,
+  serviceIdentityVersion,
   createStaffFixture,
   authorizedStoreIds,
   loginUser,
@@ -83,7 +84,7 @@ When('処理を再送し主体の権限と対象範囲を検証する', async ({
   expect((await request.post('/api/task-executions', { headers: headers(operator), data: { ...body, period_end: '2026-10-08' } })).status()).toBe(409);
   expect((await request.post(`/api/task-executions/${execution.id}/retries`, { headers: { ...headers(operator), ...ifMatch(execution.version) }, data: { reason: '完了済みの再試行' } })).status()).toBe(409);
   expect((await request.post('/api/task-executions', { headers: headers(operator), data: { ...body, task_name: 'UNREGISTERED' } })).status()).toBe(400);
-  expect((await request.post(`/api/service-identities/${serviceId}/suspension`, { headers: headers(admin) })).status()).toBe(204);
+  expect((await request.post(`/api/service-identities/${serviceId}/suspension`, { headers: { ...headers(admin), ...ifMatch(await serviceIdentityVersion(request, admin, serviceId)) } })).status()).toBe(204);
   const replayAfterSuspension = await request.post('/api/task-executions', { headers: headers(operator), data: body });
   expect(replayAfterSuspension.status(), await replayAfterSuspension.text()).toBe(200);
   expect((await replayAfterSuspension.json()).execution.id).toBe(execution.id);
@@ -95,7 +96,7 @@ When('処理を再送し主体の権限と対象範囲を検証する', async ({
   expect(restrictedReplay.status()).toBe(200);
   expect((await restrictedReplay.json()).execution.id).toBe(execution.id);
   expect((await request.post('/api/task-executions', { headers: headers(operator), data: { ...body, logical_key: crypto.randomUUID() } })).status()).toBe(403);
-  expect((await request.post(`/api/service-identities/${serviceId}/resumption`, { headers: headers(admin) })).status()).toBe(204);
+  expect((await request.post(`/api/service-identities/${serviceId}/resumption`, { headers: { ...headers(admin), ...ifMatch(await serviceIdentityVersion(request, admin, serviceId)) } })).status()).toBe(204);
   for (const [id, replacement, callerRevoked] of [
     [serviceRoleId, ['AUDIT_VIEW'], false],
     [roleId, ['AUDIT_VIEW'], true],
@@ -103,7 +104,7 @@ When('処理を再送し主体の権限と対象範囲を検証する', async ({
     const current = await request.get(`/api/roles/${id}`, { headers: headers(admin) });
     expect(current.status()).toBe(200);
     const original = await current.json();
-    const changed = await request.put(`/api/roles/${id}`, { headers: headers(admin), data: { name: original.name, permissions: replacement, version: original.version } });
+    const changed = await request.put(`/api/roles/${id}`, { headers: { ...headers(admin), ...ifMatch(original.version) }, data: { name: original.name, permissions: replacement } });
     expect(changed.status(), await changed.text()).toBe(200);
     if (callerRevoked) {
       // 保持ロールの権限が変わると資格情報の版が進み、変更前のトークンは失効する。
@@ -116,7 +117,7 @@ When('処理を再送し主体の権限と対象範囲を検証する', async ({
       expect((await replayWithRevocation.json()).execution.id).toBe(execution.id);
       expect((await request.post('/api/task-executions', { headers: headers(operator), data: { ...body, logical_key: crypto.randomUUID() } })).status()).toBe(403);
     }
-    const restored = await request.put(`/api/roles/${id}`, { headers: headers(admin), data: { name: original.name, permissions: original.permissions, version: (await changed.json()).version } });
+    const restored = await request.put(`/api/roles/${id}`, { headers: { ...headers(admin), ...ifMatch((await changed.json()).version) }, data: { name: original.name, permissions: original.permissions } });
     expect(restored.status(), await restored.text()).toBe(200);
     if (callerRevoked) operator = await loginUser(request, email, password);
   }
@@ -168,7 +169,7 @@ Then('実行履歴と変更前後の監査を画面で確認できる', async ({
   await page.getByRole('button', { name: '実行確認を記録', exact: true }).click();
   await expect(page.getByText('実行に失敗しました', { exact: true })).toBeVisible();
   expect(lostExecutionId).toBeDefined();
-  expect((await request.post(`/api/service-identities/${serviceId}/suspension`, { headers: headers(admin) })).status()).toBe(204);
+  expect((await request.post(`/api/service-identities/${serviceId}/suspension`, { headers: { ...headers(admin), ...ifMatch(await serviceIdentityVersion(request, admin, serviceId)) } })).status()).toBe(204);
   const replayResponse = page.waitForResponse(response => response.url().endsWith('/api/task-executions') && response.request().method() === 'POST');
   await page.getByRole('button', { name: '実行確認を記録', exact: true }).click();
   const recovered = await replayResponse;

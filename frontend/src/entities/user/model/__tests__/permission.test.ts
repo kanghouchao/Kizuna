@@ -7,6 +7,7 @@ const me = (permissions?: MeResponse['permissions']): MeResponse => ({
   permissions,
   line_linked: false,
   email_verified: false,
+  version: 0,
 });
 
 describe('hasPermission', () => {

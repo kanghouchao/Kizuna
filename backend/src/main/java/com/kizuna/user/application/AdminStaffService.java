@@ -20,7 +20,6 @@ import com.kizuna.user.domain.SelfPasswordResetNotAllowedException;
 import com.kizuna.user.domain.SelfStopNotAllowedException;
 import com.kizuna.user.domain.SelfStoreRemovalNotAllowedException;
 import com.kizuna.user.domain.StaffOutOfDelegationScopeException;
-import com.kizuna.user.domain.StaleStaffUpdateException;
 import com.kizuna.user.domain.User;
 import com.kizuna.user.domain.UserRepository;
 import com.kizuna.user.domain.UserType;
@@ -141,7 +140,7 @@ public class AdminStaffService {
     return cb.or(any.toArray(new Predicate[0]));
   }
 
-  /** 1 件取得。編集中に競合（409）が起きたとき、一覧の現在ページに対象が居なくても最新の版を取り直せるようにするための経路。 */
+  /** 1 件取得。編集中に版の競合（412）が起きたとき、一覧の現在ページに対象が居なくても最新の版を取り直せるようにするための経路。 */
   @Transactional(readOnly = true)
   public StaffView get(Long id, long actorId) {
     Actor actor = actor(actorId);
@@ -211,14 +210,10 @@ public class AdminStaffService {
 
   /** 授権（ロール×店舗集合）だけを更新する。停止・再開は専用の操作で、この面は enabled を受け取らない。 */
   @Transactional
-  public StaffView update(Long id, StaffCommand.UpdateGrants command, long actorId) {
+  public StaffView update(Long id, long version, StaffCommand.UpdateGrants command, long actorId) {
     Actor actor = actor(actorId);
     User user = requireVisible(id, actor);
-    // 陳腐化した編集フォームの提出は JPA の @Version では捕まらない（再読込後の正当な更新に見える）
-    // ため、応答で往復させた version を明示比対して 409 で拒否する。
-    if (!user.getVersion().equals(command.version())) {
-      throw new StaleStaffUpdateException("他の担当者が更新しました。最新の内容を確認してください");
-    }
+    user.requireVersion(version);
     requireEditable(user, actor);
     Map<Long, Role> roles = requireRoles(command.roleIds());
     requireGrantable(roles.values(), actor);
@@ -250,19 +245,21 @@ public class AdminStaffService {
   }
 
   /**
-   * 停止する。既に停止済みでも 204 で受理し、失効イベントだけは必ず発行する — AFTER_COMMIT の Redis 書込みが失敗したとき、同じ要求の再送で失効を書き直せるようにする
-   * （差分語義だと再送では何も起きず、再開してから止め直す以外に復旧手段が無くなる）。
+   * 停止する。既に停止済みでも 204 で受理し、失効イベントだけは必ず発行する — AFTER_COMMIT の Redis
+   * 書込みが失敗したとき、版を読み直した再送で失効を書き直せるようにする
+   * （差分語義だと再送では何も起きず、再開してから止め直す以外に復旧手段が無くなる）。版は拒否より先に可視の行で、確定には直列化点越しの行で照合する。
    */
   @Transactional
-  public void suspend(Long id, long actorId) {
+  public void suspend(Long id, long version, long actorId) {
     Actor actor = actor(actorId);
     User visible = requireVisible(id, actor);
+    visible.requireVersion(version);
     // 自分自身を停止すると自らのセッションも即時失効し、以後の操作ができなくなる（サポート経路がない自己ロックアウト）ため拒否する。
     if (visible.getId() == actorId) {
       throw new SelfStopNotAllowedException("自分自身を停止することはできません");
     }
     requireEditable(visible, actor);
-    User target = roleManageHolderGuard.loadForSuspension(id);
+    User target = roleManageHolderGuard.loadForSuspension(id, version);
     boolean wasEnabled = target.getEnabled();
     credentialOperations.stop(target);
     if (wasEnabled) {
@@ -282,9 +279,10 @@ public class AdminStaffService {
 
   /** 再開する。既に有効でも 204 で受理する（冪等）。停止で増えた版は戻らないため、停止前のセッションは復活せず再ログインを要する。 */
   @Transactional
-  public void resume(Long id, long actorId) {
+  public void resume(Long id, long version, long actorId) {
     Actor actor = actor(actorId);
     User target = requireVisible(id, actor);
+    target.requireVersion(version);
     requireEditable(target, actor);
     if (!target.getEnabled()) {
       target.resume();

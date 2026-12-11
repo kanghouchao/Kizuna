@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.user.domain.LastRoleManageHolderException;
 import com.kizuna.user.domain.PermissionRepository;
 import com.kizuna.user.domain.RoleRepository;
@@ -26,6 +27,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class RoleManageHolderGuardTest {
@@ -93,12 +95,13 @@ class RoleManageHolderGuardTest {
             .roleIds(Set.of(10L))
             .build();
     target.setId(1L);
+    ReflectionTestUtils.setField(target, "version", 0L);
     when(repository.findByIdForUpdate(1L)).thenReturn(Optional.of(target));
     when(roleRepository.findIdsByPermissionCode("ROLE_MANAGE")).thenReturn(Set.of(10L));
     when(repository.lockEnabledRoleHolderIds(Set.of(10L))).thenReturn(List.of(1L, 2L));
     when(repository.findEnabledRoleHolderIds(Set.of(10L))).thenReturn(List.of(1L));
 
-    assertThatThrownBy(() -> guard.loadForSuspension(1L))
+    assertThatThrownBy(() -> guard.loadForSuspension(1L, 0L))
         .isInstanceOf(LastRoleManageHolderException.class);
 
     var order = inOrder(permissionRepository, roleRepository, repository);
@@ -179,7 +182,7 @@ class RoleManageHolderGuardTest {
     }
     when(repository.findByIdForUpdate(1L)).thenReturn(Optional.of(target));
 
-    assertThat(guard.loadForSuspension(1L)).isSameAs(target);
+    assertThat(guard.loadForSuspension(1L, 0L)).isSameAs(target);
 
     var order = inOrder(permissionRepository, repository);
     order.verify(permissionRepository).lockIdByCode("ROLE_MANAGE");
@@ -192,8 +195,21 @@ class RoleManageHolderGuardTest {
   }
 
   @Test
+  void suspension_comparesTheVersionOfTheLockedRowBeforeTheLastHolderRefusal() {
+    User target = target(Set.of(10L));
+    ReflectionTestUtils.setField(target, "version", 4L);
+    when(repository.findByIdForUpdate(1L)).thenReturn(Optional.of(target));
+
+    assertThatThrownBy(() -> guard.loadForSuspension(1L, 3L))
+        .isInstanceOf(PreconditionFailedException.class);
+
+    verifyNoInteractions(roleRepository);
+    verify(repository, never()).lockEnabledRoleHolderIds(any());
+  }
+
+  @Test
   void suspension_missingTargetKeepsTheAccountNotFoundMessage() {
-    assertThatThrownBy(() -> guard.loadForSuspension(404L))
+    assertThatThrownBy(() -> guard.loadForSuspension(404L, 0L))
         .isInstanceOf(NotFoundException.class)
         .hasMessage("アカウントが見つかりません: 404");
   }
@@ -205,7 +221,7 @@ class RoleManageHolderGuardTest {
     when(roleRepository.findIdsByPermissionCode("ROLE_MANAGE")).thenReturn(Set.of(10L));
     when(repository.findEnabledRoleHolderIds(Set.of(10L))).thenReturn(List.of(1L, 2L));
 
-    assertThat(guard.loadForSuspension(1L)).isSameAs(target);
+    assertThat(guard.loadForSuspension(1L, 0L)).isSameAs(target);
     assertThat(target.getEnabled()).isTrue();
   }
 
@@ -254,6 +270,7 @@ class RoleManageHolderGuardTest {
             .roleIds(roleIds)
             .build();
     target.setId(1L);
+    ReflectionTestUtils.setField(target, "version", 0L);
     return target;
   }
 }

@@ -55,6 +55,7 @@ beforeEach(() => {
       permissions: ['ADVERTISING_COST_VIEW', 'ADVERTISING_COST_MANAGE'],
       line_linked: false,
       email_verified: false,
+      version: 0,
     },
     isLoading: false,
     failure: null,

@@ -10,4 +10,6 @@ public interface RoleSummary {
   Boolean getSystemRole();
 
   long getPermissionCount();
+
+  Long getVersion();
 }

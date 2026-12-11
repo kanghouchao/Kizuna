@@ -3,22 +3,29 @@ package com.kizuna.user.api;
 import static com.kizuna.shared.web.JwtRequests.jwtUser;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
 import com.kizuna.shared.storescope.StoreScopeHolder;
 import com.kizuna.user.application.AdminStaffService;
 import com.kizuna.user.application.RoleViews;
+import com.kizuna.user.application.StaffCommand;
 import com.kizuna.user.application.StaffView;
 import com.kizuna.user.application.StoreScopeResolver;
 import com.kizuna.user.domain.PermissionCode;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -29,11 +36,12 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-/** 一覧の要求パラメータ配線の単体テスト（{@code ?sort=} 上書き時の副キー id 補完と、{@code ?storeId=} の受け渡し）。 */
 @WebMvcTest(StaffController.class)
 @Import({StaffControllerTest.MethodSecurityConfig.class, StoreScopeHolder.class})
 class StaffControllerTest {
@@ -128,12 +136,87 @@ class StaffControllerTest {
   }
 
   @Test
-  @DisplayName("停止の行使者はトークンの利用者 ID としてサービスへ渡ること")
-  void suspendPassesTokenUserIdAsActor() throws Exception {
+  @DisplayName("停止・再開は If-Match の版とトークンの利用者 ID をサービスへ渡すこと")
+  void suspendAndResumePassTheIfMatchVersionAndTokenUserId() throws Exception {
+    var accounts = jwtUser(42L, "PERM_STAFF_CREDENTIAL_MANAGE");
     mockMvc
-        .perform(post("/staff/7/suspension").with(jwtUser(42L, "PERM_STAFF_CREDENTIAL_MANAGE")))
+        .perform(post("/staff/7/suspension").header("If-Match", "\"3\"").with(accounts))
+        .andExpect(status().isNoContent());
+    mockMvc
+        .perform(post("/staff/7/resumption").header("If-Match", "\"4\"").with(accounts))
         .andExpect(status().isNoContent());
 
-    verify(adminStaffService).suspend(7L, 42L);
+    verify(adminStaffService).suspend(7L, 3L, 42L);
+    verify(adminStaffService).resume(7L, 4L, 42L);
+  }
+
+  @Test
+  @DisplayName("授権の更新は版を If-Match で受け、本文には持たないこと")
+  void updateTakesTheVersionFromIfMatch() throws Exception {
+    when(adminStaffService.update(eq(7L), eq(3L), any(), eq(42L)))
+        .thenReturn(
+            new StaffView(7L, "a@kizuna.test", "表示名", true, List.of(), Set.of(1L), 4L, true));
+
+    mockMvc
+        .perform(update(UPDATE_BODY).header("If-Match", "\"3\""))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.version").value(4));
+    verify(adminStaffService)
+        .update(7L, 3L, new StaffCommand.UpdateGrants(Set.of(2L), Set.of(1L)), 42L);
+
+    mockMvc
+        .perform(
+            update(
+                    """
+                    {"role_ids":[2],"store_ids":[1],"version":3}
+                    """)
+                .header("If-Match", "\"3\""))
+        .andExpect(status().isBadRequest());
+  }
+
+  @Test
+  @DisplayName("If-Match の無い更新・停止・再開は 428 でサービスに届かないこと")
+  void versionedWritesWithoutIfMatchArePreconditionRequired() throws Exception {
+    var accounts = jwtUser(42L, "PERM_STAFF_CREDENTIAL_MANAGE");
+    mockMvc.perform(update(UPDATE_BODY)).andExpect(status().isPreconditionRequired());
+    mockMvc
+        .perform(post("/staff/7/suspension").with(accounts))
+        .andExpect(status().isPreconditionRequired());
+    mockMvc
+        .perform(post("/staff/7/resumption").with(accounts))
+        .andExpect(status().isPreconditionRequired());
+    verifyNoInteractions(adminStaffService);
+  }
+
+  @Test
+  @DisplayName("古い版の更新・停止・再開は 412")
+  void staleVersionsArePreconditionFailed() throws Exception {
+    var stale = new PreconditionFailedException("古い版");
+    when(adminStaffService.update(anyLong(), anyLong(), any(), anyLong())).thenThrow(stale);
+    doThrow(stale).when(adminStaffService).suspend(anyLong(), anyLong(), anyLong());
+    doThrow(stale).when(adminStaffService).resume(anyLong(), anyLong(), anyLong());
+    var accounts = jwtUser(42L, "PERM_STAFF_CREDENTIAL_MANAGE");
+
+    mockMvc
+        .perform(update(UPDATE_BODY).header("If-Match", "\"2\""))
+        .andExpect(status().isPreconditionFailed());
+    mockMvc
+        .perform(post("/staff/7/suspension").header("If-Match", "\"2\"").with(accounts))
+        .andExpect(status().isPreconditionFailed());
+    mockMvc
+        .perform(post("/staff/7/resumption").header("If-Match", "\"2\"").with(accounts))
+        .andExpect(status().isPreconditionFailed());
+  }
+
+  private static final String UPDATE_BODY =
+      """
+      {"role_ids":[2],"store_ids":[1]}
+      """;
+
+  private static MockHttpServletRequestBuilder update(String body) {
+    return put("/staff/7")
+        .contentType(MediaType.APPLICATION_JSON)
+        .content(body)
+        .with(jwtUser(42L, "PERM_STAFF_MANAGE"));
   }
 }

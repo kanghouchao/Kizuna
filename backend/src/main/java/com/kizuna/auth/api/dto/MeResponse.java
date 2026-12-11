@@ -12,6 +12,8 @@ import java.util.List;
  * <p>{@code lineLinked} は LINE アカウントを連携済みか。LINE ユーザー ID 自体は本人にも返さない（連携の有無だけが 画面の分岐に必要な情報）。
  *
  * <p>{@code emailVerified} はログイン用メールアドレスの検証が済んでいるか（ADR 0040）。権限と本人種別を変えないので、変化しても資格情報の版は進めない。
+ *
+ * <p>{@code version} は本人行の版で、PUT /me が If-Match で送る。資格情報の版とは別物。
  */
 public record MeResponse(
     String email,
@@ -19,7 +21,8 @@ public record MeResponse(
     String userType,
     List<String> permissions,
     boolean lineLinked,
-    boolean emailVerified) {
+    boolean emailVerified,
+    long version) {
 
   public static MeResponse of(MeView me) {
     return new MeResponse(
@@ -28,6 +31,7 @@ public record MeResponse(
         me.userType(),
         me.permissions(),
         me.lineLinked(),
-        me.emailVerified());
+        me.emailVerified(),
+        me.version());
   }
 }

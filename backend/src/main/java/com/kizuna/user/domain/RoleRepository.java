@@ -38,9 +38,9 @@ public interface RoleRepository extends JpaRepository<Role, Long> {
    */
   @Query(
       "select r.id as id, r.name as name, r.systemRole as systemRole,"
-          + " count(pid) as permissionCount"
+          + " count(pid) as permissionCount, r.version as version"
           + " from com.kizuna.user.domain.Role r left join r.permissionIds pid"
-          + " group by r.id, r.name, r.systemRole order by r.name")
+          + " group by r.id, r.name, r.systemRole, r.version order by r.name")
   List<RoleSummary> findAllSummaries();
 
   /**

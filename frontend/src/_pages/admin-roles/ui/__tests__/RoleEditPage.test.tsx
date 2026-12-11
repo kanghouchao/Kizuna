@@ -62,18 +62,18 @@ describe('ロール編集ページ', () => {
     expect(await screen.findByRole('checkbox', { name: '受注の管理' })).toBeChecked();
   });
 
-  it('保存は取得した version を往復し、成功したら一覧へ戻る', async () => {
+  it('保存は取得した版を If-Match へ渡し、成功したら一覧へ戻る', async () => {
     render(<RoleEditPage />);
     await screen.findByRole('checkbox', { name: '受注の管理' });
 
     fireEvent.click(screen.getByRole('button', { name: '保存する' }));
 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/admin/roles'));
-    expect(mockedRoleApi.update).toHaveBeenCalledWith(5, {
-      name: '受付担当',
-      permissions: ['ORDER_MANAGE'],
-      version: 3,
-    });
+    expect(mockedRoleApi.update).toHaveBeenCalledWith(
+      5,
+      { name: '受付担当', permissions: ['ORDER_MANAGE'] },
+      3
+    );
   });
 
   it('見つからないロールは行き止まりを述べ、再試行を出さない', async () => {
@@ -111,7 +111,7 @@ describe('ロール編集ページ', () => {
   describe('版の競合', () => {
     const LOAD = '入力を破棄して最新の内容を読み込む';
     const conflict = async () => {
-      mockedRoleApi.update.mockRejectedValueOnce({ response: { status: 409 } });
+      mockedRoleApi.update.mockRejectedValueOnce({ response: { status: 412 } });
       render(<RoleEditPage />);
       fireEvent.change(await screen.findByLabelText('ロール名'), {
         target: { value: '自分の変更' },
@@ -120,7 +120,7 @@ describe('ロール編集ページ', () => {
       return screen.findByRole('alert');
     };
 
-    it('409 は入力を残して保存のボタンのそばに案内を出し、自動では取り直さない', async () => {
+    it('412 は入力を残して保存のボタンのそばに案内を出し、自動では取り直さない', async () => {
       const banner = await conflict();
 
       expect(banner).toHaveTextContent('他の操作で更新されたため、操作を止めています');
@@ -150,12 +150,10 @@ describe('ロール編集ページ', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: '保存する' }));
       await waitFor(() => expect(mockedRoleApi.update).toHaveBeenCalledTimes(2));
-      expect(mockedRoleApi.update.mock.calls[1][1]).toEqual(
-        expect.objectContaining({ version: 4 })
-      );
+      expect(mockedRoleApi.update.mock.calls[1][2]).toBe(4);
     });
 
-    // 欄を名指さない 409 は取り直しても版が変わらないことがある
+    // 取り直しの間に他の更新が無ければ版は変わらない
     it('取り直した版が同じでも、読み込みを押せば入力は置き換わる', async () => {
       const banner = await conflict();
       fireEvent.click(within(banner).getByRole('button', { name: LOAD }));
@@ -223,10 +221,10 @@ describe('ロール編集ページ', () => {
     fireEvent.change(input, { target: { value: '副店長' } });
     fireEvent.click(screen.getByRole('button', { name: '保存する' }));
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/admin/roles'));
-    expect(mockedRoleApi.update).toHaveBeenLastCalledWith(5, {
-      name: '副店長',
-      permissions: ['ORDER_MANAGE'],
-      version: 3,
-    });
+    expect(mockedRoleApi.update).toHaveBeenLastCalledWith(
+      5,
+      { name: '副店長', permissions: ['ORDER_MANAGE'] },
+      3
+    );
   });
 });

@@ -24,9 +24,15 @@ describe('auth api', () => {
     const res = await authApi.me();
     expect(res).toEqual({ ok: true, url: '/me' });
   });
-  it('updateMe PUTs /me', async () => {
-    const res = await authApi.updateMe({ display_name: 'A' });
+  it('updateMe は /me を PUT し、版を本文ではなく If-Match で送る', async () => {
+    const client = jest.requireMock('@/shared/api/client').default;
+    const res = await authApi.updateMe({ display_name: 'A' }, 6);
     expect(res).toEqual({ ok: true, url: '/me' });
+    expect(client.put).toHaveBeenLastCalledWith(
+      '/me',
+      { display_name: 'A' },
+      { headers: { 'If-Match': '"6"' } }
+    );
   });
   it('stores calls /stores/me', async () => {
     const res = await authApi.stores();

@@ -1,6 +1,7 @@
 package com.kizuna.user.domain;
 
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.BaseEntity;
 import jakarta.persistence.CollectionTable;
@@ -155,6 +156,11 @@ public class User extends BaseEntity {
   public void reassignStores(Set<Long> storeIds) {
     Set<Long> stores = storeIds == null ? Set.of() : storeIds;
     this.storeIds = new HashSet<>(stores);
+  }
+
+  public void requireVersion(long expected) {
+    if (!getVersion().equals(expected))
+      throw new PreconditionFailedException("アカウントが他の操作で更新されています。最新の状態を取得してやり直してください");
   }
 
   /** 停止する（enabled=false）。行は削除せず、過去の実行主体の記録を保持する。版も増やし、発行済みセッションを即時失効させる。 */

@@ -11,10 +11,12 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.shared.storescope.StoreScopeHolder;
@@ -30,7 +32,6 @@ import com.kizuna.user.domain.SelfPasswordResetNotAllowedException;
 import com.kizuna.user.domain.SelfStopNotAllowedException;
 import com.kizuna.user.domain.SelfStoreRemovalNotAllowedException;
 import com.kizuna.user.domain.StaffOutOfDelegationScopeException;
-import com.kizuna.user.domain.StaleStaffUpdateException;
 import com.kizuna.user.domain.User;
 import com.kizuna.user.domain.UserCredentialsChanged;
 import com.kizuna.user.domain.UserRepository;
@@ -214,7 +215,7 @@ class AdminStaffServiceTest {
   }
 
   private static StaffCommand.UpdateGrants updateCommand(Set<Long> roleIds, Set<Long> storeIds) {
-    return new StaffCommand.UpdateGrants(roleIds, storeIds, 0L);
+    return new StaffCommand.UpdateGrants(roleIds, storeIds);
   }
 
   @Test
@@ -411,7 +412,7 @@ class AdminStaffServiceTest {
     target(2L, Set.of(STAFF_ROLE), Set.of(2L));
 
     assertThatThrownBy(() -> service.get(2L, ACTOR)).isInstanceOf(NotFoundException.class);
-    assertThatThrownBy(() -> service.suspend(2L, ACTOR)).isInstanceOf(NotFoundException.class);
+    assertThatThrownBy(() -> service.suspend(2L, 0L, ACTOR)).isInstanceOf(NotFoundException.class);
     assertThatThrownBy(() -> service.resetPassword(2L, ACTOR))
         .isInstanceOf(NotFoundException.class);
   }
@@ -425,28 +426,27 @@ class AdminStaffServiceTest {
 
     for (long id : List.of(2L, 3L)) {
       assertThatThrownBy(
-              () -> service.update(id, updateCommand(Set.of(STAFF_ROLE), Set.of(1L)), ACTOR))
+              () -> service.update(id, 0L, updateCommand(Set.of(STAFF_ROLE), Set.of(1L)), ACTOR))
           .isInstanceOf(StaffOutOfDelegationScopeException.class);
-      assertThatThrownBy(() -> service.suspend(id, ACTOR))
+      assertThatThrownBy(() -> service.suspend(id, 0L, ACTOR))
           .isInstanceOf(StaffOutOfDelegationScopeException.class);
-      assertThatThrownBy(() -> service.resume(id, ACTOR))
+      assertThatThrownBy(() -> service.resume(id, 0L, ACTOR))
           .isInstanceOf(StaffOutOfDelegationScopeException.class);
     }
     verify(repository, never()).saveAndFlush(any());
   }
 
   @Test
-  @DisplayName("更新: 版の不一致は 409、通れば授権を書き換えて監査する")
+  @DisplayName("更新: 版の不一致は 412、通れば授権を書き換えて監査する")
   void updateChecksVersionAndReassigns() {
     manager(Set.of(1L, 2L));
     User target = target(2L, Set.of(STAFF_ROLE), Set.of(1L));
 
-    StaffCommand.UpdateGrants stale =
-        new StaffCommand.UpdateGrants(Set.of(STAFF_ROLE), Set.of(1L), 5L);
-    assertThatThrownBy(() -> service.update(2L, stale, ACTOR))
-        .isInstanceOf(StaleStaffUpdateException.class);
+    assertThatThrownBy(
+            () -> service.update(2L, 5L, updateCommand(Set.of(STAFF_ROLE), Set.of(1L)), ACTOR))
+        .isInstanceOf(PreconditionFailedException.class);
 
-    service.update(2L, updateCommand(Set.of(MANAGER_ROLE), Set.of(1L, 2L)), ACTOR);
+    service.update(2L, 0L, updateCommand(Set.of(MANAGER_ROLE), Set.of(1L, 2L)), ACTOR);
 
     assertThat(target.getRoleIds()).containsExactly(MANAGER_ROLE);
     assertThat(target.getStoreIds()).containsExactlyInAnyOrder(1L, 2L);
@@ -466,12 +466,33 @@ class AdminStaffServiceTest {
   }
 
   @Test
+  @DisplayName("更新・停止・再開: 古い版は委譲の境界や自己停止の拒否より先に 412")
+  void aStaleVersionIsAPreconditionFailureBeforeTheRefusals() {
+    User me = manager(Set.of(1L));
+    ReflectionTestUtils.setField(me, "version", 3L);
+    User beyond = target(2L, Set.of(ADMIN_ROLE), Set.of(1L));
+    ReflectionTestUtils.setField(beyond, "version", 3L);
+
+    assertThatThrownBy(
+            () -> service.update(2L, 2L, updateCommand(Set.of(STAFF_ROLE), Set.of(1L)), ACTOR))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(() -> service.suspend(2L, 2L, ACTOR))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(() -> service.resume(2L, 2L, ACTOR))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(() -> service.suspend(ACTOR, 2L, ACTOR))
+        .isInstanceOf(PreconditionFailedException.class);
+    verify(repository, never()).saveAndFlush(any());
+    verifyNoInteractions(roleManageHolderGuard);
+  }
+
+  @Test
   @DisplayName("更新: ロールの除去は ROLE_MANAGE 保持者をゼロにしない守衛を通す")
   void updateRunsRoleManageHolderGuardWhenRemovingRoles() {
     actor(Set.of(ADMIN_ROLE), Set.of(1L, 2L));
     User target = target(2L, Set.of(ADMIN_ROLE), Set.of());
 
-    service.update(2L, updateCommand(Set.of(MANAGER_ROLE), Set.of()), ACTOR);
+    service.update(2L, 0L, updateCommand(Set.of(MANAGER_ROLE), Set.of()), ACTOR);
 
     var order = inOrder(roleRepository, roleManageHolderGuard, repository);
     order.verify(roleRepository).lockIdsForGrant(Set.of(MANAGER_ROLE));
@@ -487,13 +508,13 @@ class AdminStaffServiceTest {
 
     for (Set<Long> narrowed : List.of(Set.of(1L), Set.<Long>of())) {
       assertThatThrownBy(
-              () -> service.update(1L, updateCommand(Set.of(ADMIN_ROLE), narrowed), ACTOR))
+              () -> service.update(1L, 0L, updateCommand(Set.of(ADMIN_ROLE), narrowed), ACTOR))
           .isInstanceOf(SelfStoreRemovalNotAllowedException.class);
     }
     assertThat(me.getStoreIds()).containsExactlyInAnyOrder(1L, 2L);
     verify(repository, never()).saveAndFlush(any());
 
-    service.update(1L, updateCommand(Set.of(ADMIN_ROLE), Set.of(1L, 2L)), ACTOR);
+    service.update(1L, 0L, updateCommand(Set.of(ADMIN_ROLE), Set.of(1L, 2L)), ACTOR);
     verify(repository).saveAndFlush(me);
   }
 
@@ -502,13 +523,13 @@ class AdminStaffServiceTest {
   void suspendRefusesSelfAndStopsOthers() {
     User me = actor(Set.of(ADMIN_ROLE), Set.of(1L, 2L));
     when(repository.findById(1L)).thenReturn(Optional.of(me));
-    assertThatThrownBy(() -> service.suspend(1L, ACTOR))
+    assertThatThrownBy(() -> service.suspend(1L, 0L, ACTOR))
         .isInstanceOf(SelfStopNotAllowedException.class);
 
     User target = target(2L, Set.of(STAFF_ROLE), Set.of(1L));
-    when(roleManageHolderGuard.loadForSuspension(2L)).thenReturn(target);
+    when(roleManageHolderGuard.loadForSuspension(2L, 0L)).thenReturn(target);
 
-    service.suspend(2L, ACTOR);
+    service.suspend(2L, 0L, ACTOR);
 
     verify(credentialOperations).stop(target);
     verify(businessAudit)
@@ -531,8 +552,8 @@ class AdminStaffServiceTest {
     User target = target(2L, Set.of(STAFF_ROLE), Set.of(1L));
     target.stop();
 
-    service.resume(2L, ACTOR);
-    service.resume(2L, ACTOR);
+    service.resume(2L, 0L, ACTOR);
+    service.resume(2L, 0L, ACTOR);
 
     assertThat(target.getEnabled()).isTrue();
     verify(repository).saveAndFlush(target);
