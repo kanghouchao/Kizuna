@@ -176,7 +176,7 @@ public class BenefitRule extends BaseEntity {
         this.type, definition.points(), definition.referrerPoints(), definition.referredPoints());
     validateRepeatPolicy(this.type, definition.repeatPolicy());
 
-    this.name = definition.name().trim();
+    this.name = definition.name().strip();
     this.storeScopeType = definition.storeScopeType();
     this.storeIds = new HashSet<>(stores);
     this.effectiveFrom = definition.effectiveFrom();
