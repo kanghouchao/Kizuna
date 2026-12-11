@@ -283,6 +283,19 @@ class BenefitRuleTest {
   }
 
   @Test
+  @DisplayName("規則名は前後の空白を全角も含めて落として持つこと")
+  void nameIsKeptWithoutSurroundingWhitespace() {
+    BenefitRule rule =
+        BenefitRule.define(BenefitRuleType.VISIT, definition().name("　来店特典 ").points(100).build());
+
+    assertThat(rule.getName()).isEqualTo("来店特典");
+
+    rule.redefine(definition().name(" 来店特典　").points(100).build());
+
+    assertThat(rule.getName()).isEqualTo("来店特典");
+  }
+
+  @Test
   @DisplayName("再定義は種別を動かさずに残りの五要素を置き換えること")
   void redefineReplacesEverythingButType() {
     BenefitRule rule = BenefitRule.define(BenefitRuleType.VISIT, definition().points(100).build());
