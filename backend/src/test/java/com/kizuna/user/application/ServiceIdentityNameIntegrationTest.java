@@ -82,7 +82,8 @@ class ServiceIdentityNameIntegrationTest {
     String name = "空白-" + UUID.randomUUID();
     identities.create(1L, create(name));
 
-    Throwable padded = catchThrowable(() -> identities.create(1L, create("\u3000" + name + " ")));
+    Throwable padded =
+        catchThrowable(() -> identities.create(1L, create("\u3000" + name + " \u00A0")));
 
     assertDuplicateDisplayName(padded);
     assertThat(count(name)).isOne();

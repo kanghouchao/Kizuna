@@ -36,7 +36,7 @@ public class BenefitRuleService {
   private final BusinessAudit businessAudit;
 
   /**
-   * 保存時の整合性違反の写像。集合表の行は commit まで flush されないので、{@code save} だけでは店舗の FK 違反が全域ハンドラの兜底へ落ちて 500
+   * 保存時の整合性違反の写像。集合表の行は commit まで flush されないので、{@code save} だけでは店舗の FK 違反が全域ハンドラの既定の分類へ落ちて 500
    * になる。名前の重複は逐次の再送でも並行する競合でも一意索引が判定し、name 欄の重複へ写す。
    */
   private static final Map<DbConstraint, Supplier<RuntimeException>> SAVE_VIOLATIONS =

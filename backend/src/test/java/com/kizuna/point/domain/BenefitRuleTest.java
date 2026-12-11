@@ -283,14 +283,26 @@ class BenefitRuleTest {
   }
 
   @Test
-  @DisplayName("規則名は前後の空白を全角も含めて落として持つこと")
+  @DisplayName("ノーブレークスペースだけの規則名は拒まれること")
+  void nameOfOnlyNoBreakSpacesIsRejected() {
+    assertThatThrownBy(
+            () ->
+                BenefitRule.define(
+                    BenefitRuleType.VISIT, definition().name("\u00A0\u3000").points(100).build()))
+        .isInstanceOf(InvalidBenefitRuleException.class)
+        .hasMessageContaining("規則名");
+  }
+
+  @Test
+  @DisplayName("規則名は前後の空白を全角もノーブレークスペースも含めて落として持つこと")
   void nameIsKeptWithoutSurroundingWhitespace() {
     BenefitRule rule =
-        BenefitRule.define(BenefitRuleType.VISIT, definition().name("　来店特典 ").points(100).build());
+        BenefitRule.define(
+            BenefitRuleType.VISIT, definition().name("\u3000来店特典\u00A0").points(100).build());
 
     assertThat(rule.getName()).isEqualTo("来店特典");
 
-    rule.redefine(definition().name(" 来店特典　").points(100).build());
+    rule.redefine(definition().name("\u00A0 来店特典\u3000").points(100).build());
 
     assertThat(rule.getName()).isEqualTo("来店特典");
   }

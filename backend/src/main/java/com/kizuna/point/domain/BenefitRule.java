@@ -3,6 +3,7 @@ package com.kizuna.point.domain;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.BaseEntity;
+import com.kizuna.shared.validation.NameValues;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
@@ -176,7 +177,7 @@ public class BenefitRule extends BaseEntity {
         this.type, definition.points(), definition.referrerPoints(), definition.referredPoints());
     validateRepeatPolicy(this.type, definition.repeatPolicy());
 
-    this.name = definition.name().strip();
+    this.name = NameValues.trimmed(definition.name());
     this.storeScopeType = definition.storeScopeType();
     this.storeIds = new HashSet<>(stores);
     this.effectiveFrom = definition.effectiveFrom();
@@ -189,7 +190,7 @@ public class BenefitRule extends BaseEntity {
   }
 
   private static void validateName(String name) {
-    if (name == null || name.isBlank()) {
+    if (name == null || NameValues.trimmed(name).isEmpty()) {
       throw new InvalidBenefitRuleException("規則名は必須です");
     }
   }
