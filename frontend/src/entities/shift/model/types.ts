@@ -14,6 +14,8 @@ export interface ShiftResponse {
   published?: boolean;
   created_at?: string;
   updated_at?: string;
+  // 更新・公開切替・削除は If-Match でこの版を送る
+  version?: number;
 }
 
 // シフト作成リクエスト（status 省略時はサーバ側で TENTATIVE、published 省略時は公開可）
@@ -122,6 +124,8 @@ export interface StoreShiftRequestItem {
   current_start_time?: string;
   current_end_time?: string;
   approvable?: boolean;
+  // 承認・却下は If-Match でこの版を送る
+  version?: number;
 }
 
 // 会員の指名候補となる確定シフトのキャスト1件（GET /shifts/casts）。
@@ -148,6 +152,8 @@ export interface AttendanceResponse {
   waiting_place?: string;
   created_at?: string;
   updated_at?: string;
+  // 訂正・取消は If-Match でこの版を送る
+  version?: number;
 }
 
 // 実績の記録リクエスト。帰属営業日は載せない — シフトからの継承か実開始時刻からの判定でサーバが決める。

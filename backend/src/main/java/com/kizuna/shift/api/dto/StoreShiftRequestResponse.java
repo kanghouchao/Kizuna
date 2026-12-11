@@ -36,4 +36,6 @@ public class StoreShiftRequestResponse {
    * null。
    */
   private Boolean approvable;
+
+  private Long version;
 }

@@ -1,15 +1,37 @@
 package com.kizuna.shift.domain;
 
 import com.kizuna.shared.persistence.StoreScopedRepository;
+import jakarta.persistence.LockModeType;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface AttendanceRepository extends StoreScopedRepository<Attendance> {
+
+  interface ShiftLink {
+    String getShiftId();
+  }
+
+  /**
+   * 実績より先に押さえるシフトを、実績をロックせず実体も読み込まずに引く。押さえる順序はシフト → 実績（ADR 0016）。 shift_id が
+   * null（飛び込み）でも行があれば値を返すので、行の有無と取り違えない。
+   */
+  @Query(
+      "select a.shiftId as shiftId from com.kizuna.shift.domain.Attendance a"
+          + " where a.id = :id and a.storeId = :storeId")
+  Optional<ShiftLink> findShiftLink(@Param("id") String id, @Param("storeId") Long storeId);
+
+  /** 訂正・取消が版を照合して書く実績行を押さえて引く。その取引での実績の最初の読み込みでなければならない。 */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query(
+      "select a from com.kizuna.shift.domain.Attendance a where a.id = :id and a.storeId = :storeId")
+  Optional<Attendance> findByIdAndStoreIdForUpdate(
+      @Param("id") String id, @Param("storeId") Long storeId);
 
   /**
    * 指定営業日の未取消の実績。取消行は導出・照会から外す（ADR 0014）ため、この口からは見えない。

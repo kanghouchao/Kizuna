@@ -1,5 +1,6 @@
 package com.kizuna.shift.domain;
 
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -59,6 +60,11 @@ public class Shift extends StoreScopedEntity {
   /** この行を最後に書き換えた操作の実行者（User id）。作成のみの行では null。 */
   @Column(name = "updated_by")
   private Long updatedBy;
+
+  public void requireVersion(long expected) {
+    if (getVersion() == null || getVersion() != expected)
+      throw new PreconditionFailedException("シフトが他の操作で更新されています。最新の状態を取得してやり直してください");
+  }
 
   /** 部分更新コマンドを適用する。null のフィールドは変更しない。 */
   public void apply(ShiftPatch patch) {

@@ -40,6 +40,7 @@ const REQUEST = {
   end_time: '23:00:00',
   note: 'よろしくお願いします',
   status: 'PENDING' as const,
+  version: 1,
 };
 
 const CHANGE_REQUEST = {
@@ -55,6 +56,7 @@ const CHANGE_REQUEST = {
   current_start_time: '18:00:00',
   current_end_time: '23:00:00',
   approvable: true,
+  version: 2,
 };
 
 describe('ShiftRequestInbox', () => {
@@ -151,7 +153,7 @@ describe('ShiftRequestInbox', () => {
     fireEvent.click(screen.getByRole('button', { name: '承認してシフト更新' }));
 
     // 変更申請の承認で公開可否を指定すると後端が撥ねる（既存シフトの設定は承認では動かない）
-    await waitFor(() => expect(mockedApprove).toHaveBeenCalledWith('sr2', undefined));
+    await waitFor(() => expect(mockedApprove).toHaveBeenCalledWith('sr2', 2, undefined));
     await waitFor(() => expect(onApproved).toHaveBeenCalledTimes(1));
   });
 
@@ -166,7 +168,7 @@ describe('ShiftRequestInbox', () => {
     fireEvent.click(screen.getByRole('button', { name: '承認' }));
 
     // 素の承認は公開可否を指定しない — 既定の公開可で生まれる
-    await waitFor(() => expect(mockedApprove).toHaveBeenCalledWith('sr1', undefined));
+    await waitFor(() => expect(mockedApprove).toHaveBeenCalledWith('sr1', 1, undefined));
     await waitFor(() => expect(mockedList).toHaveBeenCalledTimes(2));
     expect(onApproved).toHaveBeenCalledTimes(1);
   });
@@ -207,7 +209,7 @@ describe('ShiftRequestInbox', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '非公開で承認' }));
 
-    await waitFor(() => expect(mockedApprove).toHaveBeenCalledWith('sr1', false));
+    await waitFor(() => expect(mockedApprove).toHaveBeenCalledWith('sr1', 1, false));
     await waitFor(() => expect(onApproved).toHaveBeenCalledTimes(1));
   });
 
@@ -219,6 +221,7 @@ describe('ShiftRequestInbox', () => {
     expect(screen.queryByRole('button', { name: '非公開で承認' })).not.toBeInTheDocument();
   });
 
+  // 版を送る書き込みは details の無い 409 も競合として扱い、警告で出して一覧を取り直す
   it('同じ枠が既に埋まっていて承認できない（409）ときは、応答の文言をそのまま出すこと', async () => {
     const message = '同じキャストの同じ日時のシフトが既に登録されているため承認できません';
     mockedList.mockResolvedValue([REQUEST]);
@@ -230,9 +233,9 @@ describe('ShiftRequestInbox', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '承認' }));
 
-    await waitFor(() => expect(notify.error).toHaveBeenCalledWith(message));
+    await waitFor(() => expect(notify.warning).toHaveBeenCalledWith(message));
     expect(onApproved).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: '承認' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '承認' })).toBeInTheDocument();
   });
 
   it('辞退すると一覧のみ再取得し、シフト再取得は呼ばないこと', async () => {
@@ -245,8 +248,48 @@ describe('ShiftRequestInbox', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '辞退' }));
 
-    await waitFor(() => expect(mockedDecline).toHaveBeenCalledWith('sr1'));
+    await waitFor(() => expect(mockedDecline).toHaveBeenCalledWith('sr1', 1));
     await waitFor(() => expect(mockedList).toHaveBeenCalledTimes(2));
     expect(onApproved).not.toHaveBeenCalled();
+  });
+
+  it('版が古い（412）ときは警告を出して一覧を取り直し、取り直した版で承認できること', async () => {
+    const STALE = '出勤希望が他の操作で更新されています。最新の状態を取得してやり直してください';
+    mockedList.mockResolvedValueOnce([REQUEST]).mockResolvedValue([{ ...REQUEST, version: 2 }]);
+    mockedApprove
+      .mockRejectedValueOnce({ response: { status: 412, data: { error: STALE } } })
+      .mockResolvedValueOnce({ ...REQUEST, status: 'APPROVED', version: 3 });
+    const onApproved = jest.fn();
+
+    render(<ShiftRequestInbox casts={CASTS} onApproved={onApproved} />);
+    await screen.findByText('キャストA');
+
+    fireEvent.click(screen.getByRole('button', { name: '承認' }));
+
+    await waitFor(() => expect(notify.warning).toHaveBeenCalledWith(STALE));
+    await waitFor(() => expect(mockedList).toHaveBeenCalledTimes(2));
+    expect(onApproved).not.toHaveBeenCalled();
+
+    const approve = await screen.findByRole('button', { name: '承認' });
+    await waitFor(() => expect(approve).toBeEnabled());
+    fireEvent.click(approve);
+
+    await waitFor(() => expect(mockedApprove).toHaveBeenLastCalledWith('sr1', 2, undefined));
+    await waitFor(() => expect(onApproved).toHaveBeenCalledTimes(1));
+  });
+
+  it('却下の 412 も警告を出して一覧を取り直すこと', async () => {
+    const STALE = '出勤希望が他の操作で更新されています。最新の状態を取得してやり直してください';
+    mockedList.mockResolvedValue([REQUEST]);
+    mockedDecline.mockRejectedValueOnce({ response: { status: 412, data: { error: STALE } } });
+
+    render(<ShiftRequestInbox casts={CASTS} onApproved={jest.fn()} />);
+    await screen.findByText('キャストA');
+
+    fireEvent.click(screen.getByRole('button', { name: '辞退' }));
+
+    await waitFor(() => expect(notify.warning).toHaveBeenCalledWith(STALE));
+    await waitFor(() => expect(mockedList).toHaveBeenCalledTimes(2));
+    expect(notify.error).not.toHaveBeenCalled();
   });
 });

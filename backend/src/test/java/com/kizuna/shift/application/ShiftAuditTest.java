@@ -49,6 +49,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class ShiftAuditTest {
   private final ShiftRepository shifts = mock(ShiftRepository.class);
@@ -100,6 +101,7 @@ class ShiftAuditTest {
             call -> {
               row = call.getArgument(0);
               row.setId("shift");
+              stampVersion(row);
               return row;
             });
     when(shifts.findByIdAndStoreIdForUpdate("shift", 1L))
@@ -116,11 +118,31 @@ class ShiftAuditTest {
             call -> {
               ShiftRequest r = call.getArgument(0);
               if (r.getId() == null) r.setId("request-" + requestRows.size());
+              stampVersion(r);
               requestRows.put(r.getId(), r);
               return r;
             });
     when(requests.findByIdAndStoreId(anyString(), eq(1L)))
         .thenAnswer(call -> Optional.ofNullable(requestRows.get(call.getArgument(0))));
+    when(requests.findByIdAndStoreIdForUpdate(anyString(), eq(1L)))
+        .thenAnswer(call -> Optional.ofNullable(requestRows.get(call.getArgument(0))));
+    when(requests.findLockTargets(anyString(), eq(1L)))
+        .thenAnswer(
+            call ->
+                Optional.ofNullable(requestRows.get(call.getArgument(0)))
+                    .map(
+                        r ->
+                            new ShiftRequestRepository.LockTargets() {
+                              @Override
+                              public String getCastId() {
+                                return r.getCastId();
+                              }
+
+                              @Override
+                              public String getShiftId() {
+                                return r.getShiftId();
+                              }
+                            }));
     ownRequests =
         new CastShiftRequestService(
             enrollments, requests, shifts, attendances, dates, stores, audit);
@@ -150,10 +172,16 @@ class ShiftAuditTest {
             call -> {
               attendance = call.getArgument(0);
               attendance.setId("attendance");
+              stampVersion(attendance);
               return attendance;
             });
-    when(attendances.findByIdAndStoreId("attendance", 1L))
+    when(attendances.findByIdAndStoreIdForUpdate("attendance", 1L))
         .thenAnswer(call -> Optional.ofNullable(attendance));
+    when(attendances.findShiftLink("attendance", 1L))
+        .thenAnswer(
+            call ->
+                Optional.ofNullable(attendance)
+                    .map(a -> (AttendanceRepository.ShiftLink) a::getShiftId));
     var castService = mock(CastService.class);
     when(castService.existsInStoreForUpdate(1L, "cast")).thenReturn(true);
     actuals =
@@ -168,6 +196,12 @@ class ShiftAuditTest {
             dates,
             audit,
             requests);
+  }
+
+  /** 版はモックの保存では進まないので、初めて保存された行に 0 を置く。 */
+  private static void stampVersion(Object entity) {
+    if (ReflectionTestUtils.getField(entity, "version") == null)
+      ReflectionTestUtils.setField(entity, "version", 0L);
   }
 
   private ShiftCreateRequest createRequest() {
@@ -201,11 +235,11 @@ class ShiftAuditTest {
     events.clear();
     var patch = new ShiftUpdateRequest();
     patch.setStartTime(LocalTime.of(11, 0));
-    service.update(1L, "shift", patch.command(), 9L);
-    service.update(1L, "shift", patch.command(), 9L);
-    service.changePublication(1L, "shift", false, 9L);
-    service.changePublication(1L, "shift", false, 9L);
-    service.delete(1L, "shift", 9L);
+    service.update(1L, "shift", 0L, patch.command(), 9L);
+    service.update(1L, "shift", 0L, patch.command(), 9L);
+    service.changePublication(1L, "shift", 0L, false, 9L);
+    service.changePublication(1L, "shift", 0L, false, 9L);
+    service.delete(1L, "shift", 0L, 9L);
     assertThat(events)
         .extracting(AuditEvent::getAction)
         .containsExactly("SHIFT_UPDATED", "SHIFT_PUBLICATION_CHANGED", "SHIFT_DELETED");
@@ -226,7 +260,7 @@ class ShiftAuditTest {
     request.setEndTime(LocalTime.of(18, 0));
     request.setNote("秘密希望");
     var submitted = ownRequests.submit(9L, request.command());
-    decisions.approve(1L, submitted.getId(), false, 9L);
+    decisions.approve(1L, submitted.getId(), 0L, false, 9L);
     var change = new ShiftChangeRequestCreateRequest();
     change.setShiftId("shift");
     change.setWorkDate(request.getWorkDate());
@@ -234,9 +268,9 @@ class ShiftAuditTest {
     change.setEndTime(request.getEndTime());
     change.setNote("秘密変更");
     var revised = ownRequests.submitChange(9L, change.command());
-    decisions.approve(1L, revised.getId(), null, 9L);
+    decisions.approve(1L, revised.getId(), 0L, null, 9L);
     var declined = ownRequests.submit(9L, request.command());
-    decisions.decline(1L, declined.getId(), 9L);
+    decisions.decline(1L, declined.getId(), 0L, 9L);
     assertThat(events)
         .extracting(AuditEvent::getAction)
         .containsExactly(
@@ -269,12 +303,12 @@ class ShiftAuditTest {
     correction.setBusinessDate(LocalDate.of(2030, 1, 2));
     correction.setActualStartAt(request.getActualStartAt());
     correction.setWaitingPlace("新しい秘密待機場所");
-    actuals.correct(1L, "attendance", correction.command(), 9L);
-    actuals.correct(1L, "attendance", correction.command(), 9L);
+    actuals.correct(1L, "attendance", 0L, correction.command(), 9L);
+    actuals.correct(1L, "attendance", 0L, correction.command(), 9L);
     var cancellation = new AttendanceCancellationRequest();
     cancellation.setReason("秘密取消理由");
-    actuals.cancel(1L, "attendance", cancellation.getReason(), 9L);
-    assertThatThrownBy(() -> actuals.cancel(1L, "attendance", cancellation.getReason(), 9L))
+    actuals.cancel(1L, "attendance", 0L, cancellation.getReason(), 9L);
+    assertThatThrownBy(() -> actuals.cancel(1L, "attendance", 0L, cancellation.getReason(), 9L))
         .isInstanceOf(RuntimeException.class);
     assertThat(events)
         .extracting(AuditEvent::getAction)
@@ -303,9 +337,9 @@ class ShiftAuditTest {
     request.setStartTime(LocalTime.of(10, 0));
     request.setEndTime(LocalTime.of(18, 0));
     var submitted = ownRequests.submit(9L, request.command());
-    decisions.approve(1L, submitted.getId(), false, 9L);
+    decisions.approve(1L, submitted.getId(), 0L, false, 9L);
     events.clear();
-    service.delete(1L, "shift", 9L);
+    service.delete(1L, "shift", 0L, 9L);
     assertThat(events)
         .extracting(AuditEvent::getAction)
         .containsExactly("SHIFT_REQUEST_UNLINKED", "SHIFT_DELETED");

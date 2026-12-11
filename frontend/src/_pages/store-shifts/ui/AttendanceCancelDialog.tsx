@@ -3,7 +3,8 @@
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { AttendanceResponse, attendanceApi } from '@/entities/shift';
-import { useWrite } from '@/shared/lib';
+import { getApiErrorMessage, type useVersionedWrite } from '@/shared/lib';
+import { notify } from '@/shared/notify';
 import { ShiftDialogShell } from './ShiftDialogShell';
 import {
   Button,
@@ -19,7 +20,12 @@ import {
 interface AttendanceCancelDialogProps {
   open: boolean;
   onClose: () => void;
+  /** 取消の対象（開いた時点の写し）。 */
   attendance: AttendanceResponse | null;
+  /** 送る版。一覧の今の行から引く。行が一覧に無ければ undefined */
+  version: number | undefined;
+  /** 実績の版を送る書き込み。訂正と共有し、競合を一つで受け持つ */
+  writer: Pick<ReturnType<typeof useVersionedWrite>, 'busy' | 'conflict' | 'write' | 'reload'>;
   /** 取消の成功後に呼ばれる（実績・欠勤の再取得用）。 */
   onCancelled: () => void;
 }
@@ -36,26 +42,43 @@ export function AttendanceCancelDialog({
   open,
   onClose,
   attendance,
+  version,
+  writer,
   onCancelled,
 }: AttendanceCancelDialogProps) {
   const form = useForm<CancelFormValues>({ defaultValues: { reason: '' } });
   const { handleSubmit, reset, control } = form;
-  const { busy, write } = useWrite();
+  const busy = writer.busy;
+  const gone = attendance !== null && version === undefined;
 
   useEffect(() => {
     if (open) reset({ reason: '' });
   }, [open, reset]);
 
-  const submit = (values: CancelFormValues) => {
-    if (attendance === null) return;
-    return write(() => attendanceApi.cancel(attendance.id, values.reason), {
-      success: '当日実績を取り消しました',
-      failure: '当日実績の取消に失敗しました',
-      onSuccess: () => {
-        onCancelled();
-        onClose();
-      },
-    });
+  // 理由の入力はダイアログにあり、取り直すのは背後の一覧なので、競合ではすぐ取り直し、入力は残して送り直させる
+  const submit = async (values: CancelFormValues) => {
+    if (attendance === null || version === undefined) return;
+    const outcome = await writer.write(
+      () => attendanceApi.cancel(attendance.id, values.reason, version),
+      {
+        success: '当日実績を取り消しました',
+        failure: (error, kind) => {
+          if (kind === 'conflict')
+            notify.warning(
+              getApiErrorMessage(
+                error,
+                '他の操作で更新されたため取り消せませんでした。最新の内容を確認してください'
+              )
+            );
+          else notify.error(getApiErrorMessage(error, '当日実績の取消に失敗しました'));
+        },
+        onSuccess: () => {
+          onCancelled();
+          onClose();
+        },
+      }
+    );
+    if (outcome === 'conflict') await writer.reload();
   };
 
   return (
@@ -70,12 +93,17 @@ export function AttendanceCancelDialog({
             <Button type="button" variant="outline" onClick={onClose}>
               キャンセル
             </Button>
-            <Button type="submit" variant="destructive" disabled={busy}>
+            <Button type="submit" variant="destructive" disabled={busy || writer.conflict || gone}>
               {busy ? '取消中...' : '取り消す'}
             </Button>
           </>
         }
       >
+        {gone && (
+          <p role="alert" className="text-sm text-destructive-strong">
+            この実績は一覧に見つかりません。取り消されたか、別の営業日へ訂正された可能性があります。
+          </p>
+        )}
         <p className="text-sm text-muted-foreground">
           記録そのものは残り、集計と欠勤の導出から外れます。取り消したあとは記録し直せます。
         </p>

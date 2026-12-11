@@ -37,4 +37,5 @@ public class ShiftResponse {
 
   private OffsetDateTime createdAt;
   private OffsetDateTime updatedAt;
+  private Long version;
 }

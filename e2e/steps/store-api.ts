@@ -594,14 +594,37 @@ export async function createShift(
   return body.id as string;
 }
 
+/**
+ * シフトの今の版。詳細は版を載せないので、詳細で勤務日を引き、その日の一覧の行から読む。
+ * 書き込みの補助はこれで最新の版を送る — 古い版の 412 を確かめる手順は版を自分で持つ。
+ */
+export async function shiftVersion(
+  request: APIRequestContext,
+  token: string,
+  id: string,
+): Promise<number> {
+  const headers = { ...STORE_HEADERS, Authorization: `Bearer ${token}` };
+  const detail = await request.get(`/api/shifts/${id}`, { headers });
+  expect(detail.status(), await detail.text()).toBe(200);
+  const { work_date } = await detail.json();
+  const list = await request.get("/api/shifts", {
+    headers,
+    params: { from: work_date, to: work_date },
+  });
+  expect(list.status(), await list.text()).toBe(200);
+  const rows: { id: string; version: number }[] = await list.json();
+  return rows.find((row) => row.id === id)!.version;
+}
+
 /** シフトを削除する（DELETE /api/shifts/{id}, hasAuthority('PERM_SHIFT_MANAGE')）。 */
 export async function deleteShift(
   request: APIRequestContext,
   token: string,
   id: string,
 ): Promise<void> {
+  const version = await shiftVersion(request, token, id);
   const res = await request.delete(`/api/shifts/${id}`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}`, ...ifMatch(version) },
   });
   if (!res.ok()) {
     throw new Error(`delete shift failed: ${res.status()} ${await res.text()}`);
@@ -659,6 +682,20 @@ export async function acceptCastInvitation(
   }
 }
 
+/** 出勤希望の今の版。店舗側の一覧（状態を問わない）の行から読む。 */
+export async function shiftRequestVersion(
+  request: APIRequestContext,
+  token: string,
+  id: string,
+): Promise<number> {
+  const res = await request.get("/api/shift-requests", {
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+  });
+  expect(res.status(), await res.text()).toBe(200);
+  const rows: { id: string; version: number }[] = await res.json();
+  return rows.find((row) => row.id === id)!.version;
+}
+
 /** 出勤希望を承認する（POST /api/shift-requests/{id}/approval, hasAuthority('PERM_SHIFT_MANAGE')）。 */
 export async function approveShiftRequest(
   request: APIRequestContext,
@@ -666,8 +703,9 @@ export async function approveShiftRequest(
   id: string,
   published?: boolean,
 ): Promise<{ shift_id: string }> {
+  const version = await shiftRequestVersion(request, token, id);
   const res = await request.post(`/api/shift-requests/${id}/approval`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}`, ...ifMatch(version) },
     ...(published === undefined ? {} : { data: { published } }),
   });
   expect(res.status(), await res.text()).toBe(200);
@@ -1666,8 +1704,9 @@ export async function declineShiftRequest(
   token: string,
   id: string,
 ): Promise<void> {
+  const version = await shiftRequestVersion(request, token, id);
   const res = await request.post(`/api/shift-requests/${id}/rejection`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}`, ...ifMatch(version) },
   });
   expect(res.status(), await res.text()).toBe(200);
 }
@@ -1684,8 +1723,9 @@ export async function updateShift(
     status?: string;
   },
 ): Promise<void> {
+  const version = await shiftVersion(request, token, id);
   const res = await request.put(`/api/shifts/${id}`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}`, ...ifMatch(version) },
     data,
   });
   expect(res.status(), await res.text()).toBe(200);
@@ -1697,8 +1737,9 @@ export async function changeShiftPublication(
   id: string,
   published: boolean,
 ): Promise<void> {
+  const version = await shiftVersion(request, token, id);
   const res = await request.put(`/api/shifts/${id}/publication`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}`, ...ifMatch(version) },
     data: { published },
   });
   expect(res.status(), await res.text()).toBe(200);
@@ -1714,7 +1755,7 @@ export async function recordAttendance(
     actual_end_at?: string | null;
     waiting_place?: string | null;
   },
-): Promise<{ id: string }> {
+): Promise<{ id: string; version: number }> {
   const res = await request.post("/api/attendances", {
     headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
     data,
@@ -1723,32 +1764,36 @@ export async function recordAttendance(
   return res.json();
 }
 
+/** 実績を訂正し、訂正後の版を返す。取消済みの実績は一覧に出ないので、版は呼び出し側が書き込みの応答から持つ。 */
 export async function correctAttendance(
   request: APIRequestContext,
   token: string,
   id: string,
+  version: number,
   data: {
     business_date: string;
     actual_start_at: string;
     actual_end_at?: string | null;
     waiting_place?: string | null;
   },
-): Promise<void> {
+): Promise<{ version: number }> {
   const res = await request.put(`/api/attendances/${id}`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}`, ...ifMatch(version) },
     data,
   });
   expect(res.status(), await res.text()).toBe(200);
+  return res.json();
 }
 
 export async function cancelAttendance(
   request: APIRequestContext,
   token: string,
   id: string,
+  version: number,
   reason: string,
 ): Promise<void> {
   const res = await request.post(`/api/attendances/${id}/cancellation`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}`, ...ifMatch(version) },
     data: { reason },
   });
   expect(res.status(), await res.text()).toBe(204);

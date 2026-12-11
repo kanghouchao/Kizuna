@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -18,6 +19,7 @@ import com.kizuna.settings.application.BusinessDateService;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DbConstraint;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shift.application.ShiftViews.InboxRequest;
 import com.kizuna.shift.domain.AttendanceRepository;
@@ -41,6 +43,7 @@ import java.util.Optional;
 import java.util.Set;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -48,6 +51,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class ShiftRequestServiceTest {
@@ -88,6 +92,32 @@ class ShiftRequestServiceTest {
 
   private void givenCurrentBusinessDate(LocalDate businessDate) {
     when(businessDateService.currentBusinessDate()).thenReturn(businessDate);
+  }
+
+  private static final long VERSION = 2L;
+
+  /** 承認・却下が押さえて読む申請と、その前に下見する押さえ先を置く。 */
+  private void stubRequest(String id, ShiftRequest request) {
+    ReflectionTestUtils.setField(request, "version", VERSION);
+    String castId = request.getCastId();
+    String shiftId = request.getShiftId();
+    lenient()
+        .when(shiftRequestRepository.findLockTargets(id, STORE_ID))
+        .thenReturn(
+            Optional.of(
+                new ShiftRequestRepository.LockTargets() {
+                  @Override
+                  public String getCastId() {
+                    return castId;
+                  }
+
+                  @Override
+                  public String getShiftId() {
+                    return shiftId;
+                  }
+                }));
+    when(shiftRequestRepository.findByIdAndStoreIdForUpdate(id, STORE_ID))
+        .thenReturn(Optional.of(request));
   }
 
   private ShiftRequest pendingRequest() {
@@ -170,10 +200,10 @@ class ShiftRequestServiceTest {
 
   @Test
   void approve_throwsWhenNotFound() {
-    when(shiftRequestRepository.findByIdAndStoreId("missing", STORE_ID))
-        .thenReturn(Optional.empty());
+    when(shiftRequestRepository.findLockTargets("missing", STORE_ID)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "missing", null, ACTOR_ID))
+    assertThatThrownBy(
+            () -> shiftRequestService.approve(STORE_ID, "missing", VERSION, null, ACTOR_ID))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("出勤希望が見つかりません");
 
@@ -183,8 +213,7 @@ class ShiftRequestServiceTest {
   @Test
   void approve_transitionsRequestAndCreatesConfirmedShift() {
     ShiftRequest request = pendingRequest();
-    when(shiftRequestRepository.findByIdAndStoreId("sr1", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr1", request);
     when(shiftRequestRepository.save(request)).thenReturn(request);
     when(shiftRepository.save(any()))
         .thenAnswer(
@@ -194,7 +223,7 @@ class ShiftRequestServiceTest {
               return saved;
             });
 
-    ShiftRequest result = shiftRequestService.approve(STORE_ID, "sr1", null, ACTOR_ID);
+    ShiftRequest result = shiftRequestService.approve(STORE_ID, "sr1", VERSION, null, ACTOR_ID);
 
     assertThat(result.getStatus()).isEqualTo(ShiftRequestStatus.APPROVED);
     assertThat(request.getStatus()).isEqualTo(ShiftRequestStatus.APPROVED);
@@ -217,12 +246,11 @@ class ShiftRequestServiceTest {
   @Test
   void approve_defaultsNewShiftToPublished() {
     ShiftRequest request = pendingRequest();
-    when(shiftRequestRepository.findByIdAndStoreId("sr1", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr1", request);
     when(shiftRequestRepository.save(request)).thenReturn(request);
     when(shiftRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-    shiftRequestService.approve(STORE_ID, "sr1", null, ACTOR_ID);
+    shiftRequestService.approve(STORE_ID, "sr1", VERSION, null, ACTOR_ID);
 
     ArgumentCaptor<Shift> shiftCaptor = ArgumentCaptor.forClass(Shift.class);
     verify(shiftRepository).save(shiftCaptor.capture());
@@ -232,12 +260,11 @@ class ShiftRequestServiceTest {
   @Test
   void approve_bearsNewShiftUnpublishedWhenAsked() {
     ShiftRequest request = pendingRequest();
-    when(shiftRequestRepository.findByIdAndStoreId("sr1", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr1", request);
     when(shiftRequestRepository.save(request)).thenReturn(request);
     when(shiftRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-    shiftRequestService.approve(STORE_ID, "sr1", false, ACTOR_ID);
+    shiftRequestService.approve(STORE_ID, "sr1", VERSION, false, ACTOR_ID);
 
     ArgumentCaptor<Shift> shiftCaptor = ArgumentCaptor.forClass(Shift.class);
     verify(shiftRepository).save(shiftCaptor.capture());
@@ -249,10 +276,9 @@ class ShiftRequestServiceTest {
   @Test
   void approve_changeRequest_rejectsPublicationOverride() {
     ShiftRequest request = pendingChangeRequest();
-    when(shiftRequestRepository.findByIdAndStoreId("sr2", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr2", request);
 
-    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", false, ACTOR_ID))
+    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", VERSION, false, ACTOR_ID))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("変更申請の承認では公開可否を指定できません");
 
@@ -265,13 +291,12 @@ class ShiftRequestServiceTest {
     Shift target = confirmedShift();
     // 既定値（公開可）のままだと「保持された」と「既定へ戻された」が区別できないので、非公開から始める
     target.changePublication(false);
-    when(shiftRequestRepository.findByIdAndStoreId("sr2", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr2", request);
     when(shiftRepository.findByIdAndStoreIdForUpdate("sh1", STORE_ID))
         .thenReturn(Optional.of(target));
     when(shiftRequestRepository.save(request)).thenReturn(request);
 
-    shiftRequestService.approve(STORE_ID, "sr2", null, ACTOR_ID);
+    shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID);
 
     assertThat(request.getStatus()).isEqualTo(ShiftRequestStatus.APPROVED);
     assertThat(target.getWorkDate()).isEqualTo(request.getWorkDate());
@@ -292,12 +317,11 @@ class ShiftRequestServiceTest {
   @Test
   void approve_translatesTheSlotConstraintOfTheNewShiftToAConflictWithoutDetails() {
     ShiftRequest request = pendingRequest();
-    when(shiftRequestRepository.findByIdAndStoreId("sr1", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr1", request);
     when(shiftRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
     doThrow(slotViolation()).when(shiftRepository).flush();
 
-    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr1", null, ACTOR_ID))
+    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr1", VERSION, null, ACTOR_ID))
         .isExactlyInstanceOf(ConflictException.class)
         .hasMessage(DUPLICATE_SLOT_ON_APPROVAL)
         .satisfies(e -> assertThat(((ConflictException) e).details()).isEmpty());
@@ -307,13 +331,12 @@ class ShiftRequestServiceTest {
   @Test
   void approve_changeRequest_translatesTheSlotConstraintToAConflictWithoutDetails() {
     ShiftRequest request = pendingChangeRequest();
-    when(shiftRequestRepository.findByIdAndStoreId("sr2", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr2", request);
     when(shiftRepository.findByIdAndStoreIdForUpdate("sh1", STORE_ID))
         .thenReturn(Optional.of(confirmedShift()));
     doThrow(slotViolation()).when(shiftRepository).flush();
 
-    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", null, ACTOR_ID))
+    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID))
         .isExactlyInstanceOf(ConflictException.class)
         .hasMessage(DUPLICATE_SLOT_ON_APPROVAL)
         .satisfies(e -> assertThat(((ConflictException) e).details()).isEmpty());
@@ -332,12 +355,11 @@ class ShiftRequestServiceTest {
     ShiftRequest request = pendingChangeRequest();
     Shift target = confirmedShift();
     target.apply(new ShiftPatch(null, null, null, null, ShiftStatus.TENTATIVE));
-    when(shiftRequestRepository.findByIdAndStoreId("sr2", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr2", request);
     when(shiftRepository.findByIdAndStoreIdForUpdate("sh1", STORE_ID))
         .thenReturn(Optional.of(target));
 
-    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", null, ACTOR_ID))
+    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("確定済みでないシフト");
 
@@ -352,12 +374,11 @@ class ShiftRequestServiceTest {
     Shift target = confirmedShift();
     // 申請後に店舗がシフト編集で時間帯を動かした状態
     target.apply(new ShiftPatch(null, null, LocalTime.of(20, 0), null, null));
-    when(shiftRequestRepository.findByIdAndStoreId("sr2", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr2", request);
     when(shiftRepository.findByIdAndStoreIdForUpdate("sh1", STORE_ID))
         .thenReturn(Optional.of(target));
 
-    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", null, ACTOR_ID))
+    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("申請後に変更されています");
 
@@ -369,13 +390,12 @@ class ShiftRequestServiceTest {
   void approve_changeRequest_rejectsWhenTargetShiftHasActiveAttendance() {
     ShiftRequest request = pendingChangeRequest();
     Shift target = confirmedShift();
-    when(shiftRequestRepository.findByIdAndStoreId("sr2", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr2", request);
     when(shiftRepository.findByIdAndStoreIdForUpdate("sh1", STORE_ID))
         .thenReturn(Optional.of(target));
     when(attendanceRepository.hasActiveAttendance(STORE_ID, "sh1")).thenReturn(true);
 
-    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", null, ACTOR_ID))
+    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("実績が記録されているシフト");
 
@@ -436,12 +456,11 @@ class ShiftRequestServiceTest {
     ShiftRequest request = pendingChangeRequest();
     Shift target = confirmedShift();
     target.apply(new ShiftPatch("other-cast", null, null, null, null));
-    when(shiftRequestRepository.findByIdAndStoreId("sr2", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr2", request);
     when(shiftRepository.findByIdAndStoreIdForUpdate("sh1", STORE_ID))
         .thenReturn(Optional.of(target));
 
-    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", null, ACTOR_ID))
+    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("別のキャストに変更されています");
 
@@ -462,10 +481,9 @@ class ShiftRequestServiceTest {
             .endTime(LocalTime.of(22, 0))
             .build();
     request.setId("sr2");
-    when(shiftRequestRepository.findByIdAndStoreId("sr2", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr2", request);
 
-    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", null, ACTOR_ID))
+    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("既に削除されています");
 
@@ -474,15 +492,15 @@ class ShiftRequestServiceTest {
   }
 
   @Test
-  void approve_changeRequest_throwsWhenTargetShiftMissing() {
+  void approve_changeRequest_rejectsWhenTargetShiftVanishedBeforeTheLock() {
+    // 下見の後に対象シフトの削除が確定し、押さえようとした時には行が無い。
     ShiftRequest request = pendingChangeRequest();
-    when(shiftRequestRepository.findByIdAndStoreId("sr2", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr2", request);
     when(shiftRepository.findByIdAndStoreIdForUpdate("sh1", STORE_ID)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", null, ACTOR_ID))
-        .isInstanceOf(NotFoundException.class)
-        .hasMessageContaining("シフトが見つかりません");
+    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID))
+        .isInstanceOf(ServiceException.class)
+        .hasMessageContaining("既に削除されています");
 
     verify(shiftRepository, never()).save(any());
     verify(shiftRequestRepository, never()).save(any());
@@ -491,11 +509,10 @@ class ShiftRequestServiceTest {
   @Test
   void decline_changeRequest_leavesTargetShiftUntouched() {
     ShiftRequest request = pendingChangeRequest();
-    when(shiftRequestRepository.findByIdAndStoreId("sr2", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr2", request);
     when(shiftRequestRepository.save(request)).thenReturn(request);
 
-    shiftRequestService.decline(STORE_ID, "sr2", ACTOR_ID);
+    shiftRequestService.decline(STORE_ID, "sr2", VERSION, ACTOR_ID);
 
     assertThat(request.getStatus()).isEqualTo(ShiftRequestStatus.DECLINED);
     verify(shiftRepository, never()).findByIdAndStoreIdForUpdate(any(), any());
@@ -532,10 +549,9 @@ class ShiftRequestServiceTest {
   void approve_whenAlreadyProcessed_throwsStateExceptionAndCreatesNoShift() {
     ShiftRequest request = pendingRequest();
     request.approve(ACTOR_ID, OffsetDateTime.now());
-    when(shiftRequestRepository.findByIdAndStoreId("sr1", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr1", request);
 
-    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr1", null, ACTOR_ID))
+    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr1", VERSION, null, ACTOR_ID))
         .isInstanceOf(ShiftRequestStateException.class);
 
     verify(shiftRepository, never()).save(any());
@@ -545,11 +561,10 @@ class ShiftRequestServiceTest {
   @Test
   void decline_transitionsRequestAndDoesNotCreateShift() {
     ShiftRequest request = pendingRequest();
-    when(shiftRequestRepository.findByIdAndStoreId("sr1", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr1", request);
     when(shiftRequestRepository.save(request)).thenReturn(request);
 
-    ShiftRequest result = shiftRequestService.decline(STORE_ID, "sr1", ACTOR_ID);
+    ShiftRequest result = shiftRequestService.decline(STORE_ID, "sr1", VERSION, ACTOR_ID);
 
     assertThat(result.getStatus()).isEqualTo(ShiftRequestStatus.DECLINED);
     assertThat(request.getStatus()).isEqualTo(ShiftRequestStatus.DECLINED);
@@ -560,10 +575,10 @@ class ShiftRequestServiceTest {
 
   @Test
   void decline_throwsWhenNotFound() {
-    when(shiftRequestRepository.findByIdAndStoreId("missing", STORE_ID))
+    when(shiftRequestRepository.findByIdAndStoreIdForUpdate("missing", STORE_ID))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> shiftRequestService.decline(STORE_ID, "missing", ACTOR_ID))
+    assertThatThrownBy(() -> shiftRequestService.decline(STORE_ID, "missing", VERSION, ACTOR_ID))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("出勤希望が見つかりません");
   }
@@ -571,11 +586,10 @@ class ShiftRequestServiceTest {
   @Test
   void approve_rejectsWhenTargetBusinessDateHasEnded() {
     ShiftRequest request = pendingRequest();
-    when(shiftRequestRepository.findByIdAndStoreId("sr1", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr1", request);
     when(businessDateService.hasEnded(request.getWorkDate())).thenReturn(true);
 
-    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr1", null, ACTOR_ID))
+    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr1", VERSION, null, ACTOR_ID))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("営業日が終了した出勤希望は承認できません");
 
@@ -586,16 +600,14 @@ class ShiftRequestServiceTest {
   @Test
   void approve_changeRequest_rejectsWhenNewWorkDateBusinessDateHasEnded() {
     ShiftRequest request = pendingChangeRequest();
-    when(shiftRequestRepository.findByIdAndStoreId("sr2", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr2", request);
     // 判定するのは申請の新 work_date で、対象シフトの現行日付ではない。
     when(businessDateService.hasEnded(request.getWorkDate())).thenReturn(true);
 
-    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", null, ACTOR_ID))
+    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("営業日が終了した出勤希望は承認できません");
 
-    verify(shiftRepository, never()).findByIdAndStoreIdForUpdate(any(), any());
     verify(shiftRepository, never()).save(any());
   }
 
@@ -603,11 +615,10 @@ class ShiftRequestServiceTest {
   void decline_staysPossibleAfterTargetBusinessDateHasEnded() {
     // 期限切れの申請は承認できないが、却下は無期限に可能（店舗が inbox を清掃する正規の路）。
     ShiftRequest request = pendingRequest();
-    when(shiftRequestRepository.findByIdAndStoreId("sr1", STORE_ID))
-        .thenReturn(Optional.of(request));
+    stubRequest("sr1", request);
     when(shiftRequestRepository.save(request)).thenReturn(request);
 
-    shiftRequestService.decline(STORE_ID, "sr1", ACTOR_ID);
+    shiftRequestService.decline(STORE_ID, "sr1", VERSION, ACTOR_ID);
 
     assertThat(request.getStatus()).isEqualTo(ShiftRequestStatus.DECLINED);
     verify(businessDateService, never()).hasEnded(any());
@@ -645,5 +656,67 @@ class ShiftRequestServiceTest {
     assertThat(result.get(0).approvable()).as("承認済みは承認不能").isFalse();
     assertThat(result.get(1).approvable()).as("正向対照: 受付済みは承認可能").isTrue();
     verify(businessDateService, times(1)).currentBusinessDate();
+  }
+
+  @Test
+  @DisplayName("承認は在籍 → 対象シフト → 申請の順に押さえ、押さえて読んだ申請の版を照合すること")
+  void approve_locksEnrollmentThenShiftThenTheRequest() {
+    ShiftRequest request = pendingChangeRequest();
+    stubRequest("sr2", request);
+    when(shiftRepository.findByIdAndStoreIdForUpdate("sh1", STORE_ID))
+        .thenReturn(Optional.of(confirmedShift()));
+    when(shiftRequestRepository.save(request)).thenReturn(request);
+
+    shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID);
+
+    var order = inOrder(shiftRequestRepository, storeRepository, enrollments, shiftRepository);
+    order.verify(shiftRequestRepository).findLockTargets("sr2", STORE_ID);
+    order.verify(storeRepository).lockAgainstDeletion(STORE_ID);
+    order.verify(enrollments).findByIdAndStoreIdForUpdate("c1", STORE_ID);
+    order.verify(shiftRepository).findByIdAndStoreIdForUpdate("sh1", STORE_ID);
+    order.verify(shiftRequestRepository).findByIdAndStoreIdForUpdate("sr2", STORE_ID);
+  }
+
+  @Test
+  @DisplayName("承認は版が古ければ、退店済み・処理済みの拒否より先に 412 で止まり、何も書かないこと")
+  void approve_rejectsAStaleVersionBeforeBusinessRejections() {
+    ShiftRequest request = pendingRequest();
+    request.decline(ACTOR_ID, OffsetDateTime.now());
+    stubRequest("sr1", request);
+    when(enrollments.findByIdAndStoreIdForUpdate("c1", STORE_ID)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(
+            () -> shiftRequestService.approve(STORE_ID, "sr1", VERSION - 1, null, ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
+
+    verify(shiftRepository, never()).save(any());
+    verify(shiftRequestRepository, never()).save(any());
+    verifyNoInteractions(audit);
+  }
+
+  @Test
+  @DisplayName("版が合っていれば、処理済みの申請の承認は従来どおり状態の拒否（400）であること")
+  void approve_ofAProcessedRequestWithTheCurrentVersionStaysAStateRejection() {
+    ShiftRequest request = pendingRequest();
+    request.decline(ACTOR_ID, OffsetDateTime.now());
+    stubRequest("sr1", request);
+
+    assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr1", VERSION, null, ACTOR_ID))
+        .isInstanceOf(ShiftRequestStateException.class)
+        .hasMessage("この出勤希望は既に処理済みです");
+  }
+
+  @Test
+  @DisplayName("却下は押さえて読んだ申請の版が古ければ 412 で、状態を変えないこと")
+  void decline_rejectsAStaleVersion() {
+    ShiftRequest request = pendingRequest();
+    stubRequest("sr1", request);
+
+    assertThatThrownBy(() -> shiftRequestService.decline(STORE_ID, "sr1", VERSION + 1, ACTOR_ID))
+        .isInstanceOf(PreconditionFailedException.class);
+
+    assertThat(request.getStatus()).isEqualTo(ShiftRequestStatus.PENDING);
+    verify(shiftRequestRepository, never()).save(any());
+    verifyNoInteractions(audit);
   }
 }

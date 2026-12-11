@@ -34,23 +34,30 @@ describe('attendanceApi', () => {
     ).toEqual({ ok: true, url: '/attendances' });
   });
 
-  it('correct は /attendances/:id を PUT する', async () => {
-    expect(
-      await attendanceApi.correct('a1', {
-        business_date: '2026-08-19',
-        actual_start_at: '2026-08-19T18:05',
-        actual_end_at: '2026-08-19T23:10',
-        waiting_place: '控室',
-      })
-    ).toEqual({ ok: true, url: '/attendances/a1' });
+  it('correct は /attendances/:id へ版を If-Match に載せて PUT する', async () => {
+    const data = {
+      business_date: '2026-08-19',
+      actual_start_at: '2026-08-19T18:05',
+      actual_end_at: '2026-08-19T23:10',
+      waiting_place: '控室',
+    };
+    expect(await attendanceApi.correct('a1', data, 3)).toEqual({
+      ok: true,
+      url: '/attendances/a1',
+    });
+    expect(apiClient.put).toHaveBeenLastCalledWith('/attendances/a1', data, {
+      headers: { 'If-Match': '"3"' },
+    });
   });
 
   it('cancel は /attendances/:id/cancellation へ理由を載せて POST する', async () => {
     // 理由は取消の経緯を辿れる唯一の根拠なので、口の側でも落とさない
-    await attendanceApi.cancel('a1', '二重記録');
-    expect(apiClient.post).toHaveBeenCalledWith('/attendances/a1/cancellation', {
-      reason: '二重記録',
-    });
+    await attendanceApi.cancel('a1', '二重記録', 4);
+    expect(apiClient.post).toHaveBeenLastCalledWith(
+      '/attendances/a1/cancellation',
+      { reason: '二重記録' },
+      { headers: { 'If-Match': '"4"' } }
+    );
   });
 
   it('listAbsences は /absences を営業日で GET する', async () => {
@@ -71,13 +78,17 @@ describe('識別子を欠いた attendanceApi', () => {
     [
       'correct',
       () =>
-        attendanceApi.correct(undefined, {
-          business_date: '2026-08-19',
-          actual_start_at: '2026-08-19T19:00:00',
-        }),
+        attendanceApi.correct(
+          undefined,
+          {
+            business_date: '2026-08-19',
+            actual_start_at: '2026-08-19T19:00:00',
+          },
+          0
+        ),
       '当日実績',
     ],
-    ['cancel', () => attendanceApi.cancel(undefined, '誤記録'), '当日実績'],
+    ['cancel', () => attendanceApi.cancel(undefined, '誤記録', 0), '当日実績'],
   ];
 
   it.each(calls)('%s は要求を出さず、名乗る失敗を投げる', async (_name, call, label) => {

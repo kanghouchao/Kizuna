@@ -1,5 +1,6 @@
 package com.kizuna.shift.domain;
 
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -79,6 +80,11 @@ public class ShiftRequest extends StoreScopedEntity {
   /** 承認・却下の実行時刻。未処理では null。 */
   @Column(name = "processed_at")
   private OffsetDateTime processedAt;
+
+  public void requireVersion(long expected) {
+    if (getVersion() == null || getVersion() != expected)
+      throw new PreconditionFailedException("出勤希望が他の操作で更新されています。最新の状態を取得してやり直してください");
+  }
 
   /** PENDING の希望のみ承認できる。それ以外は状態例外を投げる（処理済みへの再処理を拒否）。 */
   public void approve(Long processedBy, OffsetDateTime processedAt) {

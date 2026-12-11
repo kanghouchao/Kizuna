@@ -25,6 +25,9 @@ import {
   loginUser,
   STORE1_ID,
   STORE_HEADERS,
+  ifMatch,
+  shiftVersion,
+  shiftRequestVersion,
 } from "./store-api";
 
 const { Given, When, Then } = createBdd();
@@ -153,7 +156,10 @@ When(
       expect(
         (
           await request.post(`/api/shift-requests/${proposed}/approval`, {
-            headers: headers(token),
+            headers: {
+              ...headers(token),
+              ...ifMatch(await shiftRequestVersion(request, token, proposed)),
+            },
           })
         ).status(),
       ).toBe(400);
@@ -185,7 +191,12 @@ When(
         (
           await request.post(
             `/api/shift-requests/${declined}/rejection`,
-            { headers: headers(token) },
+            {
+              headers: {
+                ...headers(token),
+                ...ifMatch(await shiftRequestVersion(request, token, declined)),
+              },
+            },
           )
         ).status(),
       ).toBe(400);
@@ -212,10 +223,11 @@ When(
         before: { start_time: "10:00" },
         after: { start_time: "12:00" },
       });
+      const directVersion = ifMatch(await shiftVersion(request, token, directId));
       expect(
         (
           await request.put(`/api/shifts/${directId}`, {
-            headers: headers(auditor),
+            headers: { ...headers(auditor), ...directVersion },
             data: { start_time: "13:00" },
           })
         ).status(),
@@ -223,7 +235,11 @@ When(
       expect(
         (
           await request.put(`/api/shifts/${directId}`, {
-            headers: { ...headers(staff), "X-Store-ID": otherStore },
+            headers: {
+              ...headers(staff),
+              "X-Store-ID": otherStore,
+              ...directVersion,
+            },
             data: { start_time: "13:00" },
           })
         ).status(),
@@ -231,7 +247,7 @@ When(
       expect(
         (
           await request.put(`/api/shifts/${directId}`, {
-            headers: headers(token),
+            headers: { ...headers(token), ...directVersion },
             data: { start_time: "18:00" },
           })
         ).status(),
@@ -271,7 +287,12 @@ When(
         (
           await request.post(
             `/api/shift-requests/${pending.id}/approval`,
-            { headers: headers(token) },
+            {
+              headers: {
+                ...headers(token),
+                ...ifMatch(await shiftRequestVersion(request, token, pending.id)),
+              },
+            },
           )
         ).status(),
       ).toBe(400);
@@ -282,7 +303,9 @@ When(
         actual_start_at: `${date}T11:00:00`,
         waiting_place: secret,
       };
-      const actualId = (await recordAttendance(request, token, attendance)).id;
+      const recorded = await recordAttendance(request, token, attendance);
+      const actualId = recorded.id;
+      let actualVersion = recorded.version;
       track("ATTENDANCE_RECORDED", actualId, "ATTENDANCE", {
         after: {
           shift_id: shift,
@@ -304,14 +327,16 @@ When(
         waiting_place: `${secret}-訂正`,
       };
       for (let repeat = 0; repeat < 2; repeat++) {
-        await correctAttendance(request, token, actualId, correction);
+        actualVersion = (
+          await correctAttendance(request, token, actualId, actualVersion, correction)
+        ).version;
         track("ATTENDANCE_CORRECTED", actualId, "ATTENDANCE", {
           sourceType: "ATTENDANCE_CORRECTION",
           after:
             repeat === 0 ? { redacted_fields_changed: "waiting_place" } : {},
         });
       }
-      await cancelAttendance(request, token, actualId, secret);
+      await cancelAttendance(request, token, actualId, actualVersion, secret);
       track("ATTENDANCE_CANCELLED", actualId, "ATTENDANCE", {
         after: {
           cancelled: "true",
@@ -322,14 +347,21 @@ When(
         (
           await request.post(
             `/api/attendances/${actualId}/cancellation`,
-            { headers: headers(token), data: { reason: secret } },
+            {
+              // 取消済みの実績は一覧に出ない。取消は版を一つ進めるので、今の版はその次になる
+              headers: { ...headers(token), ...ifMatch(actualVersion + 1) },
+              data: { reason: secret },
+            },
           )
         ).status(),
       ).toBe(400);
       expect(
         (
           await request.delete(`/api/shifts/${shift}`, {
-            headers: headers(token),
+            headers: {
+              ...headers(token),
+              ...ifMatch(await shiftVersion(request, token, shift)),
+            },
           })
         ).status(),
       ).toBe(409);

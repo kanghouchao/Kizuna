@@ -3,7 +3,13 @@
 import { EyeOffIcon } from 'lucide-react';
 import { CastResponse } from '@/entities/cast';
 import { StoreShiftRequestItem, shiftApi } from '@/entities/shift';
-import { useResource, useWrite } from '@/shared/lib';
+import {
+  type WriteFailure,
+  getApiErrorMessage,
+  useResource,
+  useVersionedWrite,
+} from '@/shared/lib';
+import { notify } from '@/shared/notify';
 import { Badge, Button, RegionError } from '@/shared/ui';
 
 interface ShiftRequestInboxProps {
@@ -23,33 +29,54 @@ export function ShiftRequestInbox({ casts, onApproved }: ShiftRequestInboxProps)
     reload: load,
   } = useResource(() => shiftApi.listShiftRequests({ status: 'PENDING' }));
   const requests = data ?? [];
-  const { busy, write } = useWrite();
+  // 承認と却下は同じ申請の版を送る。一覧の行には失われる入力が無いので、競合ではその場で取り直す
+  const writer = useVersionedWrite(load);
+  const locked = writer.busy || writer.conflict;
 
   // castId が未指定のとき、id を持たないキャストと undefined 同士で一致してしまうのを防ぐ
   const castName = (castId: string | undefined) =>
     (castId === undefined ? undefined : casts.find(c => c.id === castId)?.name) ?? castId;
 
+  const present = (fallback: string) => (error: unknown, kind: WriteFailure) => {
+    if (kind === 'conflict')
+      notify.warning(
+        getApiErrorMessage(
+          error,
+          '他の操作で処理されたため実行できませんでした。最新の一覧を表示します'
+        )
+      );
+    else notify.error(getApiErrorMessage(error, fallback));
+  };
+
   /** 承認する。published を渡すのは新規希望だけ — 変更申請の承認で指定すると後端が撥ねる。 */
-  const approve = (request: StoreShiftRequestItem, published?: boolean) =>
-    write(
+  const approve = async (request: StoreShiftRequestItem, published?: boolean) => {
+    const version = request.version;
+    if (version === undefined) return;
+    const outcome = await writer.write(
       async () => {
-        await shiftApi.approveShiftRequest(request.id, published);
+        await shiftApi.approveShiftRequest(request.id, version, published);
         // 隣のタブの出勤表は、この一覧が外れた後も取り直す。反映に置くとタブを替えた利用者に届かない
         onApproved();
       },
       {
         success: published === false ? '出勤希望を非公開で承認しました' : '出勤希望を承認しました',
-        failure: '承認に失敗しました',
+        failure: present('承認に失敗しました'),
         onSuccess: () => void load(),
       }
     );
+    if (outcome === 'conflict') await writer.reload();
+  };
 
-  const decline = (request: StoreShiftRequestItem) =>
-    write(() => shiftApi.declineShiftRequest(request.id), {
+  const decline = async (request: StoreShiftRequestItem) => {
+    const version = request.version;
+    if (version === undefined) return;
+    const outcome = await writer.write(() => shiftApi.declineShiftRequest(request.id, version), {
       success: '出勤希望を却下しました',
-      failure: '却下に失敗しました',
+      failure: present('却下に失敗しました'),
       onSuccess: () => void load(),
     });
+    if (outcome === 'conflict') await writer.reload();
+  };
 
   if (loading) {
     return <p className="text-sm text-muted-foreground">読み込み中...</p>;
@@ -113,8 +140,8 @@ export function ShiftRequestInbox({ casts, onApproved }: ShiftRequestInboxProps)
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => decline(request)}
-                disabled={busy}
+                onClick={() => void decline(request)}
+                disabled={locked}
               >
                 {isChange ? '謝絶' : '辞退'}
               </Button>
@@ -125,15 +152,20 @@ export function ShiftRequestInbox({ casts, onApproved }: ShiftRequestInboxProps)
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => approve(request, false)}
-                  disabled={busy}
+                  onClick={() => void approve(request, false)}
+                  disabled={locked}
                 >
                   <EyeOffIcon />
                   非公開で承認
                 </Button>
               )}
               {!unapprovable && (
-                <Button type="button" size="sm" onClick={() => approve(request)} disabled={busy}>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void approve(request)}
+                  disabled={locked}
+                >
                   {isChange ? '承認してシフト更新' : '承認'}
                 </Button>
               )}
