@@ -12,8 +12,8 @@ jest.mock('next/navigation', () => ({ usePathname: () => pathname }));
 
 const mockedStores = authApi.stores as jest.MockedFunction<typeof authApi.stores>;
 
-const storeA: AuthorizedStore = { id: 1, name: '店舗A', status: 'ACTIVE' };
-const storeB: AuthorizedStore = { id: 2, name: '店舗B', status: 'PREPARING' };
+const storeA: AuthorizedStore = { id: 1, name: '店舗A', status: 'ACTIVE', version: 0 };
+const storeB: AuthorizedStore = { id: 2, name: '店舗B', status: 'PREPARING', version: 0 };
 
 const wrapper = ({ children }: { children: React.ReactNode }) => (
   <StoreContextProvider>{children}</StoreContextProvider>
@@ -62,7 +62,9 @@ describe('StoreContextProvider（店舗コンテキストの deep module）', ()
       const { result } = renderHook(() => useStoreContext(), { wrapper });
       await waitFor(() => expect(result.current.loadFailed).toBe(true));
 
-      act(() => result.current.reload());
+      act(() => {
+        void result.current.reload();
+      });
 
       await waitFor(() => expect(result.current.stores).toEqual([storeA, storeB]));
       expect(result.current.loadFailed).toBe(false);
@@ -75,7 +77,9 @@ describe('StoreContextProvider（店舗コンテキストの deep module）', ()
 
       let resolveReload: (stores: AuthorizedStore[]) => void = () => {};
       mockedStores.mockReturnValueOnce(new Promise(resolve => (resolveReload = resolve)));
-      act(() => result.current.reload());
+      act(() => {
+        void result.current.reload();
+      });
 
       expect(result.current.stores).toEqual([storeA, storeB]);
       expect(result.current.currentStoreId).toBe('1');
@@ -91,11 +95,57 @@ describe('StoreContextProvider（店舗コンテキストの deep module）', ()
       await waitFor(() => expect(result.current.currentStoreId).toBe('1'));
 
       mockedStores.mockRejectedValueOnce(new Error('network'));
-      act(() => result.current.reload());
+      act(() => {
+        void result.current.reload();
+      });
 
       await waitFor(() => expect(result.current.loadFailed).toBe(true));
       expect(result.current.stores).toEqual([storeA, storeB]);
       expect(result.current.currentStoreId).toBe('1');
+    });
+
+    // 稼働の 412 の後は取り直しを待ってから送り直す。待った先で古い版が残っていると同じ 412 になる
+    it('reload は届いた一覧を反映してから解決する', async () => {
+      pathname = '/store/2/orders';
+      const { result } = renderHook(() => useStoreContext(), { wrapper });
+      await waitFor(() => expect(result.current.currentStore?.version).toBe(0));
+
+      let resolveReload: (stores: AuthorizedStore[]) => void = () => {};
+      mockedStores.mockReturnValueOnce(new Promise(resolve => (resolveReload = resolve)));
+      let settled = false;
+      let reloading: Promise<void> = Promise.resolve();
+      act(() => {
+        reloading = result.current.reload().then(() => {
+          settled = true;
+        });
+      });
+      await act(async () => {});
+      expect(settled).toBe(false);
+
+      await act(async () => {
+        resolveReload([storeA, { ...storeB, status: 'ACTIVE', version: 1 }]);
+        await reloading;
+      });
+      expect(settled).toBe(true);
+      expect(result.current.currentStore?.version).toBe(1);
+    });
+
+    it('重なった取り直しは最後に始めたものだけが反映する', async () => {
+      pathname = '/store/2/orders';
+      const { result } = renderHook(() => useStoreContext(), { wrapper });
+      await waitFor(() => expect(result.current.currentStore?.version).toBe(0));
+
+      let resolveFirst: (stores: AuthorizedStore[]) => void = () => {};
+      mockedStores.mockReturnValueOnce(new Promise(resolve => (resolveFirst = resolve)));
+      mockedStores.mockResolvedValueOnce([storeA, { ...storeB, version: 2 }]);
+      await act(async () => {
+        const first = result.current.reload();
+        await result.current.reload();
+        resolveFirst([storeA, { ...storeB, version: 1 }]);
+        await first;
+      });
+
+      expect(result.current.currentStore?.version).toBe(2);
     });
 
     it('1つの provider 配下で複数の consumer が描画されても stores() は1回だけ呼ばれる', async () => {

@@ -19,11 +19,16 @@ describe('systemConfigService', () => {
       url: '/system-configs',
     });
   });
-  it('updateConfig は /system-configs/{key} を PUT する', async () => {
-    expect(await systemConfigService.updateConfig('smtp_port', { config_value: 'v' })).toEqual({
+  it('updateConfig は /system-configs/{key} を値だけの本体と If-Match の版で PUT する', async () => {
+    expect(await systemConfigService.updateConfig('smtp_port', { config_value: 'v' }, 3)).toEqual({
       ok: true,
       url: '/system-configs/smtp_port',
     });
+    expect(apiClient.put).toHaveBeenCalledWith(
+      '/system-configs/smtp_port',
+      { config_value: 'v' },
+      { headers: { 'If-Match': '"3"' } }
+    );
   });
 });
 
@@ -36,7 +41,7 @@ describe('識別子を欠いた systemConfigService', () => {
   const calls: [string, () => Promise<unknown>, string][] = [
     [
       'updateConfig',
-      () => systemConfigService.updateConfig(undefined, { config_value: 'v' }),
+      () => systemConfigService.updateConfig(undefined, { config_value: 'v' }, 0),
       '設定',
     ],
   ];

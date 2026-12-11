@@ -1,4 +1,4 @@
-import { apiClient, PageResult, fromSpringPage, toSpringPageParams } from '@/shared/api';
+import { apiClient, PageResult, fromSpringPage, ifMatch, toSpringPageParams } from '@/shared/api';
 import { requireId } from '@/shared/lib';
 import { CreateStoreRequest, CreateStoreResponse, Store, UpdateStoreRequest } from '../model/types';
 
@@ -28,11 +28,15 @@ export const adminStoreApi = {
     const response = await apiClient.post('/stores', data);
     return response.data;
   },
-  /** 端点は 204 No Content。body は返らない。 */
-  update: async (id: string | undefined, data: UpdateStoreRequest): Promise<void> => {
-    await apiClient.put(`/stores/${requireId(id, '店舗')}`, data);
+  /** 端点は 204 No Content。body は返らない。版は If-Match で送る。 */
+  update: async (
+    id: string | undefined,
+    data: UpdateStoreRequest,
+    version: number
+  ): Promise<void> => {
+    await apiClient.put(`/stores/${requireId(id, '店舗')}`, data, ifMatch(version));
   },
-  delete: async (id: string | undefined): Promise<void> => {
-    await apiClient.delete(`/stores/${requireId(id, '店舗')}`);
+  delete: async (id: string | undefined, version: number): Promise<void> => {
+    await apiClient.delete(`/stores/${requireId(id, '店舗')}`, ifMatch(version));
   },
 };

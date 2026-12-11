@@ -38,12 +38,13 @@ export default function StoresPage() {
   );
   const stores = list.rows;
 
+  // 一覧の行の版で消す。版が古ければ 412 で一覧を取り直し、取り直した版で消し直せる
   const deletion = useDeleteAction<Store>({
-    remove: store => adminStoreApi.delete(store.id),
+    remove: store => adminStoreApi.delete(store.id, store.version),
     successMessage: '店舗を削除しました',
     errorMessage: '店舗の削除に失敗しました',
     reload: async () => {
-      reloadStores();
+      void reloadStores();
       await list.reload();
     },
   });

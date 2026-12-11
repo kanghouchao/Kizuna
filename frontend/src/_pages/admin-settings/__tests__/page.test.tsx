@@ -28,6 +28,7 @@ const configs = [
     description: 'SMTPサーバーポート',
     created_at: '',
     updated_at: '',
+    version: 2,
   },
   {
     id: 3,
@@ -38,6 +39,7 @@ const configs = [
     description: 'SMTP認証パスワード',
     created_at: '',
     updated_at: '',
+    version: 0,
   },
 ];
 
@@ -62,17 +64,50 @@ describe('SystemSettingsPage', () => {
     expect(screen.getByRole('spinbutton')).toBeInTheDocument();
   });
 
-  it('編集した値は設定キーを宛先に config_value だけを送って保存される', async () => {
+  it('編集した値は設定キーを宛先に config_value だけを、その設定の版と共に送って保存される', async () => {
     render(<SystemSettingsPage />);
     fireEvent.click(await screen.findByText('25'));
     fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '587' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() =>
-      expect(mockUpdateConfig).toHaveBeenCalledWith('smtp_port', {
-        config_value: '587',
-      })
+      expect(mockUpdateConfig).toHaveBeenCalledWith('smtp_port', { config_value: '587' }, 2)
     );
+  });
+
+  it('保存の応答の版を、同じ設定の次の保存に送る', async () => {
+    mockUpdateConfig.mockResolvedValueOnce({ ...configs[0], config_value: '587', version: 3 });
+    render(<SystemSettingsPage />);
+    fireEvent.click(await screen.findByText('25'));
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '587' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    fireEvent.click(await screen.findByText('587'));
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '465' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() =>
+      expect(mockUpdateConfig).toHaveBeenLastCalledWith('smtp_port', { config_value: '465' }, 3)
+    );
+    expect(mockGetAllConfigs).toHaveBeenCalledTimes(1);
+  });
+
+  // 412 は表示中の版が古い合図。取り直して編集を閉じ、最新の値を見てから編集し直せる
+  it('保存の 412 は一覧を取り直し、取り直した版で保存し直せる', async () => {
+    mockUpdateConfig.mockRejectedValueOnce({ response: { status: 412, data: {} } });
+    render(<SystemSettingsPage />);
+    fireEvent.click(await screen.findByText('25'));
+    mockGetAllConfigs.mockResolvedValue([{ ...configs[0], config_value: '2525', version: 5 }]);
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '587' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    fireEvent.click(await screen.findByText('2525'));
+    expect(mockGetAllConfigs).toHaveBeenCalledTimes(2);
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '587' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(mockUpdateConfig).toHaveBeenCalledTimes(2));
+    expect(mockUpdateConfig).toHaveBeenLastCalledWith('smtp_port', { config_value: '587' }, 5);
   });
 
   it('秘匿設定の編集はマスク入力欄が空欄の状態から始まる', async () => {
@@ -113,6 +148,7 @@ describe('SystemSettingsPage', () => {
         description: 'サイト名',
         created_at: '',
         updated_at: '',
+        version: 0,
       },
     ]);
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { usePathname } from 'next/navigation';
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { storeIdOf } from '@/shared/lib';
 import { authApi } from '../api/auth';
 import { AuthorizedStore } from './types';
@@ -23,8 +23,11 @@ interface StoreContextValue {
    * 初回の失敗では stores は null のまま、取り直しの失敗では直前の一覧を保つ。
    */
   loadFailed: boolean;
-  /** 授権店舗を取り直す。一覧は置き換わるまで保持し、取り直し中に店舗級ページを畳まない。 */
-  reload: () => void;
+  /**
+   * 授権店舗を取り直す。一覧は置き換わるまで保持し、取り直し中に店舗級ページを畳まない。
+   * 届いた一覧を反映してから（失敗なら loadFailed を立ててから）解決するので、待てば版が新しくなっている。
+   */
+  reload: () => Promise<void>;
 }
 
 const StoreContext = createContext<StoreContextValue | undefined>(undefined);
@@ -41,30 +44,32 @@ export function StoreContextProvider({ children }: { children: React.ReactNode }
   const currentStoreId = storeIdOf(usePathname());
   const [stores, setStores] = useState<AuthorizedStore[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [loadAttempt, setLoadAttempt] = useState(0);
+  // 最後に始めた取得だけが反映する。先の取得が後から届いても、新しい一覧を古い一覧で上書きしない
+  const latest = useRef(0);
+
+  const load = useCallback(async () => {
+    const own = ++latest.current;
+    try {
+      const list = await authApi.stores();
+      if (own === latest.current) setStores(list);
+    } catch (reason: unknown) {
+      if (own !== latest.current) return;
+      // 取得失敗を空一覧へ畳んではいけない。畳むと通信障害が「授権店舗ゼロ」の行き止まりに化ける。
+      console.error('Failed to fetch stores', reason);
+      setLoadFailed(true);
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    authApi.stores().then(
-      list => {
-        if (!active) return;
-        setStores(list);
-      },
-      (reason: unknown) => {
-        if (!active) return;
-        // 取得失敗を空一覧へ畳んではいけない。畳むと通信障害が「授権店舗ゼロ」の行き止まりに化ける。
-        console.error('Failed to fetch stores', reason);
-        setLoadFailed(true);
-      }
-    );
+    void load();
     return () => {
-      active = false;
+      latest.current += 1;
     };
-  }, [loadAttempt]);
+  }, [load]);
 
-  const reload = () => {
+  const reload = async () => {
     setLoadFailed(false);
-    setLoadAttempt(count => count + 1);
+    await load();
   };
 
   const currentStore = stores?.find(store => String(store.id) === currentStoreId);

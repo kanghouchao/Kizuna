@@ -12,7 +12,8 @@ public record SystemConfigResponse(
     String valueType,
     Boolean secret,
     OffsetDateTime createdAt,
-    OffsetDateTime updatedAt) {
+    OffsetDateTime updatedAt,
+    Long version) {
 
   public static SystemConfigResponse of(SystemConfigView view) {
     return new SystemConfigResponse(
@@ -24,6 +25,7 @@ public record SystemConfigResponse(
         view.valueType(),
         view.secret(),
         view.createdAt(),
-        view.updatedAt());
+        view.updatedAt(),
+        view.version());
   }
 }

@@ -32,6 +32,8 @@ export interface StoreProfileResponse {
   partner_links?: PartnerLink[];
   created_at?: string;
   updated_at?: string;
+  /** 店舗設定の版。更新の If-Match に送る */
+  version: number;
 }
 
 // 店舗サイト設定更新リクエスト

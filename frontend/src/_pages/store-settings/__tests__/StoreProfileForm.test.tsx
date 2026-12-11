@@ -42,6 +42,7 @@ function initialData(overrides: Partial<StoreProfileResponse> = {}): StoreProfil
     partner_links: [],
     created_at: '',
     updated_at: '',
+    version: 0,
     ...overrides,
   };
 }

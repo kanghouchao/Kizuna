@@ -11,10 +11,12 @@ import {
   createStaffFixture,
   authorizedStoreIds,
   ensureMedium,
+  ifMatch,
   loginAsStoreAdmin,
   loginUser,
   openLoginForm,
   storeUrl,
+  systemConfigVersion,
   waitStaffLanding,
 } from "./store-api";
 
@@ -812,14 +814,20 @@ const RETENTION_KEYS = [
   "applicant_retention_withdrawn_months",
   "applicant_retention_hired_months",
 ];
+// 版は直前に読んだ設定行のもの。設定権限の無い者の拒否を試すときは、読める者（reader）が版を読む
 async function putConfig(
   request: APIRequestContext,
   authorization: string,
   key: string,
   value: string,
+  reader = authorization,
 ) {
   return request.put(`/api/system-configs/${key}`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${authorization}` },
+    headers: {
+      ...STORE_HEADERS,
+      Authorization: `Bearer ${authorization}`,
+      ...ifMatch(await systemConfigVersion(request, reader, key)),
+    },
     data: { config_value: value },
   });
 }
@@ -852,6 +860,7 @@ Then(
       token,
       "applicant_retention_hired_months",
       "12",
+      ownerToken,
     );
     expect(denied.status()).toBe(403);
     const configs = await request.get("/api/system-configs", {

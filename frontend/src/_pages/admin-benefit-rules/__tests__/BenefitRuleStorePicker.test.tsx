@@ -12,7 +12,7 @@ it('フォーム文脈なしで特典規則の適用店舗を選べる', () => {
     }>({ storeScopeType: 'ALL_STORES', storeIds: [] });
     return (
       <BenefitRuleStorePicker
-        stores={[{ id: 9, name: '店舗A' }]}
+        stores={[{ id: 9, name: '店舗A', version: 0 }]}
         isLoading={false}
         failed={false}
         onReload={jest.fn()}

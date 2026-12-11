@@ -3,6 +3,7 @@ package com.kizuna.storeprofile.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -83,7 +84,7 @@ class StoreProfileAuditTest {
     request.setDescription("新しい紹介文");
     request.setMvType("image");
 
-    service.update(STORE_ID, 9L, MAPPER.toPatch(request));
+    service.update(STORE_ID, 3L, 9L, MAPPER.toPatch(request));
 
     assertThat(recorded).hasSize(1);
     var event = recorded.getFirst();
@@ -104,7 +105,7 @@ class StoreProfileAuditTest {
     request.setAccessNote("駅から徒歩 3 分");
     request.setSnsLinks(List.of(new SnsLink("x", "https://x.example.test/a", null)));
 
-    service.update(STORE_ID, 9L, MAPPER.toPatch(request));
+    service.update(STORE_ID, 3L, 9L, MAPPER.toPatch(request));
 
     assertThat(recorded.getFirst().getAfterValues())
         .containsEntry("changed_fields", "access_note,sns_links");
@@ -116,7 +117,7 @@ class StoreProfileAuditTest {
     var request = new StoreProfileUpdateRequest();
     request.setSnsLinks(new ArrayList<>());
 
-    service.update(STORE_ID, 9L, MAPPER.toPatch(request));
+    service.update(STORE_ID, 3L, 9L, MAPPER.toPatch(request));
 
     assertThat(recorded.getFirst().getAfterValues()).containsEntry("changed_fields", "sns_links");
   }
@@ -128,19 +129,19 @@ class StoreProfileAuditTest {
     same.setDescription("元の紹介文");
     same.setSnsLinks(new ArrayList<>());
 
-    service.update(STORE_ID, 9L, MAPPER.toPatch(same));
-    service.update(STORE_ID, 9L, MAPPER.toPatch(new StoreProfileUpdateRequest()));
+    service.update(STORE_ID, 3L, 9L, MAPPER.toPatch(same));
+    service.update(STORE_ID, 4L, 9L, MAPPER.toPatch(new StoreProfileUpdateRequest()));
 
     assertThat(recorded).isEmpty();
   }
 
   @Test
   void failedSaveRecordsNothing() {
-    when(profiles.saveAndFlush(any())).thenThrow(new IllegalStateException("flush"));
+    doThrow(new IllegalStateException("flush")).when(profiles).saveAndFlush(any());
     var request = new StoreProfileUpdateRequest();
     request.setPhone("03-0000-0000");
 
-    assertThatThrownBy(() -> service.update(STORE_ID, 9L, MAPPER.toPatch(request)))
+    assertThatThrownBy(() -> service.update(STORE_ID, 3L, 9L, MAPPER.toPatch(request)))
         .isInstanceOf(IllegalStateException.class);
 
     assertThat(recorded).isEmpty();
@@ -152,7 +153,7 @@ class StoreProfileAuditTest {
     var request = new StoreProfileUpdateRequest();
     request.setPhone("03-0000-0000");
 
-    assertThatThrownBy(() -> service.update(STORE_ID, 9L, MAPPER.toPatch(request)))
+    assertThatThrownBy(() -> service.update(STORE_ID, 3L, 9L, MAPPER.toPatch(request)))
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("audit");
   }

@@ -120,6 +120,8 @@ export interface AuthorizedStore {
   name?: string;
   short_name?: string;
   status?: StoreStatus;
+  /** 店舗行の版。店舗設定の画面が稼働の If-Match に送る */
+  version: number;
 }
 
 // 権限目録の1件（ロール編集 UI の選択肢）。label は画面に出す日本語名。

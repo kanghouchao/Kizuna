@@ -48,7 +48,7 @@ public class StoreRegistryService {
    * ドメイン照会のキャッシュ名。値は {@link StoreView} の JDK 直列化で、永続化された Redis に残る旧型の写しは復元できず照会が 500
    * になる。値の型を変えるときは名前も変え、旧い写しは TTL で消えるに任せる。
    */
-  static final String DOMAIN_CACHE = "storeViewByDomain";
+  static final String DOMAIN_CACHE = "storeViewByDomainV2";
 
   private static final EscapeCharacter LIKE_ESCAPE = EscapeCharacter.DEFAULT;
 
@@ -137,8 +137,9 @@ public class StoreRegistryService {
   // domain はメソッド本体のローカルにしか現れずキーとして書けない。delete と同じ全件失効に揃える。
   @Transactional
   @CacheEvict(value = DOMAIN_CACHE, allEntries = true)
-  public void update(long actorId, StoreScope scope, String id, StorePatch patch) {
+  public void update(long actorId, StoreScope scope, String id, long version, StorePatch patch) {
     var store = storeRepository.findById(requireInScope(scope, id)).orElseThrow(() -> notFound(id));
+    store.requireVersion(version);
     String versionBefore = String.valueOf(store.getVersion());
     boolean renamed = !Objects.equals(store.getName(), patch.name());
     boolean shortNameChanged = !Objects.equals(store.getShortName(), patch.shortName());
@@ -182,7 +183,8 @@ public class StoreRegistryService {
   /**
    * 削除する。削除できるのは、まだ開店しておらず確定した記録も持たない店舗だけ。
    *
-   * <p>関門は 3 つで順序に意味がある。稼働中はそれ自体が拒否の理由なので、記録を数える前に落とす。 記録の照会は跨モジュールの問い合わせであり、結論が変わらない場合に払う必要はない。
+   * <p>版はロックして読んだ行で照合し、関門より先に落とす。関門は 3 つで順序に意味がある。稼働中はそれ自体が拒否の理由なので、記録を数える前に落とす。
+   * 記録の照会は跨モジュールの問い合わせであり、結論が変わらない場合に払う必要はない。
    *
    * <p>記録の側は、完了済みの受注とポイント台帳の帰属の両方を見る。台帳の仕訳は会員が持ち店舗が消えても行は残る（発生店舗が 外れるだけ）ため、DB の外部キーは削除を止めない —
    * 「その店舗で起きた記録が読めなくなる」ことを止めるのはここだけである。
@@ -192,9 +194,10 @@ public class StoreRegistryService {
    */
   @Transactional
   @CacheEvict(value = DOMAIN_CACHE, allEntries = true)
-  public void delete(long actorId, StoreScope scope, String id) {
+  public void delete(long actorId, StoreScope scope, String id, long version) {
     Long storeId = requireInScope(scope, id);
     Store store = storeRepository.findByIdForUpdate(storeId).orElseThrow(() -> notFound(id));
+    store.requireVersion(version);
     if (store.getStatus() == StoreStatus.ACTIVE) {
       throw new ServiceException("稼働中の店舗は削除できません");
     }

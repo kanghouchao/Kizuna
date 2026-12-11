@@ -4,8 +4,8 @@ import { useId, useState } from 'react';
 import { notify } from '@/shared/notify';
 import { StoreProfileUpdateRequest, storeProfileApi } from '@/entities/store-profile';
 import { useStoreContext } from '@/entities/user';
-import { useResource, useWrite } from '@/shared/lib';
-import { Badge, Button, ConfirmDialog, RegionError } from '@/shared/ui';
+import { useResource, useVersionedWrite } from '@/shared/lib';
+import { Badge, Button, ConfirmDialog, RegionError, VersionConflictNotice } from '@/shared/ui';
 import { StoreProfileForm } from './StoreProfileForm';
 
 /** 現在店舗の稼働状態。準備中の店舗だけ稼働中へ移す操作を持つ（逆向きの操作は無い）。 */
@@ -13,25 +13,25 @@ function StoreActivationSection() {
   const headingId = useId();
   const { currentStore, reload } = useStoreContext();
   const [confirming, setConfirming] = useState(false);
-  const { busy, write } = useWrite();
-  // 店舗コンテキストの取り直しは完了を返さない。稼働中が届いてボタンが消えるまで、成立した操作を送り直させない
-  const [activated, setActivated] = useState(false);
+  // 送る版は店舗コンテキストが持つ現在店舗の版。取り直しは新しい版が届いてから終わる
+  const writer = useVersionedWrite(reload);
   const status = currentStore?.status;
 
-  const activate = () =>
-    write(
+  const activate = async () => {
+    if (!currentStore) return;
+    const version = currentStore.version;
+    const outcome = await writer.write(
       async () => {
-        await storeProfileApi.activate();
-        // 稼働状態は店舗コンテキストが持つ授権店舗一覧の値で、他の画面も読む。
-        // この画面を離れた後でも取り直すよう、反映ではなく送信に含める
-        reload();
+        await storeProfileApi.activate(version);
+        // 稼働状態は店舗コンテキストが持つ授権店舗一覧の値で、他の画面も読む。画面を離れた後でも
+        // 取り直し、稼働中が届いてボタンが消えるまで送信中のままにして、成立した操作を送り直させない
+        await reload();
       },
-      {
-        success: '店舗を稼働中にしました',
-        failure: '稼働状態の変更に失敗しました',
-        onSuccess: () => setActivated(true),
-      }
+      { success: '店舗を稼働中にしました', failure: '稼働状態の変更に失敗しました' }
     );
+    // 412 は表示中の店舗の版が古い合図。失う入力が無いのでその場で取り直し、新しい版で押し直せる
+    if (outcome === 'conflict') await writer.reload();
+  };
 
   return (
     <section
@@ -53,7 +53,11 @@ function StoreActivationSection() {
           </Badge>
         )}
         {status === 'PREPARING' && (
-          <Button type="button" onClick={() => setConfirming(true)} disabled={busy || activated}>
+          <Button
+            type="button"
+            onClick={() => setConfirming(true)}
+            disabled={writer.busy || writer.conflict}
+          >
             稼働中にする
           </Button>
         )}
@@ -78,12 +82,19 @@ export default function StoreProfilePage() {
     failure,
     reload: loadConfig,
   } = useResource(() => storeProfileApi.get());
-  const { busy, write } = useWrite();
+  // 稼働の版（店舗）とは別の資源なので書き込みも別に持つ。次の保存は応答で差し替えた版を送る
+  const writer = useVersionedWrite(loadConfig);
 
   const handleSubmit = async (data: StoreProfileUpdateRequest) => {
-    await write(() => storeProfileApi.update(data), {
+    if (!config) return;
+    await writer.write(() => storeProfileApi.update(data, config.version), {
       success: '設定を保存しました',
-      failure: () => notify.error('設定の保存に失敗しました'),
+      failure: (_error, kind) =>
+        kind === 'conflict'
+          ? notify.warning(
+              '他の操作で更新されたため保存できませんでした。入力中の内容は画面に残しています'
+            )
+          : notify.error('設定の保存に失敗しました'),
       onSuccess: setConfig,
     });
   };
@@ -103,7 +114,7 @@ export default function StoreProfilePage() {
     return (
       <div className="space-y-6">
         <h1 className="text-2xl font-bold text-foreground">店舗情報</h1>
-        <RegionError message="店舗情報の取得に失敗しました" onRetry={() => void loadConfig()} />
+        <RegionError message="店舗情報の取得に失敗しました" onRetry={() => void writer.reload()} />
       </div>
     );
   }
@@ -115,7 +126,19 @@ export default function StoreProfilePage() {
         <p className="text-sm text-muted-foreground mt-1">店舗サイトの外観をカスタマイズします。</p>
       </div>
       <StoreActivationSection />
-      <StoreProfileForm initialData={config} onSubmit={handleSubmit} busy={busy} />
+      <StoreProfileForm
+        initialData={config}
+        onSubmit={handleSubmit}
+        busy={writer.busy}
+        locked={writer.conflict}
+      />
+      {writer.conflict && (
+        <VersionConflictNotice
+          className="mt-6"
+          busy={writer.busy}
+          onLoad={() => void writer.reload()}
+        />
+      )}
     </div>
   );
 }

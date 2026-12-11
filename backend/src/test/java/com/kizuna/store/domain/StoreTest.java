@@ -3,7 +3,7 @@ package com.kizuna.store.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.kizuna.shared.exception.ServiceException;
+import com.kizuna.shared.exception.ConflictException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -28,12 +28,14 @@ class StoreTest {
   }
 
   @Test
-  @DisplayName("稼働中の店舗を再度稼働させようとすると 400 で拒むこと（不可逆遷移の繰り返し拒否）")
+  @DisplayName("稼働中の店舗を再度稼働させようとすると 409 で拒むこと（不可逆遷移の繰り返し拒否）")
   void activate_whenAlreadyActive_isRejected() {
     Store store = new Store("稼働中店舗", "店", "active.kizuna.test");
     store.activate();
 
-    assertThatThrownBy(store::activate).isInstanceOf(ServiceException.class);
+    assertThatThrownBy(store::activate)
+        .isInstanceOf(ConflictException.class)
+        .hasMessage("この店舗は既に稼働中です");
 
     assertThat(store.getStatus()).isEqualTo(StoreStatus.ACTIVE);
   }

@@ -1,5 +1,5 @@
 import { SystemConfigResponse, SystemConfigUpdateRequest } from '../model/types';
-import { apiClient } from '@/shared/api';
+import { apiClient, ifMatch } from '@/shared/api';
 import { requireId } from '@/shared/lib';
 
 const BASE_URL = '/system-configs';
@@ -12,14 +12,16 @@ export const systemConfigService = {
     return response.data;
   },
 
-  // 設定の更新 (Client Component用)。宛先は設定キー 1 件で、本体は値だけを送る
+  // 設定の更新 (Client Component用)。宛先は設定キー 1 件で、本体は値だけ、版は If-Match で送る
   updateConfig: async (
     configKey: string | undefined,
-    data: SystemConfigUpdateRequest
+    data: SystemConfigUpdateRequest,
+    version: number
   ): Promise<SystemConfigResponse> => {
     const response = await apiClient.put<SystemConfigResponse>(
       `${BASE_URL}/${requireId(configKey, '設定')}`,
-      data
+      data,
+      ifMatch(version)
     );
     return response.data;
   },

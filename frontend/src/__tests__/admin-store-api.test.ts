@@ -54,18 +54,19 @@ describe('admin store api wrappers', () => {
       domain: 't.example.com',
     });
 
-    // 更新の端点は 204 No Content。body は返らない。
+    // 更新の端点は 204 No Content。body は返らない。版は If-Match で送る
     mockPut.mockResolvedValueOnce();
-    const updated = await adminStoreApi.update('3', { name: 'u', short_name: 'u' });
+    const updated = await adminStoreApi.update('3', { name: 'u', short_name: 'u' }, 4);
     expect(updated).toBeUndefined();
-    expect(mockPut).toHaveBeenCalledWith('/stores/3', {
-      name: 'u',
-      short_name: 'u',
-    });
+    expect(mockPut).toHaveBeenCalledWith(
+      '/stores/3',
+      { name: 'u', short_name: 'u' },
+      { headers: { 'If-Match': '"4"' } }
+    );
 
     mockDelete.mockResolvedValueOnce();
-    await adminStoreApi.delete('3');
-    expect(mockDelete).toHaveBeenCalledWith('/stores/3');
+    await adminStoreApi.delete('3', 5);
+    expect(mockDelete).toHaveBeenCalledWith('/stores/3', { headers: { 'If-Match': '"5"' } });
   });
 });
 
@@ -77,8 +78,8 @@ describe('admin store api wrappers', () => {
 describe('識別子を欠いた adminStoreApi', () => {
   const calls: [string, () => Promise<unknown>][] = [
     ['getById', () => adminStoreApi.getById(undefined)],
-    ['update', () => adminStoreApi.update(undefined, { name: 'n', short_name: 'n' })],
-    ['delete', () => adminStoreApi.delete(undefined)],
+    ['update', () => adminStoreApi.update(undefined, { name: 'n', short_name: 'n' }, 0)],
+    ['delete', () => adminStoreApi.delete(undefined, 0)],
   ];
 
   it.each(calls)('%s は要求を出さず、名乗る失敗を投げる', async (_name, call) => {

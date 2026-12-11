@@ -4,7 +4,10 @@ import { landingPath } from '../landing';
 const group: MenuTree = { tree: 'GROUP', items: [] };
 const store: MenuTree = { tree: 'STORE', items: [] };
 // /stores/me は作成日の新しい順で返す。先頭が作成日の最も新しい店舗。
-const stores = [{ id: 7 }, { id: 3 }];
+const stores = [
+  { id: 7, version: 0 },
+  { id: 3, version: 0 },
+];
 
 describe('landingPath（一階層目の先頭への着地）', () => {
   it.each([

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -16,6 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.storescope.PermissionHolderGuard;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
 import com.kizuna.shared.storescope.StoreScope;
@@ -65,6 +67,7 @@ class StoreControllerTest {
   @MockitoBean private StoreScopeHolder storeScopeHolder;
 
   private static final StoreScope SCOPE = new StoreScope(Set.of(1L));
+  private static final String STALE = "店舗が他の操作で更新されています。最新の状態を取得してやり直してください";
 
   @BeforeEach
   void resolveScope() {
@@ -98,12 +101,13 @@ class StoreControllerTest {
     mockMvc
         .perform(
             put("/stores/1")
+                .header("If-Match", "\"3\"")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\": \"店舗\", \"short_name\": \"店\"}")
                 .with(jwtUser(42L, "PERM_STORE_MANAGE")))
         .andExpect(status().isNoContent());
 
-    verify(storeRegistryService).update(eq(42L), eq(SCOPE), eq("1"), any());
+    verify(storeRegistryService).update(eq(42L), eq(SCOPE), eq("1"), eq(3L), any());
   }
 
   @ParameterizedTest
@@ -113,6 +117,7 @@ class StoreControllerTest {
     mockMvc
         .perform(
             put("/stores/1")
+                .header("If-Match", "\"3\"")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\": \"店舗\", \"short_name\": \"" + shortName + "\"}")
                 .with(jwtUser(42L, "PERM_STORE_MANAGE")))
@@ -126,6 +131,7 @@ class StoreControllerTest {
     mockMvc
         .perform(
             put("/stores/1")
+                .header("If-Match", "\"3\"")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\": \"店舗\"}")
                 .with(jwtUser(42L, "PERM_STORE_MANAGE")))
@@ -139,6 +145,7 @@ class StoreControllerTest {
     mockMvc
         .perform(
             put("/stores/1")
+                .header("If-Match", "\"3\"")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\": \"店舗\", \"short_name\": \"" + shortName + "\"}")
                 .with(jwtUser(42L, "PERM_STORE_MANAGE")))
@@ -204,7 +211,8 @@ class StoreControllerTest {
           "新",
           "shinjuku.example.test",
           StoreStatus.ACTIVE,
-          OffsetDateTime.parse("2026-01-02T03:04:05Z"));
+          OffsetDateTime.parse("2026-01-02T03:04:05Z"),
+          4L);
 
   // 公開のドメイン照会は frontend の middleware が読む。id は文字列で返す。
   @Test
@@ -220,7 +228,7 @@ class StoreControllerTest {
                 .json(
                     """
                     {"id":"7","name":"新宿店","short_name":"新","domain":"shinjuku.example.test",
-                     "status":"ACTIVE","created_at":"2026-01-02T03:04:05Z"}
+                     "status":"ACTIVE","created_at":"2026-01-02T03:04:05Z","version":4}
                     """,
                     JsonCompareMode.STRICT));
   }
@@ -236,7 +244,7 @@ class StoreControllerTest {
   }
 
   @Test
-  @DisplayName("GET /stores/me は授権店舗を id・name・short_name・status だけで返すこと")
+  @DisplayName("GET /stores/me は授権店舗を id・name・short_name・status・version だけで返すこと")
   void listAuthorizedWritesOnlySummaryFields() throws Exception {
     when(adminStoreService.listAuthorizedStores()).thenReturn(List.of(STORE));
 
@@ -247,9 +255,87 @@ class StoreControllerTest {
             content()
                 .json(
                     """
-                    [{"id":7,"name":"新宿店","short_name":"新","status":"ACTIVE"}]
+                    [{"id":7,"name":"新宿店","short_name":"新","status":"ACTIVE","version":4}]
                     """,
                     JsonCompareMode.STRICT));
+  }
+
+  @Test
+  @DisplayName("GET /stores/{id} は店舗の版を返すこと")
+  void getByIdWritesTheVersion() throws Exception {
+    when(storeRegistryService.getById(SCOPE, "7")).thenReturn(STORE);
+
+    mockMvc
+        .perform(get("/stores/7").with(jwtUser(42L, "PERM_STORE_MANAGE")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.version").value(4));
+  }
+
+  @Test
+  @DisplayName("PUT /stores/{id} は If-Match が無ければ 428 で、service を呼ばないこと")
+  void updateRequiresIfMatch() throws Exception {
+    mockMvc
+        .perform(
+            put("/stores/1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\": \"店舗\", \"short_name\": \"店\"}")
+                .with(jwtUser(42L, "PERM_STORE_MANAGE")))
+        .andExpect(status().isPreconditionRequired());
+
+    verifyNoInteractions(storeRegistryService);
+  }
+
+  @Test
+  @DisplayName("PUT /stores/{id} の版が古ければ 412 を返すこと")
+  void staleUpdateIsPreconditionFailed() throws Exception {
+    doThrow(new PreconditionFailedException(STALE))
+        .when(storeRegistryService)
+        .update(eq(42L), eq(SCOPE), eq("1"), eq(2L), any());
+
+    mockMvc
+        .perform(
+            put("/stores/1")
+                .header("If-Match", "\"2\"")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\": \"店舗\", \"short_name\": \"店\"}")
+                .with(jwtUser(42L, "PERM_STORE_MANAGE")))
+        .andExpect(status().isPreconditionFailed())
+        .andExpect(jsonPath("$.error").value(STALE));
+  }
+
+  @Test
+  @DisplayName("DELETE /stores/{id} は If-Match の版で service を呼び、204 を返すこと")
+  void deletePassesTheIfMatchVersion() throws Exception {
+    mockMvc
+        .perform(
+            delete("/stores/1").header("If-Match", "\"5\"").with(jwtUser(42L, "PERM_STORE_MANAGE")))
+        .andExpect(status().isNoContent());
+
+    verify(storeRegistryService).delete(42L, SCOPE, "1", 5L);
+  }
+
+  @Test
+  @DisplayName("DELETE /stores/{id} は If-Match が無ければ 428 で、service を呼ばないこと")
+  void deleteRequiresIfMatch() throws Exception {
+    mockMvc
+        .perform(delete("/stores/1").with(jwtUser(42L, "PERM_STORE_MANAGE")))
+        .andExpect(status().isPreconditionRequired());
+
+    verifyNoInteractions(storeRegistryService);
+  }
+
+  @Test
+  @DisplayName("DELETE /stores/{id} の版が古ければ 412 を返すこと")
+  void staleDeleteIsPreconditionFailed() throws Exception {
+    doThrow(new PreconditionFailedException(STALE))
+        .when(storeRegistryService)
+        .delete(42L, SCOPE, "1", 2L);
+
+    mockMvc
+        .perform(
+            delete("/stores/1").header("If-Match", "\"2\"").with(jwtUser(42L, "PERM_STORE_MANAGE")))
+        .andExpect(status().isPreconditionFailed())
+        .andExpect(jsonPath("$.error").value(STALE));
   }
 
   @Test
@@ -261,7 +347,8 @@ class StoreControllerTest {
         .perform(get("/stores/1").with(jwtUser(42L, "PERM_STORE_MANAGE")))
         .andExpect(status().isForbidden());
     mockMvc
-        .perform(delete("/stores/1").with(jwtUser(42L, "PERM_STORE_MANAGE")))
+        .perform(
+            delete("/stores/1").header("If-Match", "\"3\"").with(jwtUser(42L, "PERM_STORE_MANAGE")))
         .andExpect(status().isForbidden());
 
     verifyNoInteractions(storeRegistryService);

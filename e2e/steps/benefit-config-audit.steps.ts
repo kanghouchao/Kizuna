@@ -1,4 +1,4 @@
-import { expect } from "@playwright/test";
+import { expect, type APIRequestContext } from "@playwright/test";
 import { createBdd } from "playwright-bdd";
 import { randomUUID } from "node:crypto";
 import {
@@ -10,6 +10,7 @@ import {
   ifMatch,
   listAuditEvents,
   loginUser,
+  systemConfigVersion,
 } from "./store-api";
 
 const { Given, When, Then, After } = createBdd();
@@ -24,6 +25,11 @@ let operator = "",
   originalHost: string | null = null;
 
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+// 設定の書き込みは直前に読んだ行の版を載せる。版は設定を読める operator が読む
+const configHeaders = async (request: APIRequestContext, token: string, key: string) => ({
+  ...bearer(token),
+  ...ifMatch(await systemConfigVersion(request, operator, key)),
+});
 const rulePayload = (points: number, name: string) => ({
   name,
   store_scope_type: "ALL_STORES",
@@ -122,17 +128,18 @@ When(
     expect(stopped.status(), await stopped.text()).toBe(204);
 
     const configDenied = await request.put("/api/system-configs/smtp_host", {
-      headers: bearer(limited),
+      headers: await configHeaders(request, limited, "smtp_host"),
       data: { config_value: host },
     });
     expect(configDenied.status()).toBe(403);
     const invalid = await request.put("/api/system-configs/smtp_port", {
-      headers: bearer(operator),
+      headers: await configHeaders(request, operator, "smtp_port"),
       data: { config_value: secret },
     });
     expect(invalid.status()).toBe(400);
+    // 無い行には読める版が無いので、版は何でも 404 が先に返る
     const missing = await request.put("/api/system-configs/no_such_key", {
-      headers: bearer(operator),
+      headers: { ...bearer(operator), ...ifMatch(0) },
       data: { config_value: secret },
     });
     expect(missing.status()).toBe(404);
@@ -150,7 +157,7 @@ When(
       ["smtp_password", secret],
     ]) {
       const response = await request.put(`/api/system-configs/${key}`, {
-        headers: bearer(operator),
+        headers: await configHeaders(request, operator, key),
         data: { config_value: value },
       });
       expect(response.status(), await response.text()).toBe(200);
@@ -220,7 +227,7 @@ After({ tags: "@benefit-config-audit" }, async ({ request }) => {
     ["smtp_password", ""],
   ]) {
     const response = await request.put(`/api/system-configs/${key}`, {
-      headers: bearer(operator),
+      headers: await configHeaders(request, operator, key),
       data: { config_value: value },
     });
     expect(response.status(), await response.text()).toBe(200);

@@ -10,6 +10,8 @@ export interface SystemConfigResponse {
   description?: string;
   created_at?: string;
   updated_at?: string;
+  /** 設定行の版。更新の If-Match に送る */
+  version: number;
 }
 
 // システム設定更新リクエスト。宛先の設定キーはパスが持つため本体には載せない

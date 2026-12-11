@@ -9,8 +9,8 @@ function renderPicker(initial: number[]) {
     return (
       <StoreSetPicker
         stores={[
-          { id: 9, name: '店舗A' },
-          { id: 10, name: '店舗B' },
+          { id: 9, name: '店舗A', version: 0 },
+          { id: 10, name: '店舗B', version: 0 },
         ]}
         isLoading={false}
         failed={false}

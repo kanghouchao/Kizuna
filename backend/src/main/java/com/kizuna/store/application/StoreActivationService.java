@@ -20,13 +20,14 @@ public class StoreActivationService {
   private final CacheManager cacheManager;
   private final BusinessAudit businessAudit;
 
-  /** 稼働中へ遷移させる。既に稼働中なら集約が 400 で拒む。 */
+  /** 稼働中へ遷移させる。版の照合が先で、読み直した版でも既に稼働中なら集約が 409 で拒む。 */
   @Transactional
-  public void activate(long storeId, long actorId) {
+  public void activate(long storeId, long version, long actorId) {
     Store store =
         storeRepository
             .findById(storeId)
             .orElseThrow(() -> new NotFoundException("店舗が見つかりません: " + storeId));
+    store.requireVersion(version);
     var before =
         Map.of("status", store.getStatus().name(), "version", String.valueOf(store.getVersion()));
     store.activate();

@@ -1,6 +1,7 @@
 package com.kizuna.storeprofile.api;
 
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.storeprofile.api.dto.StoreProfileMapper;
 import com.kizuna.storeprofile.api.dto.StoreProfileResponse;
@@ -36,12 +37,16 @@ public class StoreProfileController {
   @PreAuthorize("hasAuthority('PERM_STORE_PROFILE_MANAGE')")
   public ResponseEntity<StoreProfileResponse> update(
       @CurrentStore Long storeId,
+      @IfMatchVersion long version,
       @Valid @RequestBody StoreProfileUpdateRequest request,
       Principal principal) {
     return ResponseEntity.ok(
         storeProfileMapper.toResponse(
             storeProfileService.update(
-                storeId, JwtClaims.userIdOf(principal), storeProfileMapper.toPatch(request))));
+                storeId,
+                version,
+                JwtClaims.userIdOf(principal),
+                storeProfileMapper.toPatch(request))));
   }
 
   @GetMapping("/public")

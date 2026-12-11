@@ -14,6 +14,7 @@ import com.kizuna.settings.application.SystemConfigService;
 import com.kizuna.settings.application.SystemConfigServiceImpl;
 import com.kizuna.settings.domain.SystemConfig;
 import com.kizuna.settings.domain.SystemConfigRepository;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
 import com.kizuna.user.application.BusinessAudit;
@@ -168,9 +169,14 @@ class BenefitConfigAuditIntegrationTest {
     seed(secretKey, "旧秘密", true);
     seed(plainKey, "old.example.test", false);
 
-    configs.updateConfig(ordinaryId, secretKey, SECRET);
-    configs.updateConfig(ordinaryId, plainKey, "new.example.test");
-    configs.updateConfig(ordinaryId, plainKey, "new.example.test");
+    configs.updateConfig(ordinaryId, secretKey, 0L, SECRET);
+    // 応答の版は書き込み後のもの。画面は同じ設定の次の保存にこれを送る
+    assertThat(configs.updateConfig(ordinaryId, plainKey, 0L, "new.example.test").version())
+        .isEqualTo(1L);
+    assertThat(configs.updateConfig(ordinaryId, plainKey, 1L, "new.example.test").version())
+        .isEqualTo(1L);
+    assertThatThrownBy(() -> configs.updateConfig(ordinaryId, plainKey, 0L, "stale.example.test"))
+        .isInstanceOf(PreconditionFailedException.class);
 
     var secretRow = audit(secretKey);
     assertThat(secretRow)
@@ -190,7 +196,8 @@ class BenefitConfigAuditIntegrationTest {
 
     failAuditFor("SYSTEM_CONFIG_UPDATED", "SYSTEM_CONFIG_UPDATED");
     try {
-      assertThatThrownBy(() -> configs.updateConfig(ordinaryId, plainKey, "rolled.example.test"))
+      assertThatThrownBy(
+              () -> configs.updateConfig(ordinaryId, plainKey, 1L, "rolled.example.test"))
           .isInstanceOf(DataIntegrityViolationException.class);
     } finally {
       jdbc.execute("alter table t_audit_events drop constraint ck_benefit_config_audit_test");

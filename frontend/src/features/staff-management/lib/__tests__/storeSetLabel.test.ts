@@ -1,8 +1,8 @@
 import { storeSetLabel } from '../storeSetLabel';
 
 const stores = [
-  { id: 1, name: '新宿店' },
-  { id: 2, name: '渋谷店' },
+  { id: 1, name: '新宿店', version: 0 },
+  { id: 2, name: '渋谷店', version: 0 },
 ];
 
 it('空の店舗集合は「担当店舗なし」と表す', () => {

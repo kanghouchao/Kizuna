@@ -5,14 +5,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.kizuna.settings.domain.SystemConfig;
 import com.kizuna.settings.domain.SystemConfigRepository;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.user.application.BusinessAudit;
 import java.util.List;
@@ -25,6 +29,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class SystemConfigServiceImplTest {
@@ -38,7 +43,8 @@ class SystemConfigServiceImplTest {
   @DisplayName("全設定を取得できること")
   void getAllConfigs() {
     // 準備
-    SystemConfig config = SystemConfig.builder().configKey("key1").configValue("value1").build();
+    SystemConfig config =
+        versioned(SystemConfig.builder().configKey("key1").configValue("value1").build());
 
     when(systemConfigRepository.findAll()).thenReturn(List.of(config));
 
@@ -56,7 +62,8 @@ class SystemConfigServiceImplTest {
   void getConfigsByCategory() {
     // 準備
     String category = "SMTP";
-    SystemConfig config = SystemConfig.builder().configKey("smtp_host").category(category).build();
+    SystemConfig config =
+        versioned(SystemConfig.builder().configKey("smtp_host").category(category).build());
 
     when(systemConfigRepository.findByCategory(category)).thenReturn(List.of(config));
 
@@ -77,35 +84,79 @@ class SystemConfigServiceImplTest {
     String newValue = "smtp.example.com";
     String configValue = newValue;
 
-    SystemConfig existingConfig = SystemConfig.builder().configKey(key).configValue("").build();
+    SystemConfig existingConfig =
+        versioned(SystemConfig.builder().configKey(key).configValue("").build());
     existingConfig.setId(1L);
     SystemConfig updatedConfig =
-        SystemConfig.builder().configKey(key).configValue(newValue).build();
+        versioned(SystemConfig.builder().configKey(key).configValue(newValue).build());
     updatedConfig.setId(1L);
 
     when(systemConfigRepository.findByConfigKey(key)).thenReturn(Optional.of(existingConfig));
-    when(systemConfigRepository.save(existingConfig)).thenReturn(updatedConfig);
+    when(systemConfigRepository.saveAndFlush(existingConfig)).thenReturn(updatedConfig);
 
     // 実行
-    SystemConfigView result = systemConfigService.updateConfig(9L, key, configValue);
+    SystemConfigView result = systemConfigService.updateConfig(9L, key, 0L, configValue);
 
     // 検証
     assertNotNull(result);
     assertEquals(newValue, result.configValue());
     assertEquals(newValue, existingConfig.getConfigValue());
-    verify(systemConfigRepository, times(1)).save(existingConfig);
+    verify(systemConfigRepository, times(1)).saveAndFlush(existingConfig);
+  }
+
+  // 版の照合は設定が見つかった後・値の検証より前。古い版は値が不正でも 412 で、何も書かない
+  @Test
+  @DisplayName("古い版の更新は値の検証より先に 412 で拒み、書き込まないこと")
+  void updateConfig_staleVersion_failsThePreconditionBeforeValidation() {
+    SystemConfig config =
+        versioned(SystemConfig.builder().configKey("smtp_port").valueType("NUMBER").build());
+    ReflectionTestUtils.setField(config, "version", 2L);
+    when(systemConfigRepository.findByConfigKey("smtp_port")).thenReturn(Optional.of(config));
+
+    assertThrows(
+        PreconditionFailedException.class,
+        () -> systemConfigService.updateConfig(9L, "smtp_port", 1L, "not-a-number"));
+
+    verify(systemConfigRepository, never()).saveAndFlush(any());
+    verifyNoInteractions(businessAudit);
+  }
+
+  @Test
+  @DisplayName("応答は書き込み後の版を持ち、秘匿設定の値は出さないこと")
+  void updateConfig_returnsTheVersionAfterTheWriteAndMasksTheSecret() {
+    SystemConfig config =
+        versioned(
+            SystemConfig.builder()
+                .configKey("smtp_password")
+                .configValue("old-secret")
+                .secret(true)
+                .build());
+    when(systemConfigRepository.findByConfigKey("smtp_password")).thenReturn(Optional.of(config));
+    when(systemConfigRepository.saveAndFlush(config))
+        .thenAnswer(
+            call -> {
+              ReflectionTestUtils.setField(config, "version", 1L);
+              return config;
+            });
+
+    SystemConfigView result =
+        systemConfigService.updateConfig(9L, "smtp_password", 0L, "new-secret");
+
+    assertEquals(1L, result.version());
+    assertNull(result.configValue());
   }
 
   @Test
   @DisplayName("数値型の設定に不正な値を指定すると例外が発生すること")
   void updateConfig_invalidNumber() {
     String configValue = "abc";
-    SystemConfig config = SystemConfig.builder().configKey("smtp_port").valueType("NUMBER").build();
+    SystemConfig config =
+        versioned(SystemConfig.builder().configKey("smtp_port").valueType("NUMBER").build());
     when(systemConfigRepository.findByConfigKey("smtp_port")).thenReturn(Optional.of(config));
 
     assertThrows(
         ServiceException.class,
-        () -> systemConfigService.updateConfig(9L, "smtp_port", configValue));
+        () -> systemConfigService.updateConfig(9L, "smtp_port", 0L, configValue));
   }
 
   @Test
@@ -113,13 +164,13 @@ class SystemConfigServiceImplTest {
   void updateConfig_numberBeyondIntRange() {
     String configValue = "9999999999";
     SystemConfig config =
-        SystemConfig.builder().configKey("point_usage_unit").valueType("NUMBER").build();
+        versioned(SystemConfig.builder().configKey("point_usage_unit").valueType("NUMBER").build());
     when(systemConfigRepository.findByConfigKey("point_usage_unit"))
         .thenReturn(Optional.of(config));
 
     assertThrows(
         ServiceException.class,
-        () -> systemConfigService.updateConfig(9L, "point_usage_unit", configValue));
+        () -> systemConfigService.updateConfig(9L, "point_usage_unit", 0L, configValue));
   }
 
   @Test
@@ -128,13 +179,14 @@ class SystemConfigServiceImplTest {
     String value = String.valueOf(Integer.MAX_VALUE);
     String configValue = value;
     SystemConfig config =
-        SystemConfig.builder().configKey("point_usage_unit").valueType("NUMBER").build();
+        versioned(SystemConfig.builder().configKey("point_usage_unit").valueType("NUMBER").build());
     when(systemConfigRepository.findByConfigKey("point_usage_unit"))
         .thenReturn(Optional.of(config));
-    when(systemConfigRepository.save(config)).thenReturn(config);
+    when(systemConfigRepository.saveAndFlush(config)).thenReturn(config);
 
     assertEquals(
-        value, systemConfigService.updateConfig(9L, "point_usage_unit", configValue).configValue());
+        value,
+        systemConfigService.updateConfig(9L, "point_usage_unit", 0L, configValue).configValue());
   }
 
   @Test
@@ -143,13 +195,17 @@ class SystemConfigServiceImplTest {
     // 読み手は解釈できない値を 00:00 へ倒すため、保存を通すと暦日と同じ挙動へ静かに入れ替わる。
     String configValue = "25:00";
     SystemConfig config =
-        SystemConfig.builder().configKey("business_date_change_time").valueType("TIME").build();
+        versioned(
+            SystemConfig.builder()
+                .configKey("business_date_change_time")
+                .valueType("TIME")
+                .build());
     when(systemConfigRepository.findByConfigKey("business_date_change_time"))
         .thenReturn(Optional.of(config));
 
     assertThrows(
         ServiceException.class,
-        () -> systemConfigService.updateConfig(9L, "business_date_change_time", configValue));
+        () -> systemConfigService.updateConfig(9L, "business_date_change_time", 0L, configValue));
   }
 
   @Test
@@ -157,13 +213,17 @@ class SystemConfigServiceImplTest {
   void updateConfig_timeWithFinerPrecision() {
     String configValue = "05:00:30";
     SystemConfig config =
-        SystemConfig.builder().configKey("business_date_change_time").valueType("TIME").build();
+        versioned(
+            SystemConfig.builder()
+                .configKey("business_date_change_time")
+                .valueType("TIME")
+                .build());
     when(systemConfigRepository.findByConfigKey("business_date_change_time"))
         .thenReturn(Optional.of(config));
 
     assertThrows(
         ServiceException.class,
-        () -> systemConfigService.updateConfig(9L, "business_date_change_time", configValue));
+        () -> systemConfigService.updateConfig(9L, "business_date_change_time", 0L, configValue));
   }
 
   @Test
@@ -171,13 +231,17 @@ class SystemConfigServiceImplTest {
   void updateConfig_timeAtEndOfDay() {
     String configValue = "24:00";
     SystemConfig config =
-        SystemConfig.builder().configKey("business_date_change_time").valueType("TIME").build();
+        versioned(
+            SystemConfig.builder()
+                .configKey("business_date_change_time")
+                .valueType("TIME")
+                .build());
     when(systemConfigRepository.findByConfigKey("business_date_change_time"))
         .thenReturn(Optional.of(config));
 
     assertThrows(
         ServiceException.class,
-        () -> systemConfigService.updateConfig(9L, "business_date_change_time", configValue));
+        () -> systemConfigService.updateConfig(9L, "business_date_change_time", 0L, configValue));
   }
 
   @Test
@@ -185,15 +249,19 @@ class SystemConfigServiceImplTest {
   void updateConfig_validTime() {
     String configValue = "05:00";
     SystemConfig config =
-        SystemConfig.builder().configKey("business_date_change_time").valueType("TIME").build();
+        versioned(
+            SystemConfig.builder()
+                .configKey("business_date_change_time")
+                .valueType("TIME")
+                .build());
     when(systemConfigRepository.findByConfigKey("business_date_change_time"))
         .thenReturn(Optional.of(config));
-    when(systemConfigRepository.save(config)).thenReturn(config);
+    when(systemConfigRepository.saveAndFlush(config)).thenReturn(config);
 
     assertEquals(
         "05:00",
         systemConfigService
-            .updateConfig(9L, "business_date_change_time", configValue)
+            .updateConfig(9L, "business_date_change_time", 0L, configValue)
             .configValue());
   }
 
@@ -201,11 +269,12 @@ class SystemConfigServiceImplTest {
   @DisplayName("秘匿設定の値はレスポンスでマスクされること")
   void getAllConfigs_masksSecret() {
     SystemConfig config =
-        SystemConfig.builder()
-            .configKey("smtp_password")
-            .configValue("secret-value")
-            .secret(true)
-            .build();
+        versioned(
+            SystemConfig.builder()
+                .configKey("smtp_password")
+                .configValue("secret-value")
+                .secret(true)
+                .build());
     when(systemConfigRepository.findAll()).thenReturn(List.of(config));
 
     List<SystemConfigView> result = systemConfigService.getAllConfigs();
@@ -218,7 +287,8 @@ class SystemConfigServiceImplTest {
   @DisplayName("getConfigValue で設定値を取得できること")
   void getConfigValue() {
     SystemConfig config =
-        SystemConfig.builder().configKey("smtp_host").configValue("smtp.example.com").build();
+        versioned(
+            SystemConfig.builder().configKey("smtp_host").configValue("smtp.example.com").build());
     when(systemConfigRepository.findByConfigKey("smtp_host")).thenReturn(Optional.of(config));
 
     assertEquals(Optional.of("smtp.example.com"), systemConfigService.getConfigValue("smtp_host"));
@@ -243,7 +313,7 @@ class SystemConfigServiceImplTest {
 
     // 実行・検証
     assertThrows(
-        NotFoundException.class, () -> systemConfigService.updateConfig(9L, key, configValue));
+        NotFoundException.class, () -> systemConfigService.updateConfig(9L, key, 0L, configValue));
   }
 
   @Test
@@ -383,16 +453,18 @@ class SystemConfigServiceImplTest {
   void updateConfig_retentionMonthsOutOfRange(String value) {
     // 負数は「既に満了」と読め、過大な値は満了日の計算が日付の範囲を超えて定期処理を毎回落とす
     SystemConfig config =
-        SystemConfig.builder()
-            .configKey("applicant_retention_rejected_months")
-            .valueType("NUMBER")
-            .build();
+        versioned(
+            SystemConfig.builder()
+                .configKey("applicant_retention_rejected_months")
+                .valueType("NUMBER")
+                .build());
     when(systemConfigRepository.findByConfigKey("applicant_retention_rejected_months"))
         .thenReturn(Optional.of(config));
 
     assertThrows(
         ServiceException.class,
-        () -> systemConfigService.updateConfig(9L, "applicant_retention_rejected_months", value));
+        () ->
+            systemConfigService.updateConfig(9L, "applicant_retention_rejected_months", 0L, value));
   }
 
   @ParameterizedTest
@@ -400,16 +472,17 @@ class SystemConfigServiceImplTest {
   @DisplayName("保持期間に整数以外を指定すると例外が発生すること")
   void updateConfig_nonIntegerRetentionMonths(String value) {
     SystemConfig config =
-        SystemConfig.builder()
-            .configKey("applicant_retention_hired_months")
-            .valueType("NUMBER")
-            .build();
+        versioned(
+            SystemConfig.builder()
+                .configKey("applicant_retention_hired_months")
+                .valueType("NUMBER")
+                .build());
     when(systemConfigRepository.findByConfigKey("applicant_retention_hired_months"))
         .thenReturn(Optional.of(config));
 
     assertThrows(
         ServiceException.class,
-        () -> systemConfigService.updateConfig(9L, "applicant_retention_hired_months", value));
+        () -> systemConfigService.updateConfig(9L, "applicant_retention_hired_months", 0L, value));
   }
 
   @ParameterizedTest
@@ -417,18 +490,19 @@ class SystemConfigServiceImplTest {
   @DisplayName("保持期間は 0〜1200 か月の整数と空欄（未設定）を保存できること")
   void updateConfig_acceptsRetentionMonths(String value) {
     SystemConfig config =
-        SystemConfig.builder()
-            .configKey("applicant_retention_withdrawn_months")
-            .valueType("NUMBER")
-            .build();
+        versioned(
+            SystemConfig.builder()
+                .configKey("applicant_retention_withdrawn_months")
+                .valueType("NUMBER")
+                .build());
     when(systemConfigRepository.findByConfigKey("applicant_retention_withdrawn_months"))
         .thenReturn(Optional.of(config));
-    when(systemConfigRepository.save(config)).thenReturn(config);
+    when(systemConfigRepository.saveAndFlush(config)).thenReturn(config);
 
     assertEquals(
         value,
         systemConfigService
-            .updateConfig(9L, "applicant_retention_withdrawn_months", value)
+            .updateConfig(9L, "applicant_retention_withdrawn_months", 0L, value)
             .configValue());
   }
 
@@ -480,16 +554,25 @@ class SystemConfigServiceImplTest {
   @ValueSource(strings = {"0", "366", "-3"})
   void updateConfig_expiryNoticeDaysOutOfRange(String value) {
     SystemConfig config =
-        SystemConfig.builder().configKey("point_expiry_notice_days").valueType("NUMBER").build();
+        versioned(
+            SystemConfig.builder()
+                .configKey("point_expiry_notice_days")
+                .valueType("NUMBER")
+                .build());
     when(systemConfigRepository.findByConfigKey("point_expiry_notice_days"))
         .thenReturn(Optional.of(config));
 
     assertThrows(
         ServiceException.class,
-        () -> systemConfigService.updateConfig(9L, "point_expiry_notice_days", value));
+        () -> systemConfigService.updateConfig(9L, "point_expiry_notice_days", 0L, value));
   }
 
   private SystemConfig config(String key, String value) {
-    return SystemConfig.builder().configKey(key).configValue(value).build();
+    return versioned(SystemConfig.builder().configKey(key).configValue(value).build());
+  }
+
+  private static SystemConfig versioned(SystemConfig config) {
+    ReflectionTestUtils.setField(config, "version", 0L);
+    return config;
   }
 }
