@@ -42,6 +42,7 @@ public final class ShiftViews {
       Actor updatedBy,
       OffsetDateTime createdAt,
       OffsetDateTime updatedAt,
+      Long version,
       RequestLineage origin,
       AttendanceLineage attendance) {}
 

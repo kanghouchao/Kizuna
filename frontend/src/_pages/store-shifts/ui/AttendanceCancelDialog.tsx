@@ -55,7 +55,6 @@ export function AttendanceCancelDialog({
     if (open) reset({ reason: '' });
   }, [open, reset]);
 
-  // 理由の入力はダイアログにあり、取り直すのは背後の一覧なので、競合ではすぐ取り直し、入力は残して送り直させる
   const submit = async (values: CancelFormValues) => {
     if (attendance === null || version === undefined) return;
     const outcome = await writer.write(

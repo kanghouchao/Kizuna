@@ -76,6 +76,7 @@ public class ShiftLineageService {
         actor(shift.getUpdatedBy(), actorNames),
         shift.getCreatedAt(),
         shift.getUpdatedAt(),
+        shift.getVersion(),
         origin == null ? null : toLineage(origin, actorNames),
         attendance == null ? null : toLineage(attendance, actorNames));
   }

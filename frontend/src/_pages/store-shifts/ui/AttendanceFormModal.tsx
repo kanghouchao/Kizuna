@@ -153,7 +153,6 @@ export function AttendanceFormModal({
       );
     }
     if (version === undefined) return;
-    // 入力はダイアログにあり、取り直すのは背後の一覧なので、競合ではすぐ取り直し、入力は残して送り直させる
     const outcome = await writer.write(
       () =>
         attendanceApi.correct(

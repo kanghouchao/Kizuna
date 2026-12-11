@@ -50,6 +50,7 @@ import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
@@ -339,6 +340,27 @@ class ShiftAuditIntegrationTest {
                 String.class,
                 attendanceId))
         .noneMatch(v -> v.contains("秘密"));
+  }
+
+  @Test
+  @DisplayName("シフトの無い飛び込みの実績も、今の版で訂正できること")
+  void walkInAttendanceWithoutShiftIsCorrectedWithItsCurrentVersion() {
+    var attendanceId = actuals.record(1L, attendance(null).command(), 9L).getId();
+    var correction = new AttendanceCorrectionRequest();
+    correction.setBusinessDate(date);
+    correction.setActualStartAt(date.atTime(11, 0));
+    correction.setWaitingPlace("別の場所");
+
+    actuals.correct(
+        1L, attendanceId, version("t_attendances", attendanceId), correction.command(), 9L);
+
+    assertThat(
+            jdbc.queryForMap(
+                "select shift_id, version, waiting_place from t_attendances where id=?",
+                attendanceId))
+        .containsEntry("shift_id", null)
+        .containsEntry("version", 1L)
+        .containsEntry("waiting_place", "別の場所");
   }
 
   @Test

@@ -172,7 +172,7 @@ public class RemunerationManagementService {
         receipt -> guarantee(storeId, receipt));
   }
 
-  // 時間線の錠の下で読み直した条件の行の版を照合する。時間線は版によらず進め、同じ本人への登録に変化を知らせる。
+  // 時間線のロックの下で読み直した条件の行の版を照合する。時間線は版によらず進め、同じ本人への登録に変化を知らせる。
   private GuaranteeTimeline lockedForChange(Long storeId, GuaranteeTerm term, long version) {
     var timeline = records.lockedTimeline(storeId, term.getPersonId());
     records.refreshForWrite(term);

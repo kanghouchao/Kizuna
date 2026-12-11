@@ -155,13 +155,13 @@ export default function ShiftsPage() {
    * 通った行は落ちた行があっても応答で差し替える。版の競合で落ちた行があれば一覧を取り直す。
    */
   const changePublication = async (targets: ShiftResponse[], published: boolean) => {
-    const rows = targets.filter(s => s.id !== undefined && s.version !== undefined);
+    const rows = targets.filter(s => s.id !== undefined);
     if (rows.length === 0) return;
     let failedCount = 0;
     const outcome = await shiftWriter.write(
       async () => {
         const results = await Promise.allSettled(
-          rows.map(s => shiftApi.changePublication(s.id, published, s.version as number))
+          rows.map(s => shiftApi.changePublication(s.id, published, s.version))
         );
         // 取り直しに倒すと、切り替えたばかりのタイムラインが読み込み表示で一瞬消える
         results.forEach(r => r.status === 'fulfilled' && replaceShift(r.value));
@@ -207,7 +207,7 @@ export default function ShiftsPage() {
         else notify.error(getApiErrorMessage(error, 'シフトの削除に失敗しました'));
       },
       // 取り直しが終わるまで削除口を塞ぐ。消えた行をもう一度削除させない
-      onSuccess: () => reloadShifts(),
+      onSuccess: () => shiftWriter.reload(),
     });
     if (outcome === 'conflict') await shiftWriter.reload();
     // 確認ダイアログは押した時点で閉じるので、送らなかったことを黙って捨てない
@@ -233,7 +233,7 @@ export default function ShiftsPage() {
   const shiftsError = (
     <RegionError
       message="シフトの取得に失敗しました"
-      onRetry={() => void reloadShifts()}
+      onRetry={() => void shiftWriter.reload()}
       className="justify-center p-8"
     />
   );
@@ -306,7 +306,7 @@ export default function ShiftsPage() {
             shifts={dayShifts}
             casts={casts}
             loading={loading}
-            failure={{ failed: shiftsFailure !== null, onRetry: () => void reloadShifts() }}
+            failure={{ failed: shiftsFailure !== null, onRetry: () => void shiftWriter.reload() }}
             onChangeDate={setSelectedDate}
             onAddShift={openAdd}
             onEditShift={openEdit}
@@ -346,8 +346,8 @@ export default function ShiftsPage() {
             recordsFailure={{
               failed: shiftsFailure !== null || attendancesFailure !== null,
               onRetry: () => {
-                void reloadShifts();
-                void reloadAttendances();
+                void shiftWriter.reload();
+                void attendanceWriter.reload();
               },
             }}
             absencesFailure={{
@@ -366,7 +366,7 @@ export default function ShiftsPage() {
           />
         </TabsContent>
         <TabsContent value={REQUESTS_TAB} className="mt-6">
-          <ShiftRequestInbox casts={casts} onApproved={() => void reloadShifts()} />
+          <ShiftRequestInbox casts={casts} onApproved={() => void shiftWriter.reload()} />
         </TabsContent>
       </Tabs>
 
@@ -379,7 +379,7 @@ export default function ShiftsPage() {
         writer={shiftWriter}
         hasAttendance={editing?.id !== undefined && attendedShifts.has(editing.id)}
         defaultDate={selectedDate}
-        onSaved={() => void reloadShifts()}
+        onSaved={() => void shiftWriter.reload()}
       />
 
       <AttendanceFormModal
@@ -395,7 +395,7 @@ export default function ShiftsPage() {
             : undefined
         }
         writer={attendanceWriter}
-        onSaved={() => void reloadAttendanceViews()}
+        onSaved={() => void attendanceWriter.reload()}
       />
 
       <AttendanceCancelDialog
@@ -406,7 +406,7 @@ export default function ShiftsPage() {
           cancelling === null ? undefined : attendances.find(a => a.id === cancelling.id)?.version
         }
         writer={attendanceWriter}
-        onCancelled={() => void reloadAttendanceViews()}
+        onCancelled={() => void attendanceWriter.reload()}
       />
 
       {/* 一覧の行から呼ばれるので、どの行を消すのかは確認の側でも名乗る */}

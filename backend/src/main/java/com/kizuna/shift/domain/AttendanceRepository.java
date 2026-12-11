@@ -18,11 +18,11 @@ public interface AttendanceRepository extends StoreScopedRepository<Attendance> 
   }
 
   /**
-   * 実績より先に押さえるシフトを、実績をロックせず実体も読み込まずに引く。押さえる順序はシフト → 実績（ADR 0016）。 shift_id が
-   * null（飛び込み）でも行があれば値を返すので、行の有無と取り違えない。
+   * 実績より先に押さえるシフトを、実績をロックせず実体も読み込まずに引く。押さえる順序はシフト → 実績（ADR 0016）。 列が shift_id 一つだと
+   * null（飛び込み）の行が空の結果に化けるため、id も引いて行の有無と取り違えないようにする。
    */
   @Query(
-      "select a.shiftId as shiftId from com.kizuna.shift.domain.Attendance a"
+      "select a.id as id, a.shiftId as shiftId from com.kizuna.shift.domain.Attendance a"
           + " where a.id = :id and a.storeId = :storeId")
   Optional<ShiftLink> findShiftLink(@Param("id") String id, @Param("storeId") Long storeId);
 

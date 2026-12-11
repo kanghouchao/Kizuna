@@ -49,7 +49,6 @@ export interface CastSummaryResponse {
   hip?: number;
   display_order?: number;
   invitation_status?: CastInvitationStatus;
-  // 在籍の版
   version: number;
 }
 
@@ -175,7 +174,6 @@ export interface CastEnrollmentStatusResponse {
 
 export interface CastPublicationResponse {
   publication_status: CastPublicationStatus;
-  // 在籍の版
   version: number;
 }
 

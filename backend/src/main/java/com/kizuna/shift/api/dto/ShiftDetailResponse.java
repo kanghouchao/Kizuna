@@ -36,6 +36,7 @@ public class ShiftDetailResponse {
 
   private OffsetDateTime createdAt;
   private OffsetDateTime updatedAt;
+  private Long version;
 
   /**
    * このシフトを生んだ出勤希望（NEW）。店舗が直接作成したシフトでは出ない。
@@ -61,6 +62,7 @@ public class ShiftDetailResponse {
         .updatedBy(ActorResponse.of(d.updatedBy()))
         .createdAt(d.createdAt())
         .updatedAt(d.updatedAt())
+        .version(d.version())
         .origin(ShiftRequestLineageResponse.of(d.origin()))
         .attendance(AttendanceLineageResponse.of(d.attendance()))
         .build();
