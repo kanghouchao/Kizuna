@@ -47,7 +47,7 @@ export function ServiceEditor({
       if (!id || !current) return serviceApi.create(values);
       const { name, duration_minutes, charge_type, price, remuneration } = values;
       const body = { name, duration_minutes, charge_type, price, remuneration };
-      return serviceApi.update(id, { ...body, expected_version: current.version });
+      return serviceApi.update(id, body, current.version);
     };
     const outcome = await writer.write(send, {
       success: 'サービスを保存しました',

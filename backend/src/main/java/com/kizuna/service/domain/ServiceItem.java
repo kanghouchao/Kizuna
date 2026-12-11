@@ -1,6 +1,6 @@
 package com.kizuna.service.domain;
 
-import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import jakarta.persistence.Column;
@@ -40,8 +40,8 @@ public class ServiceItem extends StoreScopedEntity {
     return item;
   }
 
-  public boolean replace(ServiceTerms next, long expectedVersion) {
-    requireEditable(expectedVersion);
+  public boolean replace(ServiceTerms next, long version) {
+    requireEditable(version);
     if (terms.getKind() != next.getKind()) throw new ServiceException("サービス種別は変更できません");
     if (terms.equals(next)) return false;
     if (!Objects.equals(terms.getDurationMinutes(), next.getDurationMinutes())
@@ -53,15 +53,16 @@ public class ServiceItem extends StoreScopedEntity {
     return true;
   }
 
-  public void delete(long expectedVersion) {
-    requireEditable(expectedVersion);
+  public void delete(long version) {
+    requireEditable(version);
     deleted = true;
     revisionNumber++;
   }
 
-  private void requireEditable(long expectedVersion) {
+  // 応答の version は改訂番号なので、JPA の @Version ではなくこれと比べる
+  private void requireEditable(long version) {
+    if (version != revisionNumber)
+      throw new PreconditionFailedException("設定が変更されています。最新の内容を再取得して確認してください");
     if (deleted) throw new ServiceException("削除済みのサービスは変更できません");
-    if (expectedVersion != revisionNumber)
-      throw new ConflictException("設定が変更されています。最新の内容を再取得して確認してください");
   }
 }

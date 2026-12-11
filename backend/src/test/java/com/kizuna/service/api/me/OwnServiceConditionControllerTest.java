@@ -4,9 +4,11 @@ import static com.kizuna.shared.web.JwtRequests.jwtUser;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.kizuna.service.application.OwnConsentCommand;
@@ -17,6 +19,8 @@ import com.kizuna.service.domain.ConsentStatus;
 import com.kizuna.service.domain.ServiceItem;
 import com.kizuna.service.domain.ServiceKind;
 import com.kizuna.settings.application.SystemConfigService;
+import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
 import com.kizuna.shared.storescope.StoreScopeHolder;
 import com.kizuna.user.application.StoreScopeResolver;
@@ -33,6 +37,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /** 本人のサービス条件は store_id で指名した店舗を service へ渡すこと。 */
 @WebMvcTest(OwnServiceConditionController.class)
@@ -45,6 +50,11 @@ class OwnServiceConditionControllerTest {
 
   private static final Long STORE_ID = 7L;
   private static final long CAST_USER_ID = 12L;
+
+  private static final String DECISION =
+      """
+      {"terms_version": 1, "decision": "ACCEPTED"}
+      """;
 
   @Autowired private MockMvc mockMvc;
 
@@ -70,9 +80,9 @@ class OwnServiceConditionControllerTest {
   }
 
   @Test
-  @DisplayName("受諾の決定は store_id の店舗で service を呼ぶこと")
-  void decidePassesTheNamedStore() throws Exception {
-    when(service.decide(eq(STORE_ID), eq(CAST_USER_ID), eq("s1"), any()))
+  @DisplayName("受諾の決定は store_id の店舗と If-Match の意思版で service を呼ぶこと")
+  void decidePassesTheNamedStoreAndTheIfMatchVersion() throws Exception {
+    when(service.decide(eq(STORE_ID), eq(CAST_USER_ID), eq("s1"), eq(0L), any()))
         .thenReturn(
             new OwnServiceCondition(
                 "s1",
@@ -87,19 +97,52 @@ class OwnServiceConditionControllerTest {
                 ConsentStatus.ACCEPTED,
                 1L));
     mockMvc
+        .perform(consent().header("If-Match", "\"0\"").content(DECISION))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.consent_version").value(1));
+
+    verify(service)
+        .decide(
+            STORE_ID, CAST_USER_ID, "s1", 0L, new OwnConsentCommand(1L, ConsentDecision.ACCEPTED));
+  }
+
+  @Test
+  @DisplayName("受諾の決定は If-Match が無ければ 428、本文に意思版が残れば 400 で、service を呼ばないこと")
+  void decideRequiresIfMatchAndRejectsTheConsentVersionInTheBody() throws Exception {
+    mockMvc.perform(consent().content(DECISION)).andExpect(status().isPreconditionRequired());
+    mockMvc
         .perform(
-            put("/me/service-conditions/s1/consent")
-                .param("store_id", STORE_ID.toString())
-                .with(jwtUser(CAST_USER_ID, "ROLE_CAST"))
-                .contentType(MediaType.APPLICATION_JSON)
+            consent()
+                .header("If-Match", "\"0\"")
                 .content(
                     """
                     {"terms_version": 1, "consent_version": 0, "decision": "ACCEPTED"}
                     """))
-        .andExpect(status().isOk());
+        .andExpect(status().isBadRequest());
 
-    verify(service)
-        .decide(
-            STORE_ID, CAST_USER_ID, "s1", new OwnConsentCommand(1L, 0L, ConsentDecision.ACCEPTED));
+    verifyNoInteractions(service);
+  }
+
+  @Test
+  @DisplayName("意思版が古ければ 412、条件版が古ければ 409 を返すこと")
+  void staleConsentIsPreconditionFailedAndStaleTermsAreAConflict() throws Exception {
+    when(service.decide(eq(STORE_ID), eq(CAST_USER_ID), eq("s1"), eq(0L), any()))
+        .thenThrow(new PreconditionFailedException("意思が変更されています。最新の内容を再取得して確認してください"));
+    when(service.decide(eq(STORE_ID), eq(CAST_USER_ID), eq("s1"), eq(1L), any()))
+        .thenThrow(new ConflictException("条件が変更されています。最新の内容を再取得して確認してください"));
+
+    mockMvc
+        .perform(consent().header("If-Match", "\"0\"").content(DECISION))
+        .andExpect(status().isPreconditionFailed());
+    mockMvc
+        .perform(consent().header("If-Match", "\"1\"").content(DECISION))
+        .andExpect(status().isConflict());
+  }
+
+  private static MockHttpServletRequestBuilder consent() {
+    return put("/me/service-conditions/s1/consent")
+        .param("store_id", STORE_ID.toString())
+        .with(jwtUser(CAST_USER_ID, "ROLE_CAST"))
+        .contentType(MediaType.APPLICATION_JSON);
   }
 }

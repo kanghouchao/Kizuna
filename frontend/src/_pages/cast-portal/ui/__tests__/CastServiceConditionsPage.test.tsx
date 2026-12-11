@@ -64,11 +64,12 @@ it('受諾の前に下部シートで店舗・サービス・金額を示し、�
   expect(ownServiceApi.decide).not.toHaveBeenCalled();
   fireEvent.click(within(sheet).getByRole('button', { name: '確認して受諾する' }));
   await waitFor(() =>
-    expect(ownServiceApi.decide).toHaveBeenCalledWith('1', 's', {
-      terms_version: 1,
-      consent_version: 0,
-      decision: 'ACCEPTED',
-    })
+    expect(ownServiceApi.decide).toHaveBeenCalledWith(
+      '1',
+      's',
+      { terms_version: 1, decision: 'ACCEPTED' },
+      0
+    )
   );
 });
 
@@ -123,8 +124,9 @@ it('無料のサービスはお客様料金を「無料」と出す', async () =
   expect(within(await card('追加')).getByText('お客様料金').nextSibling).toHaveTextContent('無料');
 });
 
-it('競合のあとは自動で送り直さず、最新の内容を確かめるよう求める', async () => {
-  jest.mocked(ownServiceApi.decide).mockRejectedValue({ response: { status: 409 } });
+// 412 は意思版が古いとき、409 は条件版が古いとき。どちらも条件を読み直させる
+it.each([412, 409])('%s のあとは自動で送り直さず、最新の内容を確かめるよう求める', async status => {
+  jest.mocked(ownServiceApi.decide).mockRejectedValue({ response: { status } });
   render(<CastServiceConditionsPage />);
   fireEvent.click(within(await card('追加')).getByRole('button', { name: '受諾する' }));
   fireEvent.click(await screen.findByRole('button', { name: '確認して受諾する' }));
@@ -134,6 +136,30 @@ it('競合のあとは自動で送り直さず、最新の内容を確かめる�
   expect(ownServiceApi.decide).toHaveBeenCalledTimes(1);
   await waitFor(() =>
     expect(screen.queryByRole('button', { name: '確認して受諾する' })).not.toBeInTheDocument()
+  );
+});
+
+it('意思版の競合のあとは取り直した一覧の版で送り直せる', async () => {
+  jest
+    .mocked(ownServiceApi.decide)
+    .mockRejectedValueOnce({ response: { status: 412 } })
+    .mockResolvedValueOnce({ ...item, consent_status: 'ACCEPTED', consent_version: 2 });
+  render(<CastServiceConditionsPage />);
+  fireEvent.click(within(await card('追加')).getByRole('button', { name: '受諾する' }));
+  jest
+    .mocked(ownServiceApi.list)
+    .mockResolvedValue(page({ ...item, consent_status: 'REJECTED', consent_version: 1 }));
+  fireEvent.click(await screen.findByRole('button', { name: '確認して受諾する' }));
+  const reloaded = await card('追加');
+  await within(reloaded).findByText('拒否済み');
+  fireEvent.click(within(reloaded).getByRole('button', { name: '受諾する' }));
+  fireEvent.click(await screen.findByRole('button', { name: '確認して受諾する' }));
+  await waitFor(() => expect(ownServiceApi.decide).toHaveBeenCalledTimes(2));
+  expect(ownServiceApi.decide).toHaveBeenLastCalledWith(
+    '1',
+    's',
+    { terms_version: 1, decision: 'ACCEPTED' },
+    1
   );
 });
 

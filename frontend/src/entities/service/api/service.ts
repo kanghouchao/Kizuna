@@ -1,4 +1,4 @@
-import { apiClient, fromSpringPage, PageResult } from '@/shared/api';
+import { apiClient, fromSpringPage, ifMatch, PageResult } from '@/shared/api';
 import {
   ServiceCreateRequest,
   ServiceUpdateRequest,
@@ -22,13 +22,12 @@ export const serviceApi = {
   async create(body: ServiceCreateRequest): Promise<{ id: string }> {
     return (await apiClient.post('/services', body)).data;
   },
-  async update(id: string, body: ServiceUpdateRequest): Promise<ServiceResponse> {
-    return (await apiClient.put(`/services/${encodeURIComponent(id)}`, body)).data;
+  async update(id: string, body: ServiceUpdateRequest, version: number): Promise<ServiceResponse> {
+    const url = `/services/${encodeURIComponent(id)}`;
+    return (await apiClient.put(url, body, ifMatch(version))).data;
   },
-  async remove(id: string, expectedVersion: number): Promise<void> {
-    await apiClient.delete(`/services/${encodeURIComponent(id)}`, {
-      params: { expected_version: expectedVersion },
-    });
+  async remove(id: string, version: number): Promise<void> {
+    await apiClient.delete(`/services/${encodeURIComponent(id)}`, ifMatch(version));
   },
   async history(id: string, page = 0): Promise<PageResult<ServiceRevisionResponse>> {
     return fromSpringPage(

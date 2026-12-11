@@ -195,8 +195,8 @@ Then('完了アーカイブに請求 {string} の行が現れる', async ({ page
 When('設定コースを改定して受注へ適用する', async ({ page, request }) => {
   const token = await loginAsStoreAdmin(request);
   const updated = await request.put(`/api/services/${courseId}`, {
-    headers: { ...STORE_HEADERS, 'X-Store-ID': storeId, Authorization: `Bearer ${token}` },
-    data: { name: courseName, duration_minutes: 90, price: 18000, remuneration: 11000, expected_version: courseVersion },
+    headers: { ...STORE_HEADERS, 'X-Store-ID': storeId, Authorization: `Bearer ${token}`, ...ifMatch(courseVersion) },
+    data: { name: courseName, duration_minutes: 90, price: 18000, remuneration: 11000 },
   });
   expect(updated.status()).toBe(200);
   courseVersion = 2;
@@ -215,8 +215,8 @@ When('設定コースを改定して受注へ適用する', async ({ page, reque
 
 When('設定を削除して過去のコースへ理由付きで訂正する', async ({ page, request }) => {
   const token = await loginAsStoreAdmin(request);
-  const deleted = await request.delete(`/api/services/${courseId}?expected_version=${courseVersion}`, {
-    headers: { ...STORE_HEADERS, 'X-Store-ID': storeId, Authorization: `Bearer ${token}` },
+  const deleted = await request.delete(`/api/services/${courseId}`, {
+    headers: { ...STORE_HEADERS, 'X-Store-ID': storeId, Authorization: `Bearer ${token}`, ...ifMatch(courseVersion) },
   });
   expect(deleted.status()).toBe(204);
   courseId = '';
@@ -282,8 +282,8 @@ Then('グループ級から同じ訂正の費用と報酬を照会できる', as
 After(async ({ request }) => {
   const token = await loginAsStoreAdmin(request);
   if (courseId) {
-    const deleted = await request.delete(`/api/services/${courseId}?expected_version=${courseVersion}`, {
-      headers: { ...STORE_HEADERS, 'X-Store-ID': storeId, Authorization: `Bearer ${token}` },
+    const deleted = await request.delete(`/api/services/${courseId}`, {
+      headers: { ...STORE_HEADERS, 'X-Store-ID': storeId, Authorization: `Bearer ${token}`, ...ifMatch(courseVersion) },
     });
     expect(deleted.status()).toBe(204);
     courseId = '';

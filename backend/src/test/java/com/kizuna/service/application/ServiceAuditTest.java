@@ -130,13 +130,15 @@ class ServiceAuditTest {
     settings.update(
         STORE_ID,
         "service",
-        new ServiceSettingsCommand.Update("旧い秘密", 60, null, 12000, 6000, 1L),
+        1L,
+        new ServiceSettingsCommand.Update("旧い秘密", 60, null, 12000, 6000),
         9L);
     assertThat(recorded).isEmpty();
     settings.update(
         STORE_ID,
         "service",
-        new ServiceSettingsCommand.Update("新しい秘密", 60, null, 12000, 6000, 1L),
+        1L,
+        new ServiceSettingsCommand.Update("新しい秘密", 60, null, 12000, 6000),
         9L);
     assertThat(recorded)
         .singleElement()
@@ -212,7 +214,7 @@ class ServiceAuditTest {
               event.setId("decision-event");
               return event;
             });
-    own.decide(STORE_ID, 9L, "service", new OwnConsentCommand(1L, 0L, ConsentDecision.ACCEPTED));
+    own.decide(STORE_ID, 9L, "service", 0L, new OwnConsentCommand(1L, ConsentDecision.ACCEPTED));
     assertThat(recorded)
         .singleElement()
         .satisfies(
@@ -237,9 +239,9 @@ class ServiceAuditTest {
                   .containsEntry("decision", "ACCEPTED")
                   .containsEntry("service_revision_id", "revision");
             });
-    own.decide(STORE_ID, 9L, "service", new OwnConsentCommand(1L, 1L, ConsentDecision.ACCEPTED));
+    own.decide(STORE_ID, 9L, "service", 1L, new OwnConsentCommand(1L, ConsentDecision.ACCEPTED));
     assertThat(recorded).hasSize(1);
-    own.decide(STORE_ID, 9L, "service", new OwnConsentCommand(1L, 1L, ConsentDecision.REJECTED));
+    own.decide(STORE_ID, 9L, "service", 1L, new OwnConsentCommand(1L, ConsentDecision.REJECTED));
     assertThat(recorded).hasSize(2);
     assertThat(recorded.getLast().getBeforeValues()).containsEntry("decision", "ACCEPTED");
     assertThat(recorded.getLast().getAfterValues()).containsEntry("decision", "REJECTED");

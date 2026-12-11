@@ -26,6 +26,7 @@ import {
   loginAsStoreAdmin,
   loginViaUiAndEnterStore,
   loginUser,
+  ifMatch,
   type ServiceSettingChange,
 } from "./store-api";
 
@@ -195,10 +196,9 @@ When("設定と本人選択を変更し同値と拒否条件を確認する", as
       charge_type: "PAID",
       price: 2000,
       remuneration: 1500,
-      expected_version: 1,
     };
     const unchanged = await auditIds(request);
-    await updateServiceSetting(request, actor.token, id, original, storeId);
+    await updateServiceSetting(request, actor.token, id, original, 1, storeId);
     expect(await auditIds(request)).toEqual(unchanged);
     expect(
       (
@@ -215,7 +215,7 @@ When("設定と本人選択を変更し同値と拒否条件を確認する", as
     ).toBe("ACCEPTED");
     const renamed = { ...original, name: `${secret}-変更` };
     expect(
-      (await updateServiceSetting(request, actor.token, id, renamed, storeId))
+      (await updateServiceSetting(request, actor.token, id, renamed, 1, storeId))
         .version,
     ).toBe(2);
     const same = await auditIds(request);
@@ -234,50 +234,47 @@ When("設定と本人選択を変更し同値と拒否条件を確認する", as
       charge_type: "FREE",
       price: 0,
       remuneration: 0,
-      expected_version: 2,
     };
     expect(
-      (await updateServiceSetting(request, actor.token, id, changed, storeId))
+      (await updateServiceSetting(request, actor.token, id, changed, 2, storeId))
         .version,
     ).toBe(3);
     const beforeDenials = await auditIds(request);
     expect(
       (
         await request.put(`/api/services/${id}`, {
-          headers: headers(actor.token),
+          headers: { ...headers(actor.token), ...ifMatch(1) },
           data: original,
         })
       ).status(),
-    ).toBe(409);
+    ).toBe(412);
     expect(
       (
         await request.delete(`/api/services/${id}`, {
-          headers: headers(actor.token),
-          params: { expected_version: 1 },
+          headers: { ...headers(actor.token), ...ifMatch(1) },
         })
       ).status(),
-    ).toBe(409);
+    ).toBe(412);
     expect(
       (
         await request.put(`/api/services/${id}`, {
-          headers: headers(actor.token),
-          data: { ...changed, price: 1, expected_version: 3 },
+          headers: { ...headers(actor.token), ...ifMatch(3) },
+          data: { ...changed, price: 1 },
         })
       ).status(),
     ).toBe(400);
     expect(
       (
         await request.put(`/api/services/${id}`, {
-          headers: headers(limited),
-          data: { ...changed, expected_version: 3 },
+          headers: { ...headers(limited), ...ifMatch(3) },
+          data: changed,
         })
       ).status(),
     ).toBe(403);
     expect(
       (
         await request.delete(`/api/services/${id}`, {
-          headers: headers(limited),
-          params: { expected_version: 3 },
+          headers: { ...headers(limited), ...ifMatch(3) },
         })
       ).status(),
     ).toBe(403);
@@ -298,29 +295,27 @@ When("設定と本人選択を変更し同値と拒否条件を確認する", as
     expect(
       (
         await request.put(`/api/services/${id}`, {
-          headers: headers(ordinary, otherStore),
-          data: { ...changed, expected_version: 3 },
+          headers: { ...headers(ordinary, otherStore), ...ifMatch(3) },
+          data: changed,
         })
       ).status(),
     ).toBe(404);
     expect(
       (
         await request.delete(`/api/services/${id}`, {
-          headers: headers(ordinary, otherStore),
-          params: { expected_version: 3 },
+          headers: { ...headers(ordinary, otherStore), ...ifMatch(3) },
         })
       ).status(),
     ).toBe(404);
     const consentPath = `/api/me/service-conditions/${id}/consent`;
     const consent = {
       terms_version: 2,
-      consent_version: 1,
       decision: "ACCEPTED",
     };
     expect(
       (
         await request.put(consentPath, {
-          headers: { Authorization: `Bearer ${castToken}` },
+          headers: { Authorization: `Bearer ${castToken}`, ...ifMatch(1) },
           params: { store_id: storeId },
           data: { ...consent, terms_version: 1 },
         })
@@ -329,16 +324,16 @@ When("設定と本人選択を変更し同値と拒否条件を確認する", as
     expect(
       (
         await request.put(consentPath, {
-          headers: { Authorization: `Bearer ${castToken}` },
+          headers: { Authorization: `Bearer ${castToken}`, ...ifMatch(0) },
           params: { store_id: storeId },
-          data: { ...consent, consent_version: 0 },
+          data: consent,
         })
       ).status(),
-    ).toBe(409);
+    ).toBe(412);
     expect(
       (
         await request.put(consentPath, {
-          headers: { Authorization: `Bearer ${ordinary}` },
+          headers: { Authorization: `Bearer ${ordinary}`, ...ifMatch(1) },
           params: { store_id: storeId },
           data: consent,
         })
@@ -347,7 +342,7 @@ When("設定と本人選択を変更し同値と拒否条件を確認する", as
     expect(
       (
         await request.put(consentPath, {
-          headers: { Authorization: `Bearer ${castToken}` },
+          headers: { Authorization: `Bearer ${castToken}`, ...ifMatch(1) },
           params: { store_id: otherStore },
           data: consent,
         })
@@ -403,17 +398,16 @@ When("設定と本人選択を変更し同値と拒否条件を確認する", as
     expect(
       (
         await request.delete(`/api/services/${id}`, {
-          headers: headers(actor.token),
-          params: { expected_version: 4 },
+          headers: { ...headers(actor.token), ...ifMatch(4) },
         })
       ).status(),
     ).toBe(400);
     expect(
       (
         await request.put(consentPath, {
-          headers: { Authorization: `Bearer ${castToken}` },
+          headers: { Authorization: `Bearer ${castToken}`, ...ifMatch(3) },
           params: { store_id: storeId },
-          data: { ...consent, consent_version: 3 },
+          data: consent,
         })
       ).status(),
     ).toBe(404);

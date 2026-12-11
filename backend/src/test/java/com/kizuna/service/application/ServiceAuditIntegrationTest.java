@@ -22,6 +22,7 @@ import com.kizuna.service.domain.ServiceItemRepository;
 import com.kizuna.service.domain.ServiceKind;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
@@ -202,12 +203,11 @@ class ServiceAuditIntegrationTest {
         staffId);
   }
 
-  private ServiceSettingsCommand.Update changed(long revision) {
-    return new ServiceSettingsCommand.Update("変えた秘密", null, ChargeType.PAID, 3000, 1500, revision);
-  }
+  private static final ServiceSettingsCommand.Update CHANGED =
+      new ServiceSettingsCommand.Update("変えた秘密", null, ChargeType.PAID, 3000, 1500);
 
   private void decide(String id, long terms, long revision, ConsentDecision decision) {
-    own.decide(currentStore(), castId, id, new OwnConsentCommand(terms, revision, decision));
+    own.decide(currentStore(), castId, id, revision, new OwnConsentCommand(terms, decision));
   }
 
   private List<AuditEvent> audits() {
@@ -290,13 +290,15 @@ class ServiceAuditIntegrationTest {
     settings.update(
         currentStore(),
         id,
-        new ServiceSettingsCommand.Update("複写しない秘密", null, ChargeType.PAID, 2000, 1000, 1L),
+        1L,
+        new ServiceSettingsCommand.Update("複写しない秘密", null, ChargeType.PAID, 2000, 1000),
         staffId);
     assertThat(audits()).hasSize(1);
     settings.update(
         currentStore(),
         id,
-        new ServiceSettingsCommand.Update("名称だけの秘密", null, ChargeType.PAID, 2000, 1000, 1L),
+        1L,
+        new ServiceSettingsCommand.Update("名称だけの秘密", null, ChargeType.PAID, 2000, 1000),
         staffId);
     assertThat(audits().getLast().getAfterValues())
         .containsEntry("version", "1")
@@ -321,7 +323,7 @@ class ServiceAuditIntegrationTest {
         .containsEntry("version", "0");
     decide(id, 1, 1, ConsentDecision.ACCEPTED);
     assertThat(audits()).hasSize(3);
-    settings.update(currentStore(), id, changed(2), staffId);
+    settings.update(currentStore(), id, 2, CHANGED, staffId);
     decide(id, 2, 1, ConsentDecision.ACCEPTED);
     assertThat(audits().getLast().getAfterValues())
         .containsEntry("version", "1")
@@ -396,7 +398,7 @@ class ServiceAuditIntegrationTest {
                 switch (action) {
                   case "SERVICE_CREATED" -> special();
                   case "SERVICE_UPDATED" ->
-                      settings.update(currentStore(), id, changed(1), staffId);
+                      settings.update(currentStore(), id, 1, CHANGED, staffId);
                   case "SERVICE_DELETED" -> settings.delete(currentStore(), id, 1, staffId);
                   case "SERVICE_CONSENT_CHANGED" -> decide(id, 1, 1, ConsentDecision.REJECTED);
                   default -> throw new AssertionError(action);
@@ -418,7 +420,7 @@ class ServiceAuditIntegrationTest {
     transactions.executeWithoutResult(
         status -> {
           special();
-          settings.update(currentStore(), id, changed(1), staffId);
+          settings.update(currentStore(), id, 1, CHANGED, staffId);
           decide(id, 2, 1, ConsentDecision.REJECTED);
           settings.delete(currentStore(), id, 2, staffId);
           assertThat(audits()).hasSize(6);
@@ -448,7 +450,7 @@ class ServiceAuditIntegrationTest {
   @Test
   void staffWritesUseActualActorWithoutChangingOwnChoiceAuthority() {
     String id = special();
-    settings.update(currentStore(), id, changed(1), staffId);
+    settings.update(currentStore(), id, 1, CHANGED, staffId);
     settings.delete(currentStore(), id, 2, staffId);
     assertThat(audits())
         .hasSize(3)
@@ -468,33 +470,35 @@ class ServiceAuditIntegrationTest {
   void foreignRowsMissingEnrollmentInvalidTermsAndStaleVersionsLeaveNoSuccess() {
     String id = special();
     var before = stored();
-    assertThatThrownBy(() -> settings.update(currentStore(), id, changed(2), staffId))
-        .isInstanceOf(ConflictException.class);
+    assertThatThrownBy(() -> settings.update(currentStore(), id, 2, CHANGED, staffId))
+        .isInstanceOf(PreconditionFailedException.class);
     assertThatThrownBy(() -> settings.delete(currentStore(), id, 2, staffId))
-        .isInstanceOf(ConflictException.class);
+        .isInstanceOf(PreconditionFailedException.class);
     assertThatThrownBy(() -> decide(id, 2, 0, ConsentDecision.ACCEPTED))
         .isInstanceOf(ConflictException.class);
     assertThatThrownBy(() -> decide(id, 1, 2, ConsentDecision.ACCEPTED))
-        .isInstanceOf(ConflictException.class);
+        .isInstanceOf(PreconditionFailedException.class);
     assertThatThrownBy(
             () ->
                 own.decide(
                     currentStore(),
                     staffId,
                     id,
-                    new OwnConsentCommand(1L, 0L, ConsentDecision.ACCEPTED)))
+                    0L,
+                    new OwnConsentCommand(1L, ConsentDecision.ACCEPTED)))
         .isInstanceOf(NotFoundException.class);
     assertThatThrownBy(
             () ->
                 settings.update(
                     currentStore(),
                     id,
-                    new ServiceSettingsCommand.Update("秘密", null, ChargeType.FREE, 1, 0, 1L),
+                    1L,
+                    new ServiceSettingsCommand.Update("秘密", null, ChargeType.FREE, 1, 0),
                     staffId))
         .isInstanceOf(ServiceException.class);
     Long foreign = store();
     actAt(foreign);
-    assertThatThrownBy(() -> settings.update(currentStore(), id, changed(1), staffId))
+    assertThatThrownBy(() -> settings.update(currentStore(), id, 1, CHANGED, staffId))
         .isInstanceOf(NotFoundException.class);
     assertThatThrownBy(() -> settings.delete(currentStore(), id, 1, staffId))
         .isInstanceOf(NotFoundException.class);
@@ -546,10 +550,7 @@ class ServiceAuditIntegrationTest {
             pool.submit(
                 () -> {
                   assertThatThrownBy(() -> concurrentOperation(operation, id))
-                      .isInstanceOf(
-                          operation.equals("delete")
-                              ? ServiceException.class
-                              : ConflictException.class);
+                      .isInstanceOf(PreconditionFailedException.class);
                 });
         assertDatabaseLockWait();
         release.countDown();
@@ -566,7 +567,7 @@ class ServiceAuditIntegrationTest {
 
   private void concurrentOperation(String operation, String id) {
     switch (operation) {
-      case "update" -> settings.update(currentStore(), id, changed(1), staffId);
+      case "update" -> settings.update(currentStore(), id, 1, CHANGED, staffId);
       case "delete" -> settings.delete(currentStore(), id, 1, staffId);
       case "decision" -> decide(id, 1, 0, ConsentDecision.ACCEPTED);
       default -> throw new AssertionError(operation);

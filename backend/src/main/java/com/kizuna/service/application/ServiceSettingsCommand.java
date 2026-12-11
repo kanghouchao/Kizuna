@@ -19,7 +19,6 @@ public sealed interface ServiceSettingsCommand {
       Integer durationMinutes,
       ChargeType chargeType,
       Integer price,
-      Integer remuneration,
-      long expectedVersion)
+      Integer remuneration)
       implements ServiceSettingsCommand {}
 }
