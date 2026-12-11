@@ -137,6 +137,8 @@ describe('サービスID管理ページ', () => {
     await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText('夜間バッチ')).not.toBeInTheDocument());
     expect(notify.success).not.toHaveBeenCalled();
+    // 競合の標識が畳まれるまで再開は押せない
+    await waitFor(() => expect(screen.getByRole('button', { name: '再開' })).toBeEnabled());
 
     fireEvent.click(screen.getByRole('button', { name: '再開' }));
     await waitFor(() => expect(mockedApi.resume).toHaveBeenLastCalledWith(2, 6));

@@ -467,6 +467,8 @@ describe('停止・再開', () => {
     await waitFor(() => expect(mockedStaffApi.list).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText('山田太郎')).not.toBeInTheDocument());
     expect(notify.success).not.toHaveBeenCalled();
+    // 競合の標識が畳まれるまで再開は押せない
+    await waitFor(() => expect(screen.getByRole('button', { name: '再開' })).toBeEnabled());
 
     fireEvent.click(screen.getByRole('button', { name: '再開' }));
     await waitFor(() => expect(mockedStaffApi.resume).toHaveBeenLastCalledWith(2, 6));
