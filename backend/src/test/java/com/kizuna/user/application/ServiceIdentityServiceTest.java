@@ -117,6 +117,42 @@ class ServiceIdentityServiceTest {
   }
 
   @Test
+  @DisplayName("作成は用途名の前後の空白を全角もノーブレークスペースも含めて落として保存する")
+  void create_dropsSurroundingWhitespaceOfTheDisplayName() {
+    when(roleRepository.findAllById(Set.of(CUSTOM_ROLE)))
+        .thenReturn(List.of(role(CUSTOM_ROLE, "バッチ実行", false)));
+    when(repository.saveAndFlush(userCaptor.capture()))
+        .thenAnswer(
+            invocation -> {
+              User saved = invocation.getArgument(0);
+              ReflectionTestUtils.setField(saved, "version", 0L);
+              ReflectionTestUtils.setField(saved, "id", 100L);
+              return saved;
+            });
+
+    service.create(
+        9L,
+        new ServiceIdentityCommand.Create(
+            "\u00A0\u3000夜間バッチ \u00A0", Set.of(CUSTOM_ROLE), Set.of(1L)));
+
+    assertThat(userCaptor.getValue().getDisplayName()).isEqualTo("夜間バッチ");
+  }
+
+  @Test
+  @DisplayName("空白を落とすと何も残らない用途名の作成は 400 で、details に display_name を載せる")
+  void create_rejectsADisplayNameOfOnlyWhitespace() {
+    assertThatThrownBy(
+            () ->
+                service.create(
+                    9L,
+                    new ServiceIdentityCommand.Create(
+                        "\u00A0\u00A0", Set.of(CUSTOM_ROLE), Set.of(1L))))
+        .isInstanceOfSatisfying(
+            ServiceException.class, e -> assertThat(e.details()).containsOnlyKeys("display_name"));
+    verify(repository, never()).saveAndFlush(any());
+  }
+
+  @Test
   @DisplayName("既定ロール（is_system）を載せた作成は 400 で拒絶される")
   void create_rejectsSystemRoleGrant() {
     // 名称でなく is_system フラグの実体で判定していることを固定する — 既定ロールと同名でない行でも拒む。

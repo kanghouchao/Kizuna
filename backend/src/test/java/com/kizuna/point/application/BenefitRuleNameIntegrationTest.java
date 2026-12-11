@@ -104,7 +104,7 @@ class BenefitRuleNameIntegrationTest {
 
   @Test
   void aDeactivatedRuleFreesItsName() {
-    String name = "停止-" + UUID.randomUUID();
+    String name = "廃止-" + UUID.randomUUID();
     BenefitRule retired = rules.create(BenefitRuleType.VISIT, visit(name), 1L);
     rules.deactivate(retired.getId(), retired.getVersion(), 1L);
 

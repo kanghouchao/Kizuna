@@ -5,6 +5,7 @@ import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
+import com.kizuna.shared.validation.NameValues;
 import com.kizuna.user.domain.InvalidRoleGrantException;
 import com.kizuna.user.domain.InvalidStoreScopeException;
 import com.kizuna.user.domain.Role;
@@ -94,11 +95,15 @@ public class ServiceIdentityService {
 
   @Transactional
   public ServiceIdentityViews.Detail create(long actorId, ServiceIdentityCommand.Create command) {
+    // 前後の空白だけが違う用途名は見分けられないので、一意索引に同じ値として判定させる
+    String displayName = NameValues.trimmed(command.displayName());
+    if (displayName.isEmpty()) {
+      throw new ServiceException("用途名を入力してください", Map.of("display_name", "用途名を入力してください"));
+    }
     Map<Long, String> roleNames = requireCustomRoles(command.roleIds());
     User user =
         User.builder()
-            // 前後の空白だけが違う用途名は見分けられないので、一意索引に同じ値として判定させる
-            .displayName(command.displayName().strip())
+            .displayName(displayName)
             .enabled(true)
             .userType(UserType.SERVICE)
             .roleIds(command.roleIds())
