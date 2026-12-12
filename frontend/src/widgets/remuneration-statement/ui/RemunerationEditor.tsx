@@ -98,7 +98,12 @@ export function RemunerationEditor({
   const save = (values?: EditValues) => {
     const options = {
       success: current.cancel ? '記録を取り消しました' : '記録を保存しました',
-      failure: '保存結果を確認できませんでした。元の内容で結果を確認してください。',
+      // 版の競合は画面が続きの操作を示すので、失敗ではなく警告として知らせる
+      failure: (error: unknown) => {
+        const message = getApiErrorMessage(error, SAVE_FAILURE);
+        if (isPreconditionFailed(error)) notify.warning(message);
+        else notify.error(message);
+      },
       onSuccess: () => {
         onSaved();
         onClose();
@@ -331,4 +336,5 @@ export function RemunerationEditor({
     </>
   );
 }
+const SAVE_FAILURE = '保存結果を確認できませんでした。元の内容で結果を確認してください。';
 const LOAD_FAILURE = '最新の記録を読み込めませんでした。通信状態を確認してもう一度お試しください。';

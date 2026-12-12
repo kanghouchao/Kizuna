@@ -236,13 +236,13 @@ When(
     expect(competing.status(), await competing.text()).toBe(201);
     await dialog.getByRole("button", { name: "保存する" }).click();
     await expect(
-      page.getByText("保証条件が他の操作で更新されています。最新の状態を取得してやり直してください", {
+      page.getByText("警告：保証条件が他の操作で更新されています。最新の状態を取得してやり直してください", {
         exact: true,
       }),
     ).toBeVisible();
     await expect(dialog).toBeVisible();
     const notice = page.getByRole("dialog", {
-      name: "保証条件が他の操作で更新されています。最新の状態を取得してやり直してください",
+      name: "警告：保証条件が他の操作で更新されています。最新の状態を取得してやり直してください",
       exact: true,
     });
     await notice.hover();

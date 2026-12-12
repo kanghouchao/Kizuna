@@ -3,6 +3,7 @@ import { remunerationApi, type Guarantee, type Statement } from '../../api';
 import { LOAD_LATEST_LABEL } from '@/shared/ui';
 import { useMe } from '@/entities/user';
 import { storeSessionToken } from '@/shared/api';
+import { notify } from '@/shared/notify';
 import type { PermissionCode } from '@/entities/user';
 import { RemunerationStatementPanel } from '../RemunerationStatementPanel';
 import { RemunerationEditor } from '../RemunerationEditor';
@@ -353,6 +354,8 @@ it('保証条件の訂正は条件の行の版を送り、412 の後は入力を
   allowGuarantee([term(3)]);
   const correct = jest.mocked(remunerationApi.correctGuarantee);
   correct.mockRejectedValueOnce(stale).mockResolvedValue();
+  const warning = jest.spyOn(notify, 'warning');
+  const failed = jest.spyOn(notify, 'error');
   management();
   fireEvent.click(await screen.findByRole('button', { name: '保証条件を訂正' }));
   fireEvent.change(screen.getByLabelText('日額（円）'), { target: { value: '12000' } });
@@ -367,6 +370,8 @@ it('保証条件の訂正は条件の行の版を送り、412 の後は入力を
   );
   expect(screen.getByLabelText('日額（円）')).toHaveValue(12000);
   expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
+  expect(warning).toHaveBeenCalledWith('他の操作で更新されています');
+  expect(failed).not.toHaveBeenCalled();
 
   allowGuarantee([term(5, { daily_amount: 11000, reason: '改定' })], 6);
   fireEvent.click(screen.getByRole('button', { name: LOAD_LATEST_LABEL }));
