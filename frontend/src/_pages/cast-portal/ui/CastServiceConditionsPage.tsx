@@ -130,18 +130,19 @@ function Conditions({ storeId, storeName }: { storeId: string; storeName: string
     setMessage('');
     const outcome = await write(
       () =>
-        ownServiceApi.decide(storeId, item.id, {
-          terms_version: item.terms_version,
-          consent_version: consentVersion,
-          decision,
-        }),
+        ownServiceApi.decide(
+          storeId,
+          item.id,
+          { terms_version: item.terms_version, decision },
+          consentVersion
+        ),
       {
         success: '意思を保存しました',
         failure: '意思の保存に失敗しました。もう一度操作してください。',
       }
     );
     if (outcome === 'refused') return;
-    // 409 でもシートは閉じる。シートは表示時の条件を復唱しており、開いたままでは古い条件に同意させる
+    // 競合でもシートは閉じる。シートは表示時の条件を復唱しており、開いたままでは古い条件に同意させる
     setSheetOpen(false);
     if (outcome === 'success') await reload();
     else if (outcome === 'notFound')

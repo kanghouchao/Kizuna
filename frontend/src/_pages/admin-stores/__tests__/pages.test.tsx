@@ -58,6 +58,7 @@ const store = (override: Partial<Store>): Store => ({
   domain: 'alpha.example.com',
   status: 'PREPARING',
   created_at: '2026-01-01T00:00:00Z',
+  version: 0,
   ...override,
 });
 
@@ -242,7 +243,9 @@ describe('店舗管理 3 画面の挙動', () => {
   });
 
   it('削除は確認ダイアログで承諾されたときだけ実行されること', async () => {
-    mockedApi.getList.mockResolvedValue(paginated([store({ id: '7', name: 'アルファ店' })]));
+    mockedApi.getList.mockResolvedValue(
+      paginated([store({ id: '7', name: 'アルファ店', version: 3 })])
+    );
     mockedApi.delete.mockResolvedValue(undefined);
 
     render(<StoresPage />);
@@ -260,8 +263,31 @@ describe('店舗管理 3 画面の挙動', () => {
     fireEvent.click(screen.getByRole('button', { name: '削除' }));
     fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
 
-    await waitFor(() => expect(mockedApi.delete).toHaveBeenCalledWith('7'));
+    await waitFor(() => expect(mockedApi.delete).toHaveBeenCalledWith('7', 3));
     await waitFor(() => expect(mockReloadStores).toHaveBeenCalledTimes(1));
+  });
+
+  // 412 は一覧の版が古い合図。行には失われる入力が無いので、その場で取り直して最新の版で送り直せる
+  it('削除の 412 は一覧を取り直し、取り直した版で削除し直せること', async () => {
+    mockedApi.getList.mockResolvedValue(
+      paginated([store({ id: '7', name: 'アルファ店', version: 3 })])
+    );
+    mockedApi.delete.mockRejectedValueOnce({ response: { status: 412, data: {} } });
+    render(<StoresPage />);
+    await screen.findByText('アルファ店');
+    mockedApi.getList.mockResolvedValue(
+      paginated([store({ id: '7', name: 'アルファ店（改）', version: 4 })])
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '削除' }));
+    fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
+    expect(await screen.findByText('アルファ店（改）')).toBeInTheDocument();
+
+    mockedApi.delete.mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole('button', { name: '削除' }));
+    fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
+    await waitFor(() => expect(mockedApi.delete).toHaveBeenLastCalledWith('7', 4));
+    expect(mockedApi.delete).toHaveBeenCalledTimes(2);
   });
 
   it('新規作成は name/short_name/domain だけを送信し一覧へ遷移すること', async () => {
@@ -356,6 +382,7 @@ describe('店舗管理 3 画面の挙動', () => {
         name: 'デルタ店',
         short_name: 'デ',
         domain: 'delta.example.com',
+        version: 2,
       })
     );
     mockedApi.update.mockResolvedValue(undefined);
@@ -374,7 +401,11 @@ describe('店舗管理 3 画面の挙動', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() =>
-      expect(mockedApi.update).toHaveBeenCalledWith('1', { name: 'デルタ本店', short_name: '本店' })
+      expect(mockedApi.update).toHaveBeenCalledWith(
+        '1',
+        { name: 'デルタ本店', short_name: '本店' },
+        2
+      )
     );
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/admin/stores'));
     expect(mockReloadStores).toHaveBeenCalledTimes(1);
@@ -499,10 +530,46 @@ describe('店舗管理 3 画面の挙動', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: '保存' }));
     await waitFor(() => expect(mockedApi.update).toHaveBeenCalledTimes(2));
-    expect(mockedApi.update).toHaveBeenLastCalledWith('1', {
-      name: 'デルタ店',
-      short_name: '本店',
-    });
+    expect(mockedApi.update).toHaveBeenLastCalledWith(
+      '1',
+      { name: 'デルタ店', short_name: '本店' },
+      0
+    );
+  });
+
+  // 412 は入力を残して止め、読み込みを押すと最新の内容と版で立て直す。自動では取り直さない
+  it('編集の 412 は保存を止めて案内を出し、読み込み後は取り直した版で保存すること', async () => {
+    mockedApi.getById.mockResolvedValue(store({ id: '1', name: 'デルタ店', version: 2 }));
+    mockedApi.update
+      .mockRejectedValueOnce({ response: { status: 412, data: {} } })
+      .mockResolvedValueOnce(undefined);
+
+    render(<StoreEditPage />);
+    fireEvent.change(await screen.findByLabelText(/店舗名/), { target: { value: '自分の変更' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    const banner = await screen.findByRole('alert');
+    expect(screen.getByLabelText(/店舗名/)).toHaveValue('自分の変更');
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+    expect(mockedApi.getById).toHaveBeenCalledTimes(1);
+    expect(mockPush).not.toHaveBeenCalled();
+
+    mockedApi.getById.mockResolvedValue(store({ id: '1', name: '他人の変更', version: 3 }));
+    fireEvent.click(
+      within(banner).getByRole('button', { name: '入力を破棄して最新の内容を読み込む' })
+    );
+    const nameInput = await screen.findByLabelText(/店舗名/);
+    await waitFor(() => expect(nameInput).toHaveValue('他人の変更'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(mockedApi.update).toHaveBeenCalledTimes(2));
+    expect(mockedApi.update).toHaveBeenLastCalledWith(
+      '1',
+      { name: '他人の変更', short_name: 'ア' },
+      3
+    );
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/admin/stores'));
   });
 });
 

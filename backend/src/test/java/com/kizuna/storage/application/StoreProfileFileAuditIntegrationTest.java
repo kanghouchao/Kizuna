@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import com.kizuna.audit.domain.AuditEventRepository;
 import com.kizuna.audit.recording.AuditWriter;
 import com.kizuna.shared.config.AppProperties;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
 import com.kizuna.shared.web.JwtClaims;
@@ -166,8 +167,14 @@ class StoreProfileFileAuditIntegrationTest {
   @Test
   void profileUpdateCommitsWithRealVersionAndRollsBackOnAuditFailure() {
     long before = audits("STORE_PROFILE");
-    profiles.update(STORE_ID, ordinaryId, profile("https://example.test/a.png", "秘密の紹介文"));
-    profiles.update(STORE_ID, ordinaryId, profile("https://example.test/a.png", "秘密の紹介文"));
+    profiles.update(STORE_ID, 0L, ordinaryId, profile("https://example.test/a.png", "秘密の紹介文"));
+    profiles.update(STORE_ID, 1L, ordinaryId, profile("https://example.test/a.png", "秘密の紹介文"));
+    assertThat(profiles.get(STORE_ID).getVersion()).isEqualTo(1L);
+    assertThatThrownBy(
+            () ->
+                profiles.update(
+                    STORE_ID, 0L, ordinaryId, profile("https://example.test/c.png", "古")))
+        .isInstanceOf(PreconditionFailedException.class);
 
     var row =
         jdbc.queryForMap(
@@ -190,7 +197,8 @@ class StoreProfileFileAuditIntegrationTest {
     try {
       assertThatThrownBy(
               () ->
-                  profiles.update(STORE_ID, ordinaryId, profile("https://example.test/b.png", "別")))
+                  profiles.update(
+                      STORE_ID, 1L, ordinaryId, profile("https://example.test/b.png", "別")))
           .isInstanceOf(DataIntegrityViolationException.class);
     } finally {
       dropAuditFailure();

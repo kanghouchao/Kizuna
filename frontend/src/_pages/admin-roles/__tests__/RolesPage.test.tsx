@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { RoleSummaryResponse, roleApi } from '@/entities/user';
 import RolesPage from '../ui/RolesPage';
 
@@ -16,6 +16,7 @@ const role = (override: Partial<RoleSummaryResponse>): RoleSummaryResponse => ({
   id: 1,
   name: '店長',
   permission_count: 3,
+  version: 0,
   system: false,
   ...override,
 });
@@ -78,5 +79,34 @@ describe('ロール一覧ページ', () => {
 
     expect(screen.getByText('店長')).toBeInTheDocument();
     expect(screen.getByText('受付担当')).toBeInTheDocument();
+  });
+
+  it('削除は確認してから、一覧の行の版で実行すること', async () => {
+    mockedRoleApi.list.mockResolvedValue([role({ id: 2, name: '受付担当', version: 3 })]);
+    mockedRoleApi.remove.mockResolvedValue(undefined);
+    render(<RolesPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '削除' }));
+    fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
+
+    await waitFor(() => expect(mockedRoleApi.remove).toHaveBeenCalledWith(2, 3));
+  });
+
+  // 412 は一覧の版が古い合図。行には失われる入力が無いので、その場で取り直して最新の版で送り直せる
+  it('削除の 412 は一覧を取り直し、取り直した版で削除し直せること', async () => {
+    mockedRoleApi.list.mockResolvedValue([role({ id: 2, name: '受付担当', version: 3 })]);
+    mockedRoleApi.remove.mockRejectedValueOnce({ response: { status: 412, data: {} } });
+    render(<RolesPage />);
+    await screen.findByText('受付担当');
+    mockedRoleApi.list.mockResolvedValue([role({ id: 2, name: '受付担当（改）', version: 4 })]);
+
+    fireEvent.click(screen.getByRole('button', { name: '削除' }));
+    fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
+    expect(await screen.findByText('受付担当（改）')).toBeInTheDocument();
+
+    mockedRoleApi.remove.mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole('button', { name: '削除' }));
+    fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
+    await waitFor(() => expect(mockedRoleApi.remove).toHaveBeenLastCalledWith(2, 4));
+    expect(mockedRoleApi.remove).toHaveBeenCalledTimes(2);
   });
 });

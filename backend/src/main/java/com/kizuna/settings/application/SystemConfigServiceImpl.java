@@ -72,18 +72,20 @@ public class SystemConfigServiceImpl implements SystemConfigService {
   @Transactional
   // どのキーが更新されても確実に無効化するため全消去（設定更新は低頻度の管理操作）
   @CacheEvict(value = "systemConfigValues", allEntries = true)
-  public SystemConfigView updateConfig(long actorId, String configKey, String configValue) {
+  public SystemConfigView updateConfig(
+      long actorId, String configKey, long version, String configValue) {
     SystemConfig config =
         systemConfigRepository
             .findByConfigKey(configKey)
             .orElseThrow(() -> new NotFoundException("設定キーが見つかりません: " + configKey));
-
+    config.requireVersion(version);
     validateValue(config, configValue);
     String oldValue = Objects.toString(config.getConfigValue(), "");
     if (configValue != null) {
       config.setConfigValue(configValue);
     }
-    SystemConfig saved = systemConfigRepository.save(config);
+    // 応答の版は次の保存の If-Match になる。flush して増えた版を載せる
+    SystemConfig saved = systemConfigRepository.saveAndFlush(config);
     String newValue = Objects.toString(saved.getConfigValue(), "");
     if (!oldValue.equals(newValue)) {
       auditUpdate(actorId, saved, oldValue, newValue);

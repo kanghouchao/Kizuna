@@ -15,8 +15,33 @@ jest.mock('@/entities/user', () => ({
 jest.mock('../ui/StoreProfileForm', () => {
   const React = require('react');
   return {
-    // 実体は設定を取得できたときだけ描かれる。mock はマーカーだけ出す。
-    StoreProfileForm: () => React.createElement('div', null, '店舗情報フォーム'),
+    // 実体は設定を取得できたときだけ描かれる。mock はマーカーと、受け取った値で送る保存ボタンだけ出す。
+    StoreProfileForm: ({
+      initialData,
+      onSubmit,
+      busy,
+      locked,
+    }: {
+      initialData: { description?: string };
+      onSubmit: (data: { description?: string }) => Promise<void>;
+      busy: boolean;
+      locked?: boolean;
+    }) =>
+      React.createElement(
+        'div',
+        null,
+        '店舗情報フォーム',
+        React.createElement('p', null, `紹介文:${initialData.description ?? ''}`),
+        React.createElement(
+          'button',
+          {
+            type: 'button',
+            disabled: busy || locked,
+            onClick: () => void onSubmit({ description: '新しい紹介文' }),
+          },
+          '設定を保存する'
+        )
+      ),
   };
 });
 
@@ -28,8 +53,8 @@ const mockedApi = storeProfileApi as jest.Mocked<typeof storeProfileApi>;
 const mockedUseStoreContext = useStoreContext as jest.MockedFunction<typeof useStoreContext>;
 const mockReloadStores = jest.fn();
 
-function withCurrentStatus(status: 'PREPARING' | 'ACTIVE') {
-  const store = { id: 1, name: '本店', status };
+function withCurrentStatus(status: 'PREPARING' | 'ACTIVE', version = 0) {
+  const store = { id: 1, name: '本店', status, version };
   mockedUseStoreContext.mockReturnValue({
     stores: [store],
     currentStoreId: '1',
@@ -41,7 +66,7 @@ function withCurrentStatus(status: 'PREPARING' | 'ACTIVE') {
 
 beforeEach(() => withCurrentStatus('ACTIVE'));
 
-const profile = { id: '1', template_key: 'default' } as StoreProfileResponse;
+const profile = { id: '1', template_key: 'default', version: 0 } as StoreProfileResponse;
 
 describe('店舗情報ページの取得失敗', () => {
   beforeEach(() => {
@@ -128,9 +153,10 @@ describe('店舗の稼働状態', () => {
     expect(within(region).queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('準備中の店舗は確認を経て稼働中にし、店舗コンテキストを取り直す', async () => {
-    withCurrentStatus('PREPARING');
+  it('準備中の店舗は確認を経て、現在店舗の版で稼働中にし、店舗コンテキストを取り直す', async () => {
+    withCurrentStatus('PREPARING', 4);
     mockedApi.activate.mockResolvedValue(undefined);
+    mockReloadStores.mockResolvedValue(undefined);
 
     render(<StoreProfilePage />);
     const region = await statusRegion();
@@ -143,11 +169,60 @@ describe('店舗の稼働状態', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '稼働中にする' }));
 
     await waitFor(() => expect(notify.success).toHaveBeenCalledWith('店舗を稼働中にしました'));
-    expect(mockedApi.activate).toHaveBeenCalledTimes(1);
+    expect(mockedApi.activate).toHaveBeenCalledWith(4);
     expect(mockReloadStores).toHaveBeenCalledTimes(1);
-    // 店舗コンテキストに稼働中が届くまでの間も、成立した操作を送り直させない
-    await act(async () => {});
+  });
+
+  it('店舗コンテキストに稼働中が届くまで、成立した稼働を送り直させない', async () => {
+    withCurrentStatus('PREPARING', 4);
+    mockedApi.activate.mockResolvedValue(undefined);
+    let arrive!: () => void;
+    mockReloadStores.mockReturnValue(new Promise<void>(resolve => (arrive = resolve)));
+
+    render(<StoreProfilePage />);
+    const region = await statusRegion();
+    fireEvent.click(within(region).getByRole('button', { name: '稼働中にする' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: '稼働中にする' }));
+
+    await waitFor(() => expect(mockReloadStores).toHaveBeenCalledTimes(1));
     expect(within(region).getByRole('button', { name: '稼働中にする' })).toBeDisabled();
+    expect(notify.success).not.toHaveBeenCalled();
+
+    await act(async () => arrive());
+    await waitFor(() => expect(notify.success).toHaveBeenCalledWith('店舗を稼働中にしました'));
+  });
+
+  // 412 は表示中の店舗の版が古い合図。取り直しが新しい版を届けてから押し直せ、同じ 412 を繰り返さない
+  it('稼働の 412 は店舗コンテキストを取り直し、取り直した版で稼働し直せる', async () => {
+    withCurrentStatus('PREPARING', 4);
+    mockedApi.activate
+      .mockRejectedValueOnce({ response: { status: 412, data: {} } })
+      .mockResolvedValueOnce(undefined);
+    mockReloadStores.mockImplementation(async () => {
+      withCurrentStatus('PREPARING', 5);
+    });
+
+    const { rerender } = render(<StoreProfilePage />);
+    const region = await statusRegion();
+    fireEvent.click(within(region).getByRole('button', { name: '稼働中にする' }));
+    fireEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: '稼働中にする' })
+    );
+
+    await waitFor(() => expect(mockReloadStores).toHaveBeenCalledTimes(1));
+    rerender(<StoreProfilePage />);
+    await waitFor(() =>
+      expect(within(region).getByRole('button', { name: '稼働中にする' })).toBeEnabled()
+    );
+
+    fireEvent.click(within(region).getByRole('button', { name: '稼働中にする' }));
+    fireEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: '稼働中にする' })
+    );
+    await waitFor(() => expect(mockedApi.activate).toHaveBeenCalledTimes(2));
+    expect(mockedApi.activate).toHaveBeenNthCalledWith(1, 4);
+    expect(mockedApi.activate).toHaveBeenNthCalledWith(2, 5);
   });
 
   it('応答の前に画面を離れても、稼働中にできたら店舗コンテキストを取り直す', async () => {
@@ -191,5 +266,55 @@ describe('店舗の稼働状態', () => {
     await waitFor(() => expect(notify.error).toHaveBeenCalledWith('稼働状態の変更に失敗しました'));
     expect(mockReloadStores).not.toHaveBeenCalled();
     expect(notify.success).not.toHaveBeenCalled();
+  });
+});
+
+describe('店舗情報の保存', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    withCurrentStatus('ACTIVE');
+  });
+
+  it('保存は取得した版で送り、次の保存は応答の版で送る', async () => {
+    mockedApi.get.mockResolvedValue({ ...profile, version: 2 });
+    mockedApi.update
+      .mockResolvedValueOnce({ ...profile, description: '新しい紹介文', version: 3 })
+      .mockResolvedValueOnce({ ...profile, description: '新しい紹介文', version: 3 });
+
+    render(<StoreProfilePage />);
+    fireEvent.click(await screen.findByRole('button', { name: '設定を保存する' }));
+    expect(await screen.findByText('紹介文:新しい紹介文')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '設定を保存する' }));
+
+    await waitFor(() => expect(mockedApi.update).toHaveBeenCalledTimes(2));
+    expect(mockedApi.update).toHaveBeenNthCalledWith(1, { description: '新しい紹介文' }, 2);
+    expect(mockedApi.update).toHaveBeenNthCalledWith(2, { description: '新しい紹介文' }, 3);
+    expect(mockedApi.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('保存の 412 は止めて案内を出し、読み込み後は取り直した版で保存する', async () => {
+    mockedApi.get.mockResolvedValue({ ...profile, version: 2 });
+    mockedApi.update
+      .mockRejectedValueOnce({ response: { status: 412, data: {} } })
+      .mockResolvedValueOnce({ ...profile, version: 6 });
+
+    render(<StoreProfilePage />);
+    fireEvent.click(await screen.findByRole('button', { name: '設定を保存する' }));
+
+    const banner = await screen.findByRole('alert');
+    expect(notify.warning).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '設定を保存する' })).toBeDisabled();
+    expect(mockedApi.get).toHaveBeenCalledTimes(1);
+
+    mockedApi.get.mockResolvedValue({ ...profile, description: '他人の変更', version: 5 });
+    fireEvent.click(
+      within(banner).getByRole('button', { name: '入力を破棄して最新の内容を読み込む' })
+    );
+    expect(await screen.findByText('紹介文:他人の変更')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '設定を保存する' }));
+    await waitFor(() => expect(mockedApi.update).toHaveBeenCalledTimes(2));
+    expect(mockedApi.update).toHaveBeenLastCalledWith({ description: '新しい紹介文' }, 5);
   });
 });

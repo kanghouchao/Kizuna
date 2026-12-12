@@ -2,8 +2,16 @@
 
 import { useState } from 'react';
 import { SystemConfigResponse, systemConfigService } from '@/entities/system-config';
-import { useResource, useWrite } from '@/shared/lib';
-import { Badge, Button, Card, Input, RegionError, Textarea } from '@/shared/ui';
+import { useResource, useVersionedWrite } from '@/shared/lib';
+import {
+  Badge,
+  Button,
+  Card,
+  Input,
+  RegionError,
+  Textarea,
+  VersionConflictNotice,
+} from '@/shared/ui';
 
 type ConfigGroup = {
   [category: string]: SystemConfigResponse[];
@@ -19,7 +27,8 @@ export default function SystemSettingsPage() {
   } = useResource(() => systemConfigService.getAllConfigs());
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
-  const { busy: saving, write } = useWrite();
+  const writer = useVersionedWrite(fetchConfigs);
+  const saving = writer.busy;
 
   const handleEdit = (config: SystemConfigResponse) => {
     setEditingKey(config.config_key ?? null);
@@ -32,24 +41,32 @@ export default function SystemSettingsPage() {
     setEditValue('');
   };
 
-  const handleSave = () => {
-    if (!editingKey) return;
-    const configKey = editingKey;
-    const configValue = editValue;
-    void write(() => systemConfigService.updateConfig(configKey, { config_value: configValue }), {
-      success: '設定を更新しました',
-      failure: '設定の更新に失敗しました',
-      onSuccess: () => {
-        // 更新できた 1 件だけを差し替える。一覧ごと取り直すと編集中の欄が読み込み表示で消える
-        setConfigs(
-          prev =>
-            prev?.map(c =>
-              c.config_key === configKey ? { ...c, config_value: configValue } : c
-            ) ?? null
-        );
-        setEditingKey(null);
-      },
-    });
+  // 版は設定ごとに持つ。送信時に一覧の行から引くので、保存の応答で差し替えた版が同じ設定の次の保存に乗る
+  const handleSave = async () => {
+    const config = configs?.find(c => c.config_key === editingKey);
+    if (!config) return;
+    const configKey = config.config_key;
+    await writer.write(
+      () =>
+        systemConfigService.updateConfig(configKey, { config_value: editValue }, config.version),
+      {
+        success: '設定を更新しました',
+        failure: '設定の更新に失敗しました',
+        onSuccess: updated => {
+          // 更新できた 1 件だけを応答で差し替える。一覧ごと取り直すと編集中の欄が読み込み表示で消える
+          setConfigs(
+            prev => prev?.map(c => (c.config_key === configKey ? { ...c, ...updated } : c)) ?? null
+          );
+          setEditingKey(null);
+        },
+      }
+    );
+  };
+
+  // 版が古いときは入力を残して案内を出す。取り直して編集を閉じるのは、利用者が読み込みかキャンセルを押してから
+  const reloadAndClose = async () => {
+    await writer.reload();
+    handleCancel();
   };
 
   // カテゴリごとにグループ化
@@ -140,15 +157,28 @@ export default function SystemSettingsPage() {
                             <Button
                               variant="outline"
                               size="sm"
-                              onClick={handleCancel}
+                              onClick={() =>
+                                writer.conflict ? void reloadAndClose() : handleCancel()
+                              }
                               disabled={saving}
                             >
                               キャンセル
                             </Button>
-                            <Button size="sm" onClick={handleSave} disabled={saving}>
+                            <Button
+                              size="sm"
+                              onClick={() => void handleSave()}
+                              disabled={saving || writer.conflict}
+                            >
                               {saving ? '保存中...' : '保存'}
                             </Button>
                           </div>
+                          {writer.conflict && (
+                            <VersionConflictNotice
+                              className="mt-3"
+                              busy={saving}
+                              onLoad={() => void reloadAndClose()}
+                            />
+                          )}
                         </div>
                       ) : (
                         <div

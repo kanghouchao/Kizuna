@@ -1,6 +1,6 @@
 package com.kizuna.service.domain;
 
-import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -52,9 +52,13 @@ public class ServiceConsent extends StoreScopedEntity {
         : ConsentStatus.RECONFIRMATION_REQUIRED;
   }
 
-  public boolean decide(ConsentDecision next, long terms, String revisionId, long expectedVersion) {
-    if (expectedVersion != revisionNumber)
-      throw new ConflictException("意思が変更されています。最新の内容を再取得して確認してください");
+  // 未保存の意思は改訂番号 0 で、一覧はこれを意思版 0 として返すので、初回の決定は 0 で一致する
+  public void requireVersion(long version) {
+    if (version != revisionNumber)
+      throw new PreconditionFailedException("意思が変更されています。最新の内容を再取得して確認してください");
+  }
+
+  public boolean decide(ConsentDecision next, long terms, String revisionId) {
     if (decision == next && termsVersion == terms) return false;
     decision = Objects.requireNonNull(next);
     termsVersion = terms;

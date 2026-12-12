@@ -29,11 +29,12 @@ public class StoreProfileService {
   }
 
   @Transactional
-  public StoreProfile update(Long storeId, long actorId, StoreProfilePatch patch) {
+  public StoreProfile update(Long storeId, long version, long actorId, StoreProfilePatch patch) {
     StoreProfile config =
         storeProfileRepository
             .findByStoreId(storeId)
             .orElseThrow(() -> new NotFoundException("店舗設定が見つかりません"));
+    config.requireVersion(version);
     var before = snapshot(config);
     Long versionBefore = config.getVersion();
     config.apply(patch);

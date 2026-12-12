@@ -31,4 +31,5 @@ public class StoreProfileResponse {
   private List<PartnerLink> partnerLinks;
   private OffsetDateTime createdAt;
   private OffsetDateTime updatedAt;
+  private Long version;
 }

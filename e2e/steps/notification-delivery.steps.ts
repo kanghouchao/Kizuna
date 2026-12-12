@@ -2,7 +2,7 @@ import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import { createBdd } from 'playwright-bdd';
 import { APP_URL } from '../base-url';
 import { latestMailTo } from './mailpit';
-import { authorizedStoreIds, createConsentingGuestApplication, createPermissionRole, createServiceIdentity, createStaffFixture, expectSidebarLinkAbsentEverywhere, loginInBrowser, loginUser, ifMatch, loginViaUiAndEnterStore, memberIdOf, registerMember, selectRailContext, STORE1_ID, STORE_HEADERS, openLoginForm, storeUrl, waitStaffLanding } from './store-api';
+import { authorizedStoreIds, createConsentingGuestApplication, createPermissionRole, createServiceIdentity, createStaffFixture, expectSidebarLinkAbsentEverywhere, loginInBrowser, loginUser, ifMatch, loginViaUiAndEnterStore, memberIdOf, registerMember, selectRailContext, STORE1_ID, STORE_HEADERS, openLoginForm, storeUrl, systemConfigVersion, waitStaffLanding } from './store-api';
 const { Given, When, Then, After } = createBdd();
 let email = '';
 let password = '';
@@ -134,7 +134,7 @@ Then('通知は送信済みになり、確認した件名と本文のメール�
 
 async function putConfig(request: APIRequestContext, key: string, value: string) {
   const response = await request.put(`/api/system-configs/${key}`, {
-    headers: { Authorization: `Bearer ${admin}` },
+    headers: { Authorization: `Bearer ${admin}`, ...ifMatch(await systemConfigVersion(request, admin, key)) },
     data: { config_value: value },
   });
   expect(response.status(), await response.text()).toBe(200);

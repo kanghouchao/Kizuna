@@ -19,6 +19,7 @@ public class StoreVO {
   private String domain;
   private StoreStatus status;
   private OffsetDateTime createdAt;
+  private Long version;
 
   public static StoreVO of(StoreView view) {
     return new StoreVO(
@@ -27,6 +28,7 @@ public class StoreVO {
         view.shortName(),
         view.domain(),
         view.status(),
-        view.createdAt());
+        view.createdAt(),
+        view.version());
   }
 }

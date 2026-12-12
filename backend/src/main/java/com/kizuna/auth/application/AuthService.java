@@ -159,15 +159,16 @@ public class AuthService {
     return userRepository.findById(userId).map(this::toMeView);
   }
 
-  /** 自己プロフィール（表示名）を更新し、更新後の本人資料を返す。 */
+  /** 自己プロフィール（表示名）を更新し、更新後の本人資料を返す。応答の版で次の更新が通るよう、書き込みで進んだ版を読んでから組み立てる。 */
   @Transactional
-  public MeView updateMe(long userId, String displayName) {
+  public MeView updateMe(long userId, long version, String displayName) {
     User user =
         userRepository
             .findById(userId)
             .orElseThrow(() -> new StaleSessionException("認証セッションの主体が存在しません"));
+    user.requireVersion(version);
     user.updateDisplayName(displayName);
-    userRepository.save(user);
+    userRepository.saveAndFlush(user);
     return toMeView(user);
   }
 
@@ -193,7 +194,8 @@ public class AuthService {
         user.getUserType().name(),
         permissions.stream().map(Enum::name).sorted().toList(),
         user.getLineUserId() != null,
-        user.isEmailVerified());
+        user.isEmailVerified(),
+        user.getVersion());
   }
 
   /**

@@ -12,6 +12,7 @@ import com.kizuna.audit.domain.AuditEvent;
 import com.kizuna.audit.domain.AuditEventRepository;
 import com.kizuna.audit.recording.AuditWriter;
 import com.kizuna.point.application.PointLedgerService;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.storescope.StoreScope;
@@ -138,7 +139,7 @@ class StoreAuditTest {
   void renameRecordsFieldNameAndVersionsButNeverNames() {
     var patch = new StorePatch("新名称", "旧");
 
-    registry.update(9L, ALL, "7", patch);
+    registry.update(9L, ALL, "7", 3L, patch);
 
     var event = recorded.getFirst();
     assertThat(event.getAction()).isEqualTo("STORE_UPDATED");
@@ -153,7 +154,7 @@ class StoreAuditTest {
   void sameNameUpdateRecordsNothing() {
     var patch = new StorePatch("旧名称", "旧");
 
-    registry.update(9L, ALL, "7", patch);
+    registry.update(9L, ALL, "7", 3L, patch);
 
     assertThat(recorded).isEmpty();
   }
@@ -162,7 +163,7 @@ class StoreAuditTest {
   void shortNameChangeRecordsFieldNameOnly() {
     var patch = new StorePatch("旧名称", "新");
 
-    registry.update(9L, ALL, "7", patch);
+    registry.update(9L, ALL, "7", 3L, patch);
 
     var event = recorded.getFirst();
     assertThat(event.getAfterValues())
@@ -176,7 +177,7 @@ class StoreAuditTest {
     var shifts = cascade("t_shifts", 0);
     when(stores.countCascade(STORE_ID)).thenReturn(List.of(profiles, shifts));
 
-    registry.delete(9L, ALL, "7");
+    registry.delete(9L, ALL, "7", 3L);
 
     var event = recorded.getFirst();
     assertThat(event.getAction()).isEqualTo("STORE_DELETED");
@@ -196,21 +197,24 @@ class StoreAuditTest {
   @Test
   void rejectedOrConstraintFailedDeletionRecordsNothing() {
     when(orders.existsForStore(STORE_ID)).thenReturn(true);
-    assertThatThrownBy(() -> registry.delete(9L, ALL, "7")).isInstanceOf(ServiceException.class);
+    assertThatThrownBy(() -> registry.delete(9L, ALL, "7", 3L))
+        .isInstanceOf(ServiceException.class);
 
     when(orders.existsForStore(STORE_ID)).thenReturn(false);
     doThrow(new DataIntegrityViolationException("fk")).when(stores).flush();
-    assertThatThrownBy(() -> registry.delete(9L, ALL, "7")).isInstanceOf(RuntimeException.class);
+    assertThatThrownBy(() -> registry.delete(9L, ALL, "7", 3L))
+        .isInstanceOf(RuntimeException.class);
 
     store.activate();
-    assertThatThrownBy(() -> registry.delete(9L, ALL, "7")).isInstanceOf(ServiceException.class);
+    assertThatThrownBy(() -> registry.delete(9L, ALL, "7", 3L))
+        .isInstanceOf(ServiceException.class);
 
     assertThat(recorded).isEmpty();
   }
 
   @Test
   void activationRecordsStateAndVersionTransition() {
-    activation.activate(STORE_ID, 9L);
+    activation.activate(STORE_ID, 3L, 9L);
 
     var event = recorded.getFirst();
     assertThat(event.getAction()).isEqualTo("STORE_ACTIVATED");
@@ -224,11 +228,11 @@ class StoreAuditTest {
 
   @Test
   void repeatedActivationRecordsNothing() {
-    activation.activate(STORE_ID, 9L);
+    activation.activate(STORE_ID, 3L, 9L);
     recorded.clear();
 
-    assertThatThrownBy(() -> activation.activate(STORE_ID, 9L))
-        .isInstanceOf(ServiceException.class);
+    assertThatThrownBy(() -> activation.activate(STORE_ID, 4L, 9L))
+        .isInstanceOf(ConflictException.class);
 
     assertThat(recorded).isEmpty();
     verify(stores).saveAndFlush(any());

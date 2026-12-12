@@ -10,6 +10,7 @@ import com.kizuna.service.api.dto.ServiceUpdateRequest;
 import com.kizuna.service.application.ServiceSettingsService;
 import com.kizuna.service.domain.ServiceKind;
 import com.kizuna.shared.storescope.CurrentStore;
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import jakarta.validation.Valid;
 import java.security.Principal;
@@ -76,10 +77,11 @@ public class ServiceSettingsController {
   public ServiceResponse update(
       @CurrentStore Long storeId,
       @PathVariable String id,
+      @IfMatchVersion long version,
       @Valid @RequestBody ServiceUpdateRequest request,
       Principal principal) {
     return mapper.response(
-        service.update(storeId, id, request.command(), JwtClaims.userIdOf(principal)));
+        service.update(storeId, id, version, request.command(), JwtClaims.userIdOf(principal)));
   }
 
   @DeleteMapping("/{id}")
@@ -87,9 +89,9 @@ public class ServiceSettingsController {
   public ResponseEntity<Void> delete(
       @CurrentStore Long storeId,
       @PathVariable String id,
-      @RequestParam(name = "expected_version") long expectedVersion,
+      @IfMatchVersion long version,
       Principal principal) {
-    service.delete(storeId, id, expectedVersion, JwtClaims.userIdOf(principal));
+    service.delete(storeId, id, version, JwtClaims.userIdOf(principal));
     return ResponseEntity.noContent().build();
   }
 

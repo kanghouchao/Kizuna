@@ -59,7 +59,7 @@ public class OwnServiceConditionService {
 
   @Transactional
   public OwnServiceCondition decide(
-      Long storeId, long actorId, String id, OwnConsentCommand command) {
+      Long storeId, long actorId, String id, long version, OwnConsentCommand command) {
     stores.lockCastFields(storeId);
     String enrollment = requireEnrollment(storeId, actorId);
     var item =
@@ -67,21 +67,22 @@ public class OwnServiceConditionService {
             .findByIdAndStoreIdForUpdate(id, storeId)
             .filter(value -> !value.isDeleted())
             .orElseThrow(() -> new NotFoundException("サービスが見つかりません"));
-    if (item.getTerms().getKind() != ServiceKind.SPECIAL_SERVICE)
-      throw new ServiceException("特殊サービスのみ受諾・拒否できます");
-    if (command.termsVersion() != item.getTermsVersion())
-      throw new ConflictException("条件が変更されています。最新の内容を再取得して確認してください");
     var consent =
         consents
             .findByStoreIdAndEnrollmentIdAndServiceId(storeId, enrollment, id)
             .orElseGet(() -> ServiceConsent.create(storeId, enrollment, id));
+    consent.requireVersion(version);
+    if (item.getTerms().getKind() != ServiceKind.SPECIAL_SERVICE)
+      throw new ServiceException("特殊サービスのみ受諾・拒否できます");
+    // 条件版は URL の指す意思ではなくサービス側の版なので、本文で受けて 409 で答える
+    if (command.termsVersion() != item.getTermsVersion())
+      throw new ConflictException("条件が変更されています。最新の内容を再取得して確認してください");
     var before = auditValues(consent);
     var revision =
         revisions
             .findByStoreIdAndServiceIdAndRevisionNumber(storeId, id, item.getRevisionNumber())
             .orElseThrow();
-    if (consent.decide(
-        command.decision(), item.getTermsVersion(), revision.getId(), command.consentVersion())) {
+    if (consent.decide(command.decision(), item.getTermsVersion(), revision.getId())) {
       consents.saveAndFlush(consent);
       var event = events.saveAndFlush(ServiceConsentEvent.record(consent, actorId));
       if (command.decision() == ConsentDecision.REJECTED)

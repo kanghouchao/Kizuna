@@ -8,6 +8,8 @@ export interface Store {
   /** 稼働状態。準備中の店舗だけが削除できる */
   status?: 'PREPARING' | 'ACTIVE';
   created_at?: string;
+  /** 店舗行の版。更新・削除の If-Match に送る */
+  version: number;
 }
 
 // 店舗作成リクエスト

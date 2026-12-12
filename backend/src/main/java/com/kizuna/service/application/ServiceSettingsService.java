@@ -7,7 +7,6 @@ import com.kizuna.service.domain.ServiceRevision;
 import com.kizuna.service.domain.ServiceRevisionRepository;
 import com.kizuna.service.domain.ServiceTerms;
 import com.kizuna.shared.exception.NotFoundException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.store.domain.StoreRepository;
 import com.kizuna.user.application.BusinessAudit;
 import java.util.ArrayList;
@@ -75,7 +74,7 @@ public class ServiceSettingsService {
 
   @Transactional
   public ServiceItem update(
-      Long storeId, String id, ServiceSettingsCommand.Update command, long actorId) {
+      Long storeId, String id, long version, ServiceSettingsCommand.Update command, long actorId) {
     stores.lockCastFields(storeId);
     var item = lock(storeId, id);
     var before = item.getTerms();
@@ -88,7 +87,7 @@ public class ServiceSettingsService {
             command.chargeType(),
             command.price(),
             command.remuneration());
-    if (item.replace(next, command.expectedVersion())) {
+    if (item.replace(next, version)) {
       var revision = revisions.save(ServiceRevision.record(item, before, actorId));
       items.flush();
       var after = new HashMap<>(auditValues(item));
@@ -108,13 +107,12 @@ public class ServiceSettingsService {
   }
 
   @Transactional
-  public void delete(Long storeId, String id, long expectedVersion, long actorId) {
-    if (expectedVersion < 1) throw new ServiceException("版本は 1 以上で指定してください");
+  public void delete(Long storeId, String id, long version, long actorId) {
     stores.lockCastFields(storeId);
     var item = lock(storeId, id);
     var before = item.getTerms();
     var beforeValues = auditValues(item);
-    item.delete(expectedVersion);
+    item.delete(version);
     var revision = revisions.save(ServiceRevision.record(item, before, actorId));
     items.flush();
     audit.record(

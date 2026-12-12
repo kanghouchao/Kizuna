@@ -186,8 +186,13 @@ export async function setTemplateKey(
   token: string,
   templateKey: string,
 ): Promise<void> {
+  const { version } = await getStoreConfig(request, token);
   const res = await request.put("/api/config", {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    headers: {
+      ...STORE_HEADERS,
+      Authorization: `Bearer ${token}`,
+      ...ifMatch(version as number),
+    },
     data: { template_key: templateKey },
   });
   if (!res.ok()) {
@@ -238,8 +243,13 @@ export async function setAccessNote(
   token: string,
   accessNote: string,
 ): Promise<void> {
+  const { version } = await getStoreConfig(request, token);
   const res = await request.put("/api/config", {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    headers: {
+      ...STORE_HEADERS,
+      Authorization: `Bearer ${token}`,
+      ...ifMatch(version as number),
+    },
     data: { access_note: accessNote },
   });
   if (!res.ok()) {
@@ -1131,13 +1141,12 @@ export async function reviseSpecialService(
   name: string,
 ): Promise<void> {
   const response = await request.put(`/api/services/${id}`, {
-    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}` },
+    headers: { ...STORE_HEADERS, Authorization: `Bearer ${token}`, ...ifMatch(1) },
     data: {
       name,
       charge_type: "FREE",
       price: 0,
       remuneration: 0,
-      expected_version: 1,
     },
   });
   expect(response.status()).toBe(200);
@@ -1350,6 +1359,13 @@ export async function createServiceIdentity(request: APIRequestContext, token: s
   return (await response.json()).id;
 }
 
+/** サービス ID の現在の版（GET /service-identities/{id}, PERM_SERVICE_ID_MANAGE）。停止・再開の If-Match に送る。 */
+export async function serviceIdentityVersion(request: APIRequestContext, token: string, id: number): Promise<number> {
+  const response = await request.get(`/api/service-identities/${id}`, { headers: { Authorization: `Bearer ${token}` } });
+  expect(response.status(), await response.text()).toBe(200);
+  return (await response.json()).version;
+}
+
 /** 表示名を指定し、個別店舗に授権した従業員を作る（POST /staff, PERM_STAFF_MANAGE）。 */
 export async function createStaffAccount(request: APIRequestContext, token: string, staff: { email: string; password: string; displayName: string; roleIds: number[]; storeIds: number[] }): Promise<number> {
   const response = await request.post('/api/staff', { headers: { Authorization: `Bearer ${token}` }, data: { email: staff.email, password: staff.password, display_name: staff.displayName, role_ids: staff.roleIds, store_ids: staff.storeIds } });
@@ -1370,6 +1386,22 @@ export async function findRoleIdByName(request: APIRequestContext, token: string
   const role = ((await response.json()) as { id: number; name: string }[]).find((row) => row.name === name);
   expect(role, `ロール ${name} がありません`).toBeDefined();
   return role!.id;
+}
+
+/** 店舗の現在の版（GET /stores/{id}, PERM_STORE_MANAGE）。店舗の更新・削除・稼働の If-Match に送る。 */
+export async function storeVersion(request: APIRequestContext, token: string, id: string): Promise<number> {
+  const response = await request.get(`/api/stores/${id}`, { headers: { Authorization: `Bearer ${token}` } });
+  expect(response.status(), await response.text()).toBe(200);
+  return (await response.json()).version;
+}
+
+/** システム設定の現在の版（GET /system-configs, PERM_SYSTEM_CONFIG_MANAGE）。設定の更新の If-Match に送る。 */
+export async function systemConfigVersion(request: APIRequestContext, token: string, key: string): Promise<number> {
+  const response = await request.get('/api/system-configs', { headers: { Authorization: `Bearer ${token}` } });
+  expect(response.status(), await response.text()).toBe(200);
+  const config = ((await response.json()) as { config_key: string; version: number }[]).find((row) => row.config_key === key);
+  expect(config, `設定 ${key} がありません`).toBeDefined();
+  return config!.version;
 }
 
 /** 店舗ドメインから id を引く（GET /stores, PERM_STORE_MANAGE）。検索は部分一致のため、ドメインの完全一致で選び直す。 */
@@ -1676,12 +1708,16 @@ export async function deleteService(
   request: APIRequestContext,
   token: string,
   id: string,
-  expectedVersion: number,
+  version: number,
   storeId: string = STORE1_ID,
 ): Promise<void> {
   const response = await request.delete(`/api/services/${id}`, {
-    headers: { ...STORE_HEADERS, "X-Store-ID": storeId, Authorization: `Bearer ${token}` },
-    params: { expected_version: expectedVersion },
+    headers: {
+      ...STORE_HEADERS,
+      "X-Store-ID": storeId,
+      Authorization: `Bearer ${token}`,
+      ...ifMatch(version),
+    },
   });
   expect(response.status(), await response.text()).toBe(204);
 }
@@ -1817,7 +1853,6 @@ export type ServiceSettingChange = {
   charge_type?: "FREE" | "PAID";
   price: number;
   remuneration: number;
-  expected_version: number;
 };
 
 export async function getServiceSetting(
@@ -1842,6 +1877,7 @@ export async function updateServiceSetting(
   token: string,
   id: string,
   data: ServiceSettingChange,
+  version: number,
   storeId: string = STORE1_ID,
 ): Promise<{ id: string; version: number }> {
   const response = await request.put(`/api/services/${id}`, {
@@ -1849,6 +1885,7 @@ export async function updateServiceSetting(
       ...STORE_HEADERS,
       "X-Store-ID": storeId,
       Authorization: `Bearer ${token}`,
+      ...ifMatch(version),
     },
     data,
   });
@@ -1860,7 +1897,7 @@ export async function deleteServiceSetting(
   request: APIRequestContext,
   token: string,
   id: string,
-  expectedVersion: number,
+  version: number,
   storeId: string = STORE1_ID,
 ): Promise<void> {
   const response = await request.delete(`/api/services/${id}`, {
@@ -1868,8 +1905,8 @@ export async function deleteServiceSetting(
       ...STORE_HEADERS,
       "X-Store-ID": storeId,
       Authorization: `Bearer ${token}`,
+      ...ifMatch(version),
     },
-    params: { expected_version: expectedVersion },
   });
   expect(response.status()).toBe(204);
 }
@@ -1890,11 +1927,10 @@ export async function decideOwnServiceCondition(
   const response = await request.put(
     `/api/me/service-conditions/${id}/consent`,
     {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, ...ifMatch(consentVersion) },
       params: { store_id: storeId },
       data: {
         terms_version: termsVersion,
-        consent_version: consentVersion,
         decision,
       },
     },

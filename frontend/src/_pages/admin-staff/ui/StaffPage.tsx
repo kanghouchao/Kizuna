@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { StaffResponse, staffApi, useStoreContext, hasPermission, useMe } from '@/entities/user';
 import { roleSetLabel } from '@/features/staff-management';
-import { useDeleteAction, useListPage, useWrite } from '@/shared/lib';
+import { useDeleteAction, useListPage, useVersionedWrite, useWrite } from '@/shared/lib';
 import { ListPage } from '@/widgets/list-page';
 import {
   Badge,
@@ -69,7 +69,7 @@ export default function StaffPage() {
   // 停止は対象のセッションを即時に失効させるため確認を挟む。拒否の理由（自分自身・
   // 最後の管理権限保持者・委譲外）はサーバだけが持つので、文言は応答からそのまま出す。
   const suspension = useDeleteAction<StaffResponse>({
-    remove: member => staffApi.suspend(member.id ?? 0),
+    remove: member => staffApi.suspend(member.id ?? 0, member.version),
     successMessage: 'アカウントを停止しました',
     errorMessage: 'アカウントの停止に失敗しました',
     reload: list.reload,
@@ -90,7 +90,8 @@ export default function StaffPage() {
   // 失われるため、進行中は全行の入口を塞いで直列化する。再開とは別の書き込みとして持つ —
   // 確認は押した時点で閉じるので、再開の応答待ちを理由に再設定を黙って捨てない。
   const reset = useWrite();
-  const resumption = useWrite();
+  // 行には失われる入力が無いので、版の競合はその場で一覧を取り直す
+  const resumption = useVersionedWrite(list.reload);
 
   const resetPassword = (member: StaffResponse) => {
     setResetTargetOpen(false);
@@ -106,17 +107,20 @@ export default function StaffPage() {
         });
         setIssuedOpen(true);
       },
-      { failure: 'パスワードの再設定に失敗しました' }
+      // 再設定で行の版が進むので、次の停止・再開が古い版を送らないよう一覧を取り直す
+      { failure: 'パスワードの再設定に失敗しました', onSuccess: () => list.reload() }
     );
   };
 
   // 再開は元に戻す操作なので確認を挟まない
-  const resume = (member: StaffResponse) =>
-    void resumption.write(() => staffApi.resume(member.id ?? 0), {
+  const resume = async (member: StaffResponse) => {
+    const outcome = await resumption.write(() => staffApi.resume(member.id ?? 0, member.version), {
       success: 'アカウントを再開しました',
       failure: 'アカウントの再開に失敗しました',
       onSuccess: () => list.reload(),
     });
+    if (outcome === 'conflict') await resumption.reload();
+  };
 
   // 引き金に出る文言は候補一覧から引かれるので、選べる値はここ一箇所に持つ。
   const storeFilterOptions = [
@@ -271,8 +275,8 @@ export default function StaffPage() {
                               variant="ghost"
                               size="sm"
                               className="text-primary-strong"
-                              disabled={resumption.busy}
-                              onClick={() => resume(member)}
+                              disabled={resumption.busy || resumption.conflict}
+                              onClick={() => void resume(member)}
                             >
                               再開
                             </Button>

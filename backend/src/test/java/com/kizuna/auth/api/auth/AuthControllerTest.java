@@ -25,6 +25,7 @@ import com.kizuna.settings.application.SystemConfigService;
 import com.kizuna.shared.config.AppProperties;
 import com.kizuna.shared.exception.CommonExceptionHandler;
 import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
 import com.kizuna.shared.storescope.StoreScopeHolder;
 import com.kizuna.user.application.StoreScopeResolver;
@@ -266,22 +267,25 @@ class AuthControllerTest {
   @Test
   @DisplayName("本人資料の取得・更新とパスワード変更は、トークンの利用者 ID で本人を引かせること")
   void selfServiceUsesTheTokenUserId() throws Exception {
-    var me = new MeView("user-42@example.com", "本人", "STAFF", List.of(), false, true);
+    var me = new MeView("user-42@example.com", "本人", "STAFF", List.of(), false, true, 4L);
     when(authService.me(42L)).thenReturn(Optional.of(me));
-    when(authService.updateMe(42L, "新しい名前")).thenReturn(me);
+    when(authService.updateMe(42L, 3L, "新しい名前")).thenReturn(me);
 
     mockMvc
         .perform(get("/me").with(jwtUser(42L)))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.display_name").value("本人"));
+        .andExpect(jsonPath("$.display_name").value("本人"))
+        .andExpect(jsonPath("$.version").value(4));
     mockMvc
         .perform(
             put("/me")
                 .with(jwtUser(42L))
+                .header("If-Match", "\"3\"")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"display_name\":\"新しい名前\"}"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.display_name").value("本人"));
+        .andExpect(jsonPath("$.display_name").value("本人"))
+        .andExpect(jsonPath("$.version").value(4));
     mockMvc
         .perform(
             put("/me/password")
@@ -291,6 +295,36 @@ class AuthControllerTest {
         .andExpect(status().isNoContent());
 
     verify(authService).changePassword(42L, "old-pass", "new-password-1");
+  }
+
+  @Test
+  @DisplayName("PUT /me は版を If-Match で受け、欠落は 428、古い版は 412、本文の版は 400")
+  void updateMeTakesTheVersionFromIfMatch() throws Exception {
+    when(authService.updateMe(42L, 2L, "新しい名前")).thenThrow(new PreconditionFailedException("古い版"));
+
+    mockMvc
+        .perform(
+            put("/me")
+                .with(jwtUser(42L))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"display_name\":\"新しい名前\"}"))
+        .andExpect(status().isPreconditionRequired());
+    mockMvc
+        .perform(
+            put("/me")
+                .with(jwtUser(42L))
+                .header("If-Match", "\"2\"")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"display_name\":\"新しい名前\"}"))
+        .andExpect(status().isPreconditionFailed());
+    mockMvc
+        .perform(
+            put("/me")
+                .with(jwtUser(42L))
+                .header("If-Match", "\"2\"")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"display_name\":\"新しい名前\",\"version\":2}"))
+        .andExpect(status().isBadRequest());
   }
 
   @Test

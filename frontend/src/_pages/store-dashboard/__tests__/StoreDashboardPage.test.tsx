@@ -51,9 +51,9 @@ const TODAY_ORDERS = {
 
 const withStore = (status: 'PREPARING' | 'ACTIVE', name = '新宿店') =>
   jest.mocked(useStoreContext).mockReturnValue({
-    stores: [{ id: 2, name, status }],
+    stores: [{ id: 2, name, status, version: 0 }],
     currentStoreId: '2',
-    currentStore: { id: 2, name, status },
+    currentStore: { id: 2, name, status, version: 0 },
     loadFailed: false,
     reload: jest.fn(),
   });
@@ -69,6 +69,7 @@ const withMe = (permissions: PermissionCode[] | null) =>
             permissions,
             line_linked: false,
             email_verified: false,
+            version: 0,
           },
     isLoading: permissions === null,
     failure: null,

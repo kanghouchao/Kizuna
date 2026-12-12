@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -14,6 +15,7 @@ import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DbConstraint;
 import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.NotFoundException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.store.domain.AttendanceRecordCheck;
@@ -46,6 +48,7 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class StoreRegistryServiceTest {
@@ -142,7 +145,7 @@ class StoreRegistryServiceTest {
     when(storeRepository.saveAndFlush(t)).thenThrow(violation(DbConstraint.UQ_T_STORES_SHORT_NAME));
     var patch = new StorePatch("New", "新宿");
 
-    assertThatThrownBy(() -> storeRegistryService.update(9L, ALL, "1", patch))
+    assertThatThrownBy(() -> storeRegistryService.update(9L, ALL, "1", 0L, patch))
         .isInstanceOfSatisfying(
             DuplicateValueException.class,
             e -> assertThat(e.details()).containsExactly(entry("short_name", DUPLICATE_SHORT_NAME)))
@@ -217,7 +220,7 @@ class StoreRegistryServiceTest {
 
     var patch = new StorePatch("New", "新");
 
-    storeRegistryService.update(9L, ALL, "1", patch);
+    storeRegistryService.update(9L, ALL, "1", 0L, patch);
 
     assertThat(t.getName()).isEqualTo("New");
     assertThat(t.getShortName()).isEqualTo("新");
@@ -230,9 +233,39 @@ class StoreRegistryServiceTest {
 
     var patch = new StorePatch("New", null);
 
-    assertThatThrownBy(() -> storeRegistryService.update(9L, ALL, "99", patch))
+    assertThatThrownBy(() -> storeRegistryService.update(9L, ALL, "99", 0L, patch))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("店舗が見つかりません");
+  }
+
+  // 版の照合は、店舗が見つかった後・業務の拒否（略称の重複）より前。古い版では何も書かない
+  @Test
+  void update_staleVersion_failsThePreconditionWithoutWriting() {
+    Store t = createStore(1L, "Old", "old.com");
+    ReflectionTestUtils.setField(t, "version", 3L);
+    when(storeRepository.findById(1L)).thenReturn(Optional.of(t));
+
+    assertThatThrownBy(
+            () -> storeRegistryService.update(9L, ALL, "1", 2L, new StorePatch("New", "新")))
+        .isInstanceOf(PreconditionFailedException.class);
+
+    assertThat(t.getName()).isEqualTo("Old");
+    verify(storeRepository, never()).saveAndFlush(any());
+  }
+
+  // 稼働中という拒否の理由も、古い版で読んだ画面には 412 を返す。取り直せば 400 の理由が見える
+  @Test
+  void delete_staleVersion_failsThePreconditionBeforeTheRefusals() {
+    Store active = preparingStore(1L);
+    active.activate();
+    ReflectionTestUtils.setField(active, "version", 3L);
+    when(storeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(active));
+
+    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1", 2L))
+        .isInstanceOf(PreconditionFailedException.class);
+
+    verify(storeRepository, never()).deleteById(any());
+    verify(completedOrderCheck, never()).existsForStore(anyLong());
   }
 
   @Test
@@ -241,7 +274,7 @@ class StoreRegistryServiceTest {
     when(completedOrderCheck.existsForStore(1L)).thenReturn(false);
     when(pointLedgerService.hasEntriesForStore(1L)).thenReturn(false);
 
-    storeRegistryService.delete(9L, ALL, "1");
+    storeRegistryService.delete(9L, ALL, "1", 0L);
 
     verify(storeRepository).deleteById(1L);
   }
@@ -253,7 +286,7 @@ class StoreRegistryServiceTest {
     active.activate();
     when(storeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(active));
 
-    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1"))
+    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1", 0L))
         .isInstanceOf(ServiceException.class)
         .hasMessage("稼働中の店舗は削除できません");
     verify(storeRepository, never()).deleteById(any());
@@ -264,7 +297,7 @@ class StoreRegistryServiceTest {
     when(storeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(preparingStore(1L)));
     when(completedOrderCheck.existsForStore(1L)).thenReturn(true);
 
-    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1"))
+    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1", 0L))
         .isInstanceOf(ServiceException.class)
         .hasMessage("完了済みの受注またはポイント仕訳が存在する店舗は削除できません");
     verify(storeRepository, never()).deleteById(any());
@@ -277,7 +310,7 @@ class StoreRegistryServiceTest {
     when(completedOrderCheck.existsForStore(1L)).thenReturn(false);
     when(pointLedgerService.hasEntriesForStore(1L)).thenReturn(true);
 
-    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1"))
+    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1", 0L))
         .isInstanceOf(ServiceException.class)
         .hasMessage("完了済みの受注またはポイント仕訳が存在する店舗は削除できません");
     verify(storeRepository, never()).deleteById(any());
@@ -290,7 +323,7 @@ class StoreRegistryServiceTest {
     when(pointLedgerService.hasEntriesForStore(1L)).thenReturn(false);
     when(attendanceRecordCheck.existsForStore(1L)).thenReturn(true);
 
-    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1"))
+    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1", 0L))
         .isInstanceOf(ServiceException.class)
         .hasMessage("当日実績が記録されている店舗は削除できません");
     verify(storeRepository, never()).deleteById(any());
@@ -312,7 +345,7 @@ class StoreRegistryServiceTest {
         .when(storeRepository)
         .flush();
 
-    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1"))
+    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1", 0L))
         .isInstanceOf(ServiceException.class)
         .hasMessage(message);
   }
@@ -327,7 +360,7 @@ class StoreRegistryServiceTest {
                 new ConstraintViolationException("違反", new SQLException("外部キー違反"), constraint)))
         .when(storeRepository)
         .flush();
-    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1"))
+    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1", 0L))
         .isInstanceOf(ConflictException.class)
         .hasMessage("非公開添付の記録が存在する店舗は削除できません");
   }
@@ -336,14 +369,14 @@ class StoreRegistryServiceTest {
   void delete_missingStore_throwsNotFound() {
     when(storeRepository.findByIdForUpdate(99L)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "99"))
+    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "99", 0L))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("店舗が見つかりません");
   }
 
   @Test
   void delete_throwsOnInvalidId() {
-    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "invalid"))
+    assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "invalid", 0L))
         .isInstanceOf(ServiceException.class)
         .hasMessageContaining("店舗 ID の形式が不正です");
   }
@@ -351,6 +384,7 @@ class StoreRegistryServiceTest {
   private Store preparingStore(Long id) {
     Store store = new Store("削除検証店舗", "削", "delete-check.example.com");
     store.setId(id);
+    ReflectionTestUtils.setField(store, "version", 0L);
     return store;
   }
 
@@ -369,9 +403,9 @@ class StoreRegistryServiceTest {
 
     assertThatThrownBy(() -> storeRegistryService.getById(ONLY_2, "1"))
         .isInstanceOf(NotFoundException.class);
-    assertThatThrownBy(() -> storeRegistryService.update(9L, ONLY_2, "1", patch))
+    assertThatThrownBy(() -> storeRegistryService.update(9L, ONLY_2, "1", 0L, patch))
         .isInstanceOf(NotFoundException.class);
-    assertThatThrownBy(() -> storeRegistryService.delete(9L, ONLY_2, "1"))
+    assertThatThrownBy(() -> storeRegistryService.delete(9L, ONLY_2, "1", 0L))
         .isInstanceOf(NotFoundException.class);
 
     verify(storeRepository, never()).findById(any());
@@ -384,6 +418,7 @@ class StoreRegistryServiceTest {
     t.setName(name);
     t.setDomain(domain);
     t.setCreatedAt(OffsetDateTime.parse("2026-01-01T00:00:00Z"));
+    ReflectionTestUtils.setField(t, "version", 0L);
     return t;
   }
 }

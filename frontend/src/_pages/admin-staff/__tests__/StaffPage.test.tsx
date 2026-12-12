@@ -42,6 +42,7 @@ const meWith = (permissions: PermissionCode[]) =>
       permissions,
       line_linked: false,
       email_verified: false,
+      version: 0,
     },
     isLoading: false,
     failure: null,
@@ -364,8 +365,8 @@ describe('停止・再開', () => {
     mockedStaffApi.resume.mockResolvedValue(undefined);
     mockedStaffApi.list.mockResolvedValue(
       paginated([
-        staff({ id: 1, display_name: '山田太郎', enabled: true }),
-        staff({ id: 2, display_name: '鈴木花子', enabled: false }),
+        staff({ id: 1, display_name: '山田太郎', enabled: true, version: 3 }),
+        staff({ id: 2, display_name: '鈴木花子', enabled: false, version: 5 }),
       ])
     );
   });
@@ -388,7 +389,7 @@ describe('停止・再開', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '停止する' }));
 
-    await waitFor(() => expect(mockedStaffApi.suspend).toHaveBeenCalledWith(1));
+    await waitFor(() => expect(mockedStaffApi.suspend).toHaveBeenCalledWith(1, 3));
     expect(notify.success).toHaveBeenCalledWith('アカウントを停止しました');
     await waitFor(() => expect(mockedStaffApi.list).toHaveBeenCalledTimes(2));
   });
@@ -429,9 +430,49 @@ describe('停止・再開', () => {
     render(<StaffPage />);
     fireEvent.click(await screen.findByRole('button', { name: '再開' }));
 
-    await waitFor(() => expect(mockedStaffApi.resume).toHaveBeenCalledWith(2));
+    await waitFor(() => expect(mockedStaffApi.resume).toHaveBeenCalledWith(2, 5));
     expect(notify.success).toHaveBeenCalledWith('アカウントを再開しました');
     await waitFor(() => expect(mockedStaffApi.list).toHaveBeenCalledTimes(2));
+  });
+
+  // 412 は一覧の版が古い合図。行には失われる入力が無いので、その場で取り直して最新の版で送り直せる
+  it('停止の 412 は一覧を取り直し、取り直した版で停止し直せること', async () => {
+    mockedStaffApi.suspend.mockRejectedValueOnce({ response: { status: 412, data: {} } });
+    render(<StaffPage />);
+    await screen.findByText('山田太郎');
+    mockedStaffApi.list.mockResolvedValue(
+      paginated([staff({ id: 1, display_name: '山田太郎', enabled: true, version: 4 })])
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '停止' }));
+    fireEvent.click(await screen.findByRole('button', { name: '停止する' }));
+    await waitFor(() => expect(mockedStaffApi.list).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText('鈴木花子')).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: '停止' }));
+    fireEvent.click(await screen.findByRole('button', { name: '停止する' }));
+    await waitFor(() => expect(mockedStaffApi.suspend).toHaveBeenLastCalledWith(1, 4));
+    expect(mockedStaffApi.suspend).toHaveBeenCalledTimes(2);
+  });
+
+  it('再開の 412 は一覧を取り直し、取り直した版で再開し直せること', async () => {
+    mockedStaffApi.resume.mockRejectedValueOnce({ response: { status: 412, data: {} } });
+    render(<StaffPage />);
+    await screen.findByText('鈴木花子');
+    mockedStaffApi.list.mockResolvedValue(
+      paginated([staff({ id: 2, display_name: '鈴木花子', enabled: false, version: 6 })])
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '再開' }));
+    await waitFor(() => expect(mockedStaffApi.list).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText('山田太郎')).not.toBeInTheDocument());
+    expect(notify.success).not.toHaveBeenCalled();
+    // 競合の標識が畳まれるまで再開は押せない
+    await waitFor(() => expect(screen.getByRole('button', { name: '再開' })).toBeEnabled());
+
+    fireEvent.click(screen.getByRole('button', { name: '再開' }));
+    await waitFor(() => expect(mockedStaffApi.resume).toHaveBeenLastCalledWith(2, 6));
+    expect(mockedStaffApi.resume).toHaveBeenCalledTimes(2);
   });
 
   it('再開の失敗はサーバの文言をそのまま通知すること', async () => {
@@ -548,7 +589,8 @@ describe('パスワード再設定', () => {
     expect(await screen.findByDisplayValue('test-temporary-password')).toBeInTheDocument();
 
     await act(async () => finishResume());
-    await waitFor(() => expect(mockedStaffApi.list).toHaveBeenCalledTimes(2));
+    // 初回・再設定の後・再開の後の 3 回
+    await waitFor(() => expect(mockedStaffApi.list).toHaveBeenCalledTimes(3));
   });
 
   // 対象外（管理者・自分自身・委譲外）の判定はサーバだけが持つので、そのまま出す
@@ -598,5 +640,36 @@ describe('パスワード再設定', () => {
     await waitFor(() =>
       expect(screen.queryByDisplayValue('test-temporary-password')).not.toBeInTheDocument()
     );
+  });
+});
+
+describe('パスワード再設定の後の停止', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    givenStores([]);
+    meWith(['STAFF_MANAGE', 'STAFF_CREDENTIAL_MANAGE']);
+    mockedStaffApi.resetPassword.mockResolvedValue({
+      temporary_password: 'test-temporary-password',
+    });
+    mockedStaffApi.suspend.mockResolvedValue(undefined);
+    mockedStaffApi.list.mockResolvedValue(
+      paginated([staff({ id: 1, display_name: '山田太郎', enabled: true, version: 3 })])
+    );
+  });
+
+  // 再設定は行の版を進めるので、取り直した版で停止を送る
+  it('再設定の後は一覧を取り直し、停止は進んだ版で送ること', async () => {
+    render(<StaffPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'パスワード再設定' }));
+    mockedStaffApi.list.mockResolvedValue(
+      paginated([staff({ id: 1, display_name: '山田太郎', enabled: true, version: 4 })])
+    );
+    fireEvent.click(await screen.findByRole('button', { name: '再設定する' }));
+    await waitFor(() => expect(mockedStaffApi.list).toHaveBeenCalledTimes(2));
+    fireEvent.click(await screen.findByRole('button', { name: '閉じる' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: '停止' }));
+    fireEvent.click(await screen.findByRole('button', { name: '停止する' }));
+    await waitFor(() => expect(mockedStaffApi.suspend).toHaveBeenCalledWith(1, 4));
   });
 });

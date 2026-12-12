@@ -1,5 +1,6 @@
 package com.kizuna.user.api;
 
+import com.kizuna.shared.web.IfMatchVersion;
 import com.kizuna.shared.web.JwtClaims;
 import com.kizuna.user.api.dto.AdminStaffCreateRequest;
 import com.kizuna.user.api.dto.AdminStaffResponse;
@@ -81,23 +82,28 @@ public class StaffController {
   @PutMapping("/{id}")
   @PreAuthorize("hasAuthority('PERM_STAFF_MANAGE')")
   public ResponseEntity<AdminStaffResponse> update(
-      @PathVariable Long id, @Valid @RequestBody AdminStaffUpdateRequest req, Principal principal) {
+      @PathVariable Long id,
+      @IfMatchVersion long version,
+      @Valid @RequestBody AdminStaffUpdateRequest req,
+      Principal principal) {
     return ResponseEntity.ok(
         AdminStaffResponse.of(
-            adminStaffService.update(id, req.command(), JwtClaims.userIdOf(principal))));
+            adminStaffService.update(id, version, req.command(), JwtClaims.userIdOf(principal))));
   }
 
   @PostMapping("/{id}/suspension")
   @PreAuthorize("hasAuthority('PERM_STAFF_CREDENTIAL_MANAGE')")
-  public ResponseEntity<Void> suspend(@PathVariable Long id, Principal principal) {
-    adminStaffService.suspend(id, JwtClaims.userIdOf(principal));
+  public ResponseEntity<Void> suspend(
+      @PathVariable Long id, @IfMatchVersion long version, Principal principal) {
+    adminStaffService.suspend(id, version, JwtClaims.userIdOf(principal));
     return ResponseEntity.noContent().build();
   }
 
   @PostMapping("/{id}/resumption")
   @PreAuthorize("hasAuthority('PERM_STAFF_CREDENTIAL_MANAGE')")
-  public ResponseEntity<Void> resume(@PathVariable Long id, Principal principal) {
-    adminStaffService.resume(id, JwtClaims.userIdOf(principal));
+  public ResponseEntity<Void> resume(
+      @PathVariable Long id, @IfMatchVersion long version, Principal principal) {
+    adminStaffService.resume(id, version, JwtClaims.userIdOf(principal));
     return ResponseEntity.noContent().build();
   }
 

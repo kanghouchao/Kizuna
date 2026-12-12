@@ -4,7 +4,7 @@ import { useForm } from 'react-hook-form';
 import { useParams, useRouter } from 'next/navigation';
 import { Store, UpdateStoreRequest, adminStoreApi, storeShortNameError } from '@/entities/store';
 import { useStoreContext } from '@/entities/user';
-import { useResource, useWrite } from '@/shared/lib';
+import { useResource, useVersionedWrite } from '@/shared/lib';
 import {
   Button,
   Card,
@@ -18,6 +18,7 @@ import {
   FormMessage,
   Input,
   RegionError,
+  VersionConflictNotice,
 } from '@/shared/ui';
 
 export default function EditStorePage() {
@@ -30,6 +31,8 @@ export default function EditStorePage() {
   } = useResource(id ? () => adminStoreApi.getById(id) : null, [id]);
   // id を持たない URL で開かれた＝指せる店舗が無い。取りに行けないので再試行も置けない
   const loadFailure = id ? failure : 'notFound';
+  // 欄は取り直しの読み込み中に外れるので、書き込みの状態（競合の標識）は頁が持つ
+  const writer = useVersionedWrite(reloadStore);
 
   if (loading) {
     return <div className="p-8 text-center text-muted-foreground">読み込み中...</div>;
@@ -47,7 +50,10 @@ export default function EditStorePage() {
             fallback={{ href: '/admin/stores', label: '店舗一覧へ' }}
           />
         ) : (
-          <RegionError message="店舗情報の取得に失敗しました" onRetry={() => void reloadStore()} />
+          <RegionError
+            message="店舗情報の取得に失敗しました"
+            onRetry={() => void writer.reload()}
+          />
         )}
       </div>
     );
@@ -65,31 +71,45 @@ export default function EditStorePage() {
       <Card>
         <CardContent>
           {/* 欄は届いた店舗を初期値にして立てる。別の店舗が届いたら key で立て直す */}
-          {store && <StoreEditForm key={store.id} store={store} />}
+          {store && <StoreEditForm key={store.id} store={store} writer={writer} />}
+          {writer.conflict && (
+            <VersionConflictNotice
+              className="mt-6"
+              busy={writer.busy}
+              onLoad={() => void writer.reload()}
+            />
+          )}
         </CardContent>
       </Card>
     </div>
   );
 }
 
-function StoreEditForm({ store }: { store: Store }) {
+function StoreEditForm({
+  store,
+  writer,
+}: {
+  store: Store;
+  writer: ReturnType<typeof useVersionedWrite>;
+}) {
   const router = useRouter();
   const { reload: reloadStores } = useStoreContext();
-  const { busy: saving, write } = useWrite();
+  const saving = writer.busy;
   const form = useForm<UpdateStoreRequest>({
     defaultValues: { name: store.name, short_name: store.short_name },
   });
   const { control, handleSubmit } = form;
 
   const submit = async (values: UpdateStoreRequest) => {
-    await write(
+    await writer.write(
       async () => {
-        await adminStoreApi.update(store.id, {
-          ...values,
-          short_name: values.short_name.trim(),
-        });
+        await adminStoreApi.update(
+          store.id,
+          { ...values, short_name: values.short_name.trim() },
+          store.version
+        );
         // 店舗一覧は画面をまたいで共有される。反映は画面を離れると呼ばれないので、応答の直後に取り直す
-        reloadStores();
+        void reloadStores();
       },
       {
         success: '店舗情報を更新しました',
@@ -150,7 +170,7 @@ function StoreEditForm({ store }: { store: Store }) {
           <Button type="button" variant="outline" onClick={() => router.push('/admin/stores')}>
             キャンセル
           </Button>
-          <Button type="submit" disabled={saving}>
+          <Button type="submit" disabled={saving || writer.conflict}>
             {saving ? '保存中...' : '保存'}
           </Button>
         </div>

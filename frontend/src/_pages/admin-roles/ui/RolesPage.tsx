@@ -34,9 +34,9 @@ export default function RolesPage() {
   const roles = appliedSearch
     ? allRoles.filter(role => (role.name ?? '').toLowerCase().includes(appliedSearch.toLowerCase()))
     : allRoles;
-  // 授与中のロール削除は 409、既定ロールは 400。文言はサーバ側が持つ。
+  // 授与中のロール削除は 409、既定ロールは 400。文言はサーバ側が持つ。版が古ければ 412 で一覧を取り直す。
   const deletion = useDeleteAction<RoleSummaryResponse>({
-    remove: role => roleApi.remove(role.id ?? 0),
+    remove: role => roleApi.remove(role.id ?? 0, role.version),
     successMessage: 'ロールを削除しました',
     errorMessage: 'ロールの削除に失敗しました',
     reload: refetch,

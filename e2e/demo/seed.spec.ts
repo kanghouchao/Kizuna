@@ -10,6 +10,7 @@ import {
   createStore,
   findRoleIdByName,
   findStoreIdByDomain,
+  getStoreConfig,
   ifMatch,
   loginUser,
   setCastPublication,
@@ -144,7 +145,7 @@ test('目視用のデータを投入する', async ({ request }) => {
       { platform: 'x', url: 'https://example.com/x', label: 'X' },
       { platform: 'instagram', url: 'https://example.com/ig', label: 'Instagram' },
     ],
-  });
+  }, ifMatch((await getStoreConfig(request, token)).version as number));
 
   const castIds: string[] = [];
   for (const [index, { photo, ...cast }] of CASTS.entries()) {

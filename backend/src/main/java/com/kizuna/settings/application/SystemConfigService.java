@@ -8,8 +8,8 @@ public interface SystemConfigService {
 
   List<SystemConfigView> getConfigsByCategory(String category);
 
-  /** 値が null の更新は値を変えない（空文字は値を消す）。 */
-  SystemConfigView updateConfig(long actorId, String configKey, String configValue);
+  /** 値が null の更新は値を変えない（空文字は値を消す）。version は画面が読んだ設定行の版で、古ければ 412。 */
+  SystemConfigView updateConfig(long actorId, String configKey, long version, String configValue);
 
   /** 設定値を取得する（キャッシュされる。バックエンド内部からの設定参照はこのメソッドを使うこと） */
   Optional<String> getConfigValue(String configKey);

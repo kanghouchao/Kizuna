@@ -48,6 +48,7 @@ const meWith = (permissions: PermissionCode[]) =>
       permissions,
       line_linked: false,
       email_verified: false,
+      version: 0,
     },
     isLoading: false,
     failure: null,
@@ -115,7 +116,7 @@ it('価格より大きい報酬は入力横に示し保存しない', async () =
 it('更新競合では再取得した条件を再確認してから保存する', async () => {
   seedItem();
   api.update
-    .mockRejectedValueOnce({ response: { status: 409 } })
+    .mockRejectedValueOnce({ response: { status: 412 } })
     .mockResolvedValue({ ...item, version: 3 });
   render(<ServicesPage />);
   fireEvent.click(await screen.findByRole('button', { name: '編集' }));
@@ -138,9 +139,11 @@ it('更新競合では再取得した条件を再確認してから保存する'
   await waitFor(() =>
     expect(api.update).toHaveBeenLastCalledWith(
       '10',
-      expect.objectContaining({ expected_version: 2, name: '別担当の変更' })
+      expect.objectContaining({ name: '別担当の変更' }),
+      2
     )
   );
+  expect(api.update.mock.lastCall?.[1]).not.toHaveProperty('expected_version');
 });
 it('削除は確認後にのみ実行し古い版本を送る', async () => {
   seedItem();
@@ -165,7 +168,7 @@ it('削除が競合したら警告を出し、取り直しの間は行を出さ�
   api.list
     .mockResolvedValueOnce({ rows: [item], page: 0, pageCount: 1, total: 1 })
     .mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
-  api.remove.mockRejectedValueOnce({ response: { status: 409 } }).mockResolvedValueOnce();
+  api.remove.mockRejectedValueOnce({ response: { status: 412 } }).mockResolvedValueOnce();
   render(<ServicesPage />);
   fireEvent.click(await screen.findByRole('button', { name: '削除' }));
   fireEvent.click(screen.getByRole('button', { name: '削除する' }));
@@ -288,7 +291,7 @@ it.each([400, 404])(
   }
 );
 
-it.each([400, 404, 409])('削除の %s 応答後は一覧を更新し古い項目を除く', async status => {
+it.each([400, 404, 412])('削除の %s 応答後は一覧を更新し古い項目を除く', async status => {
   seedItem();
   api.remove.mockRejectedValueOnce({ response: { status } });
   render(<ServicesPage />);

@@ -7,8 +7,10 @@ import {
   createPermissionRole,
   createStaffFixture,
   getAuditEvent,
+  ifMatch,
   listAuditEvents,
   loginUser,
+  storeVersion,
 } from "./store-api";
 
 const { Given, When, Then, After } = createBdd();
@@ -115,37 +117,43 @@ When(
     discarded = await register(request, secretName);
     untouched = await register(request, secretName);
 
+    // 書き込みはどれも、直前に読んだ店舗の版を If-Match に載せる
+    const versioned = async (id: string, token: string, storeId?: string) => ({
+      ...bearer(token, storeId),
+      ...ifMatch(await storeVersion(request, operator, id)),
+    });
     const renamed = await request.put(`/api/stores/${activated}`, {
-      headers: bearer(operator),
+      headers: await versioned(activated, operator),
       data: { name: `${secretName}-改名`, short_name: shortNames.get(activated) },
     });
     expect(renamed.status()).toBe(204);
     const same = await request.put(`/api/stores/${activated}`, {
-      headers: bearer(operator),
+      headers: await versioned(activated, operator),
       data: { name: `${secretName}-改名`, short_name: shortNames.get(activated) },
     });
     expect(same.status()).toBe(204);
 
     const activation = await request.post("/api/config/activation", {
-      headers: bearer(operator, activated),
+      headers: await versioned(activated, operator, activated),
     });
     expect(activation.status(), await activation.text()).toBe(204);
+    // 稼働は不可逆なので、読み直した版で繰り返しても成功扱いにせず 409
     const again = await request.post("/api/config/activation", {
-      headers: bearer(operator, activated),
+      headers: await versioned(activated, operator, activated),
     });
-    expect(again.status()).toBe(400);
+    expect(again.status()).toBe(409);
 
     const refused = await request.delete(`/api/stores/${activated}`, {
-      headers: bearer(operator),
+      headers: await versioned(activated, operator),
     });
     expect(refused.status()).toBe(400);
     const forbidden = await request.delete(`/api/stores/${discarded}`, {
-      headers: bearer(limited),
+      headers: await versioned(discarded, limited),
     });
     expect(forbidden.status()).toBe(403);
 
     const removed = await request.delete(`/api/stores/${discarded}`, {
-      headers: bearer(operator),
+      headers: await versioned(discarded, operator),
     });
     expect(removed.status()).toBe(204);
   },
@@ -229,7 +237,10 @@ Then(
 After({ tags: "@store-registry-audit" }, async ({ request }) => {
   if (!operator || !untouched) return;
   const cleanup = await request.delete(`/api/stores/${untouched}`, {
-    headers: bearer(operator),
+    headers: {
+      ...bearer(operator),
+      ...ifMatch(await storeVersion(request, operator, untouched)),
+    },
   });
   expect(cleanup.status()).toBe(204);
   untouched = "";

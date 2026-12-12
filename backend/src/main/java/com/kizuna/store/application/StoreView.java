@@ -13,7 +13,8 @@ public record StoreView(
     String shortName,
     String domain,
     StoreStatus status,
-    OffsetDateTime createdAt)
+    OffsetDateTime createdAt,
+    Long version)
     implements Serializable {
 
   @Serial private static final long serialVersionUID = 1L;
@@ -25,6 +26,7 @@ public record StoreView(
         store.getShortName(),
         store.getDomain(),
         store.getStatus(),
-        store.getCreatedAt());
+        store.getCreatedAt(),
+        store.getVersion());
   }
 }

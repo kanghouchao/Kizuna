@@ -1,6 +1,7 @@
 package com.kizuna.store.domain;
 
-import com.kizuna.shared.exception.ServiceException;
+import com.kizuna.shared.exception.ConflictException;
+import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -41,15 +42,20 @@ public class Store extends BaseEntity {
     this.domain = domain;
   }
 
+  public void requireVersion(long expected) {
+    if (!getVersion().equals(expected))
+      throw new PreconditionFailedException("店舗が他の操作で更新されています。最新の状態を取得してやり直してください");
+  }
+
   public void apply(StorePatch patch) {
     this.name = patch.name();
     this.shortName = patch.shortName();
   }
 
-  /** 稼働中へ遷移する。店長の明示操作であり、不可逆な遷移なので繰り返しは 400 で拒む。 */
+  /** 稼働中へ遷移する。店長の明示操作であり、不可逆な遷移なので繰り返しは成功扱いにせず 409 で拒む。 */
   public void activate() {
     if (this.status == StoreStatus.ACTIVE) {
-      throw new ServiceException("この店舗は既に稼働中です");
+      throw new ConflictException("この店舗は既に稼働中です");
     }
     this.status = StoreStatus.ACTIVE;
   }

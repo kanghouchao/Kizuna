@@ -102,6 +102,8 @@ export interface MeResponse {
   line_linked: boolean;
   // ログイン用メールアドレスの検証が済んでいるか（ADR 0040）。line_linked と同じくキーは必ず含まれる。
   email_verified: boolean;
+  // 本人行の版。PUT /me が If-Match で送る（資格情報の版とは別物）。
+  version: number;
 }
 
 // 自己プロフィール更新リクエスト
@@ -118,6 +120,8 @@ export interface AuthorizedStore {
   name?: string;
   short_name?: string;
   status?: StoreStatus;
+  /** 店舗行の版。店舗設定の画面が稼働の If-Match に送る */
+  version: number;
 }
 
 // 権限目録の1件（ロール編集 UI の選択肢）。label は画面に出す日本語名。
@@ -160,6 +164,8 @@ export interface RoleSummaryResponse {
   // system と permission_count は Java 側が primitive のため、キーは必ず応答に含まれる。
   system: boolean;
   permission_count: number;
+  // 一覧からの削除が If-Match で送る版
+  version: number;
 }
 
 // 従業員に付与できるロール（GET /staff/grantable-roles）。権限は目録の宣言順。
@@ -179,7 +185,7 @@ export interface RoleResponse {
   // system と version は Java 側が primitive のため、キーは必ず応答に含まれる。
   system: boolean;
   permissions?: PermissionCode[];
-  // 楽観ロック用バージョン（更新リクエストへそのまま往復する）
+  // 更新・削除が If-Match で送る版
   version: number;
 }
 
@@ -193,8 +199,6 @@ export interface RoleCreateRequest {
 export interface RoleUpdateRequest {
   name: string;
   permissions: PermissionCode[];
-  // 楽観ロック用バージョン（応答の version をそのまま返送。不一致は 409）
-  version: number;
 }
 
 // 従業員（ロール×店舗集合）の応答。
@@ -209,7 +213,7 @@ export interface StaffResponse {
   enabled: boolean;
   roles?: RoleRef[];
   store_ids?: number[];
-  // 楽観ロック用バージョン（更新リクエストへそのまま往復する）
+  // 授権変更・停止・再開が If-Match で送る版
   version: number;
   editable: boolean;
 }
@@ -228,19 +232,18 @@ export interface StaffCreateRequest {
 export interface StaffUpdateRequest {
   role_ids: number[];
   store_ids: number[];
-  // 楽観ロック用バージョン（応答の version をそのまま返送。不一致は 409）
-  version: number;
 }
 
-// サービスID一覧 1 件の要約。楽観ロック用 version は詳細（ServiceIdentityResponse）だけが持ち、
-// 授権編集は詳細を取り直してから始める（範式は RoleSummaryResponse / RoleResponse）。
+// サービスID一覧 1 件の要約。version は一覧からの停止・再開が If-Match で送る版で、
+// 授権編集は詳細（ServiceIdentityResponse）を取り直してから始める。
 export interface ServiceIdentitySummaryResponse {
   id?: number;
   display_name?: string;
-  // enabled は Java 側が primitive のため、キーは必ず応答に含まれる。
+  // enabled と version は Java 側が primitive のため、キーは必ず応答に含まれる。
   enabled: boolean;
   roles?: RoleRef[];
   store_ids?: number[];
+  version: number;
 }
 
 // サービスID（本人種別 SERVICE・資格情報なし）の詳細応答（GET /{id} と作成・更新の応答）。
@@ -253,7 +256,7 @@ export interface ServiceIdentityResponse {
   enabled: boolean;
   roles?: RoleRef[];
   store_ids?: number[];
-  // 楽観ロック用バージョン（更新リクエストへそのまま往復する）
+  // 授権変更・停止・再開が If-Match で送る版
   version: number;
 }
 
@@ -269,8 +272,6 @@ export interface ServiceIdentityCreateRequest {
 export interface ServiceIdentityUpdateRequest {
   role_ids: number[];
   store_ids: number[];
-  // 楽観ロック用バージョン（応答の version をそのまま返送。不一致は 409）
-  version: number;
 }
 
 // パスワード再設定の応答。仮パスワードの生値はこの応答にしか現れず、以後どこからも取り出せない。
