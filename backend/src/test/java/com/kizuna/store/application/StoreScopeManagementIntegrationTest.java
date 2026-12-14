@@ -185,6 +185,7 @@ class StoreScopeManagementIntegrationTest {
     var scope = new StoreScope(Set.of(target));
     String id = String.valueOf(target);
 
+    assertThat(stores.getById(scope, id).id()).isEqualTo(target);
     assertThat(stores.getById(scope, id).version()).isZero();
     stores.update(actor, scope, id, 0L, new StorePatch("改名後", StoreShortNames.next()));
     assertThat(stores.getById(scope, id).version()).isEqualTo(1L);

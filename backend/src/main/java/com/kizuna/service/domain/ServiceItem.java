@@ -59,8 +59,9 @@ public class ServiceItem extends StoreScopedEntity {
     revisionNumber++;
   }
 
-  // 応答の version は改訂番号なので、JPA の @Version ではなくこれと比べる
-  private void requireEditable(long version) {
+  // 応答の version は改訂番号なので、JPA の @Version ではなくこれと比べる。
+  // 保存済みの種別に依る条件の検証より先に呼べるよう公開する
+  public void requireEditable(long version) {
     if (version != revisionNumber)
       throw new PreconditionFailedException("設定が変更されています。最新の内容を再取得して確認してください");
     if (deleted) throw new ServiceException("削除済みのサービスは変更できません");

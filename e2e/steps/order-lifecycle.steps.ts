@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { createBdd } from 'playwright-bdd';
 import { APP_URL } from '../base-url';
 import { expectChange } from './change-table';
-import { adjustCustomerPoints, STORE_HEADERS, createCustomer, registerMember, linkMemberToCustomer, cancelOrder, createCast, createCourse, getOrder, ifMatch, loginAsStoreAdmin, loginViaUiAndEnterStore, storeUrl, STORE1_ID } from './store-api';
+import { adjustCustomerPoints, STORE_HEADERS, createCustomer, registerMember, linkMemberToCustomer, cancelOrder, createCast, createCourse, deleteService, getOrder, ifMatch, loginAsStoreAdmin, loginViaUiAndEnterStore, storeUrl, STORE1_ID } from './store-api';
 
 const { Given, When, Then, After } = createBdd();
 
@@ -215,10 +215,7 @@ When('設定コースを改定して受注へ適用する', async ({ page, reque
 
 When('設定を削除して過去のコースへ理由付きで訂正する', async ({ page, request }) => {
   const token = await loginAsStoreAdmin(request);
-  const deleted = await request.delete(`/api/services/${courseId}`, {
-    headers: { ...STORE_HEADERS, 'X-Store-ID': storeId, Authorization: `Bearer ${token}`, ...ifMatch(courseVersion) },
-  });
-  expect(deleted.status()).toBe(204);
+  await deleteService(request, token, courseId, courseVersion, storeId);
   courseId = '';
   await page.goto(storeUrl(STORE1_ID, `/orders/${createdOrderId}/correction`));
   await page.getByRole('combobox', { name: '訂正する過去の版' }).click();
@@ -282,10 +279,7 @@ Then('グループ級から同じ訂正の費用と報酬を照会できる', as
 After(async ({ request }) => {
   const token = await loginAsStoreAdmin(request);
   if (courseId) {
-    const deleted = await request.delete(`/api/services/${courseId}`, {
-      headers: { ...STORE_HEADERS, 'X-Store-ID': storeId, Authorization: `Bearer ${token}`, ...ifMatch(courseVersion) },
-    });
-    expect(deleted.status()).toBe(204);
+    await deleteService(request, token, courseId, courseVersion, storeId);
     courseId = '';
   }
   if (createdOrderId) {

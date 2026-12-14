@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { startTransition, useId, useState } from 'react';
 import { notify } from '@/shared/notify';
 import { StoreProfileUpdateRequest, storeProfileApi } from '@/entities/store-profile';
 import { useStoreContext } from '@/entities/user';
@@ -11,10 +11,14 @@ import { StoreProfileForm } from './StoreProfileForm';
 /** 現在店舗の稼働状態。準備中の店舗だけ稼働中へ移す操作を持つ（逆向きの操作は無い）。 */
 function StoreActivationSection() {
   const headingId = useId();
-  const { currentStore, reload } = useStoreContext();
+  const { currentStore, loadFailed, reload } = useStoreContext();
   const [confirming, setConfirming] = useState(false);
   // 送る版は店舗コンテキストが持つ現在店舗の版。取り直しは新しい版が届いてから終わる
   const writer = useVersionedWrite(reload);
+  // 成立した稼働と 412 の版は使い切り。取り直しの失敗では店舗コンテキストが直前の一覧を残すので、
+  // 新しい版が届くまで止めておかないと、古い版の 412 や成立済みの稼働を送り直せてしまう
+  const [spentVersion, setSpentVersion] = useState<number | null>(null);
+  const stale = currentStore !== undefined && currentStore.version === spentVersion;
   const status = currentStore?.status;
 
   const activate = async () => {
@@ -27,7 +31,14 @@ function StoreActivationSection() {
         // 取り直し、稼働中が届いてボタンが消えるまで送信中のままにして、成立した操作を送り直させない
         await reload();
       },
-      { success: '店舗を稼働中にしました', failure: '稼働状態の変更に失敗しました' }
+      {
+        success: '店舗を稼働中にしました',
+        failure: '稼働状態の変更に失敗しました',
+        onSuccess: () => setSpentVersion(version),
+        onFailure: (_error, kind) => {
+          if (kind === 'conflict') startTransition(() => setSpentVersion(version));
+        },
+      }
     );
     // 412 は表示中の店舗の版が古い合図。失う入力が無いのでその場で取り直し、新しい版で押し直せる
     if (outcome === 'conflict') await writer.reload();
@@ -56,12 +67,19 @@ function StoreActivationSection() {
           <Button
             type="button"
             onClick={() => setConfirming(true)}
-            disabled={writer.busy || writer.conflict}
+            disabled={writer.busy || writer.conflict || stale}
           >
             稼働中にする
           </Button>
         )}
       </div>
+      {loadFailed && (
+        <RegionError
+          message="店舗の稼働状態の取得に失敗しました"
+          onRetry={() => void writer.reload()}
+          className="mt-4"
+        />
+      )}
       <ConfirmDialog
         open={confirming}
         title="店舗を稼働中にしますか？"

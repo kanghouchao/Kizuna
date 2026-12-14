@@ -13,6 +13,7 @@ import com.kizuna.service.domain.ServiceKind;
 import com.kizuna.service.domain.ServiceRevisionRepository;
 import com.kizuna.service.domain.ServiceTerms;
 import com.kizuna.shared.exception.PreconditionFailedException;
+import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.store.domain.StoreRepository;
 import com.kizuna.user.application.BusinessAudit;
 import java.util.Optional;
@@ -57,5 +58,20 @@ class ServiceSettingsServiceTest {
 
     assertThatThrownBy(() -> settings.delete(7L, "s1", 0L, 9L))
         .isInstanceOf(PreconditionFailedException.class);
+  }
+
+  // 版の照合は保存済みの種別に依る検証より先。古い版の画面には 400 ではなく 412 を返す
+  @Test
+  void updateComparesTheVersionBeforeValidatingAgainstTheStoredKind() {
+    var item =
+        ServiceItem.create(7L, new ServiceTerms(ServiceKind.COURSE, "基本", 60, null, 12000, 7000));
+    when(items.findByIdAndStoreIdForUpdate("s1", 7L)).thenReturn(Optional.of(item));
+    var withoutDuration = new ServiceSettingsCommand.Update("基本", null, null, 12000, 7000);
+
+    assertThatThrownBy(() -> settings.update(7L, "s1", 0L, withoutDuration, 9L))
+        .isInstanceOf(PreconditionFailedException.class);
+    assertThatThrownBy(() -> settings.update(7L, "s1", 1L, withoutDuration, 9L))
+        .isInstanceOf(ServiceException.class)
+        .hasMessage("コースの所要時間は正の整数分で指定してください");
   }
 }

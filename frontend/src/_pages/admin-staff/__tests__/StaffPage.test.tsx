@@ -475,6 +475,52 @@ describe('停止・再開', () => {
     expect(mockedStaffApi.resume).toHaveBeenCalledTimes(2);
   });
 
+  // 停止と再開は同じ行の版を運ぶ。一方が送信中・競合中なら、他方も古い版で送らない
+  it('再開の応答待ちの間は停止も押せないこと', async () => {
+    let respond!: () => void;
+    mockedStaffApi.resume.mockReturnValueOnce(new Promise<void>(resolve => (respond = resolve)));
+    render(<StaffPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '再開' }));
+    await waitFor(() => expect(mockedStaffApi.resume).toHaveBeenCalledTimes(1));
+
+    expect(screen.getByRole('button', { name: '停止' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '再開' })).toBeDisabled();
+
+    await act(async () => respond());
+    await waitFor(() => expect(screen.getByRole('button', { name: '停止' })).toBeEnabled());
+    expect(notify.success).toHaveBeenCalledWith('アカウントを再開しました');
+  });
+
+  it('再開の 412 の後は、取り直しが終わるまで停止も送らず、届いた版で停止すること', async () => {
+    mockedStaffApi.resume.mockRejectedValueOnce({ response: { status: 412, data: {} } });
+    render(<StaffPage />);
+    await screen.findByText('鈴木花子');
+    let arrive!: () => void;
+    mockedStaffApi.list.mockReturnValueOnce(
+      new Promise(
+        resolve =>
+          (arrive = () =>
+            resolve(
+              paginated([staff({ id: 1, display_name: '山田太郎', enabled: true, version: 9 })])
+            ))
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '再開' }));
+    await waitFor(() => expect(mockedStaffApi.list).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('button', { name: '停止' })).not.toBeInTheDocument();
+
+    await act(async () => arrive());
+    fireEvent.click(await screen.findByRole('button', { name: '停止' }));
+    fireEvent.click(await screen.findByRole('button', { name: '停止する' }));
+    await waitFor(() => expect(mockedStaffApi.suspend).toHaveBeenCalledTimes(1));
+    expect(mockedStaffApi.suspend).toHaveBeenCalledWith(1, 9);
+    expect(mockedStaffApi.resume).toHaveBeenCalledTimes(1);
+    // 成功後の取り直しまで待つ。保留の transition を次の検査へ持ち越さない
+    await waitFor(() => expect(mockedStaffApi.list).toHaveBeenCalledTimes(3));
+    await screen.findByRole('button', { name: '停止' });
+  });
+
   it('再開の失敗はサーバの文言をそのまま通知すること', async () => {
     mockedStaffApi.resume.mockRejectedValue({
       response: { data: { error: 'アカウントが見つかりません: 2' } },

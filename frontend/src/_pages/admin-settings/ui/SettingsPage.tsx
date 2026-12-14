@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { SystemConfigResponse, systemConfigService } from '@/entities/system-config';
-import { useResource, useVersionedWrite } from '@/shared/lib';
+import { cn, useResource, useVersionedWrite } from '@/shared/lib';
 import {
   Badge,
   Button,
@@ -29,8 +29,11 @@ export default function SystemSettingsPage() {
   const [editValue, setEditValue] = useState('');
   const writer = useVersionedWrite(fetchConfigs);
   const saving = writer.busy;
+  // 送信中・競合中に別の設定へ移すと、入力が消え、競合の案内が送っていない設定へ移る
+  const switchLocked = saving || writer.conflict;
 
   const handleEdit = (config: SystemConfigResponse) => {
+    if (switchLocked) return;
     setEditingKey(config.config_key ?? null);
     // 秘匿設定は現在値を取得できないため空欄から入力する
     setEditValue(config.secret ? '' : config.config_value || '');
@@ -182,7 +185,10 @@ export default function SystemSettingsPage() {
                         </div>
                       ) : (
                         <div
-                          className="mt-2 text-sm text-foreground break-all font-mono p-2 rounded cursor-pointer border"
+                          className={cn(
+                            'mt-2 text-sm text-foreground break-all font-mono p-2 rounded border',
+                            switchLocked ? 'cursor-not-allowed' : 'cursor-pointer'
+                          )}
                           onClick={() => handleEdit(config)}
                           title="クリックして編集"
                         >
@@ -203,6 +209,7 @@ export default function SystemSettingsPage() {
                           variant="ghost"
                           size="sm"
                           className="text-primary-strong"
+                          disabled={switchLocked}
                           onClick={() => handleEdit(config)}
                         >
                           編集
