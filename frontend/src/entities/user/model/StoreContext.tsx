@@ -32,6 +32,14 @@ interface StoreContextValue {
 
 const StoreContext = createContext<StoreContextValue | undefined>(undefined);
 
+interface SpentStoreVersionValue {
+  /** 現在店舗の表示中の版が使い切られている。別の版が届くと外れる。 */
+  spent: boolean;
+  markVersionSpent: (storeId: string, version: number) => void;
+}
+
+const SpentStoreVersionContext = createContext<SpentStoreVersionValue | undefined>(undefined);
+
 export function useStoreContext(): StoreContextValue {
   const context = useContext(StoreContext);
   if (context === undefined) {
@@ -44,6 +52,7 @@ export function StoreContextProvider({ children }: { children: React.ReactNode }
   const currentStoreId = storeIdOf(usePathname());
   const [stores, setStores] = useState<AuthorizedStore[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [spentVersions, setSpentVersions] = useState<Record<string, number>>({});
   // 最後に始めた取得だけが反映する。先の取得が後から届いても、新しい一覧を古い一覧で上書きしない
   const latest = useRef(0);
 
@@ -73,12 +82,33 @@ export function StoreContextProvider({ children }: { children: React.ReactNode }
   };
 
   const currentStore = stores?.find(store => String(store.id) === currentStoreId);
+  const spent =
+    currentStoreId !== undefined &&
+    currentStore !== undefined &&
+    spentVersions[currentStoreId] === currentStore.version;
+  const markVersionSpent = useCallback((storeId: string, version: number) => {
+    setSpentVersions(previous => ({ ...previous, [storeId]: version }));
+  }, []);
 
   return (
     <StoreContext.Provider value={{ stores, currentStoreId, currentStore, loadFailed, reload }}>
-      {children}
+      <SpentStoreVersionContext.Provider value={{ spent, markVersionSpent }}>
+        {children}
+      </SpentStoreVersionContext.Provider>
     </StoreContext.Provider>
   );
+}
+
+/**
+ * 店舗の版を運ぶ書き込みが使い切った版（成立した、または 412 で古いと分かった版）。取り直しの失敗では
+ * 直前の一覧が残るので、一覧と同じ寿命で持ち、頁を開き直しても同じ版を送り直させない。
+ */
+export function useSpentStoreVersion(): SpentStoreVersionValue {
+  const context = useContext(SpentStoreVersionContext);
+  if (context === undefined) {
+    throw new Error('useSpentStoreVersion must be used within a StoreContextProvider');
+  }
+  return context;
 }
 
 /**
