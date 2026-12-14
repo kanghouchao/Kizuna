@@ -36,7 +36,7 @@ export function useDeleteAction<T>({
     const outcome = await writer.write(() => remove(target), {
       success: successMessage,
       failure: errorMessage,
-      onSuccess: () => void reload(),
+      onSuccess: () => void writer.reload(),
     });
     if (outcome === 'conflict') await writer.reload();
     // 確認ダイアログは押した時点で閉じるので、前の操作の応答待ちで送らなかったことを黙って捨てない

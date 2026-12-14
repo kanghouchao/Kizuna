@@ -30,12 +30,14 @@ const store = (status: AuthorizedStore['status'], version: number): AuthorizedSt
 
 const profile = { id: '1', template_key: 'default', version: 0 } as StoreProfileResponse;
 
-const renderPage = () =>
-  render(
-    <StoreContextProvider>
-      <StoreProfilePage />
-    </StoreContextProvider>
-  );
+// key を変えると店舗コンテキストは残したまま頁だけを mount し直す（他の管理画面から戻った姿）
+const page = (key = 'first') => (
+  <StoreContextProvider>
+    <StoreProfilePage key={key} />
+  </StoreContextProvider>
+);
+
+const renderPage = () => render(page());
 
 const statusRegion = () => screen.findByRole('region', { name: '稼働状態' });
 
@@ -118,4 +120,31 @@ describe('店舗の稼働と店舗コンテキストの取り直しの失敗', (
     expect(within(region).getByText('稼働中')).toBeInTheDocument();
     expect(mockedApi.activate).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ['稼働の成立', () => mockedApi.activate.mockResolvedValueOnce(undefined)],
+    [
+      '412',
+      () => mockedApi.activate.mockRejectedValueOnce({ response: { status: 412, data: {} } }),
+    ],
+  ])(
+    '%s の後の取り直しが失敗したら、頁を開き直しても古い版では押せない',
+    async (_label, answer) => {
+      mockedStores
+        .mockResolvedValueOnce([store('PREPARING', 4)])
+        .mockRejectedValueOnce(new Error('network'));
+      answer();
+
+      const { rerender } = renderPage();
+      await activateFrom(await statusRegion());
+      await within(await statusRegion()).findByRole('alert');
+
+      rerender(page('second'));
+
+      const region = await statusRegion();
+      expect(within(region).getByRole('button', { name: '稼働中にする' })).toBeDisabled();
+      expect(mockedStores).toHaveBeenCalledTimes(2);
+      expect(mockedApi.activate).toHaveBeenCalledTimes(1);
+    }
+  );
 });

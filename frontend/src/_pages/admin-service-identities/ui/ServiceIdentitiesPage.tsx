@@ -60,7 +60,7 @@ export default function ServiceIdentitiesPage() {
       {
         success: 'サービスIDを再開しました',
         failure: 'サービスIDの再開に失敗しました',
-        onSuccess: () => list.reload(),
+        onSuccess: () => identityWriter.reload(),
       }
     );
     if (outcome === 'conflict') await identityWriter.reload();

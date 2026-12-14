@@ -108,7 +108,7 @@ export default function StaffPage() {
         setIssuedOpen(true);
       },
       // 再設定で行の版が進むので、次の停止・再開が古い版を送らないよう一覧を取り直す
-      { failure: 'パスワードの再設定に失敗しました', onSuccess: () => list.reload() }
+      { failure: 'パスワードの再設定に失敗しました', onSuccess: () => accountWriter.reload() }
     );
   };
 
@@ -119,7 +119,7 @@ export default function StaffPage() {
       {
         success: 'アカウントを再開しました',
         failure: 'アカウントの再開に失敗しました',
-        onSuccess: () => list.reload(),
+        onSuccess: () => accountWriter.reload(),
       }
     );
     // 行には失われる入力が無いので、版の競合はその場で一覧を取り直す

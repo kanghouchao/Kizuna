@@ -10,6 +10,7 @@ jest.mock('@/entities/store-profile', () => ({
 
 jest.mock('@/entities/user', () => ({
   useStoreContext: jest.fn(),
+  useSpentStoreVersion: () => ({ spent: false, markVersionSpent: jest.fn() }),
 }));
 
 jest.mock('../ui/StoreProfileForm', () => {
