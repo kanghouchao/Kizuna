@@ -147,4 +147,30 @@ describe('店舗の稼働と店舗コンテキストの取り直しの失敗', (
       expect(mockedApi.activate).toHaveBeenCalledTimes(1);
     }
   );
+
+  it('412 が届く前に頁を離れ、取り直しも失敗したら、開き直しても古い版では押せない', async () => {
+    mockedStores
+      .mockResolvedValueOnce([store('PREPARING', 4)])
+      .mockRejectedValueOnce(new Error('network'));
+    let refuse!: () => void;
+    mockedApi.activate.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        refuse = () => reject({ response: { status: 412, data: {} } });
+      })
+    );
+
+    const { rerender } = renderPage();
+    await activateFrom(await statusRegion());
+    await waitFor(() => expect(mockedApi.activate).toHaveBeenCalledTimes(1));
+
+    rerender(<StoreContextProvider>{null}</StoreContextProvider>);
+    await act(async () => refuse());
+    await waitFor(() => expect(mockedStores).toHaveBeenCalledTimes(2));
+
+    rerender(page('second'));
+
+    const region = await statusRegion();
+    expect(within(region).getByRole('button', { name: '稼働中にする' })).toBeDisabled();
+    expect(mockedApi.activate).toHaveBeenCalledTimes(1);
+  });
 });

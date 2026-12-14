@@ -1,6 +1,6 @@
 'use client';
 
-import { startTransition, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { notify } from '@/shared/notify';
 import { StoreProfileUpdateRequest, storeProfileApi } from '@/entities/store-profile';
 import { useSpentStoreVersion, useStoreContext } from '@/entities/user';
@@ -30,16 +30,14 @@ function StoreActivationSection() {
         // 取り直し、稼働中が届いてボタンが消えるまで送信中のままにして、成立した操作を送り直させない
         await reload();
       },
-      {
-        success: '店舗を稼働中にしました',
-        failure: '稼働状態の変更に失敗しました',
-        onFailure: (_error, kind) => {
-          if (kind === 'conflict') startTransition(() => markVersionSpent(id, version));
-        },
-      }
+      { success: '店舗を稼働中にしました', failure: '稼働状態の変更に失敗しました' }
     );
-    // 412 は表示中の店舗の版が古い合図。失う入力が無いのでその場で取り直し、新しい版で押し直せる
-    if (outcome === 'conflict') await writer.reload();
+    // 412 は表示中の店舗の版が古い合図。失う入力が無いのでその場で取り直し、新しい版で押し直せる。
+    // 結末は画面が外れた後でも返るので、古いと分かった版はここで使い切る
+    if (outcome === 'conflict') {
+      markVersionSpent(id, version);
+      await writer.reload();
+    }
   };
 
   return (
