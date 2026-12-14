@@ -22,20 +22,24 @@ export function useManagedList<T>(fetcher: () => Promise<T[]>) {
   const [isLoading, setIsLoading] = useState(true);
   const [failed, setFailed] = useState(false);
 
-  const refetch = useCallback(async () => {
+  // 読めた一覧を返す。失敗や後の取り直しに追い越されたときは null
+  const refetch = useCallback(async (): Promise<T[] | null> => {
     const requestId = ++requestIdRef.current;
     setIsLoading(true);
     // 再取得中は失敗表示を畳む。残したままだと、押した再試行が効いているのか分からない。
     setFailed(false);
     try {
       const result = await fetcherRef.current();
-      if (requestId === requestIdRef.current) setItems(result);
+      if (requestId !== requestIdRef.current) return null;
+      setItems(result);
+      return result;
     } catch {
       // 古い項目は残さない — 読めなかった領域に前回の内容が居座ると、それが最新に見える
       if (requestId === requestIdRef.current) {
         setItems([]);
         setFailed(true);
       }
+      return null;
     } finally {
       if (requestId === requestIdRef.current) setIsLoading(false);
     }

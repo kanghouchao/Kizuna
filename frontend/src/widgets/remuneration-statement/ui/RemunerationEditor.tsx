@@ -22,6 +22,7 @@ import {
   FormLabel,
   FormMessage,
   Input,
+  RegionError,
   VersionConflictNotice,
 } from '@/shared/ui';
 
@@ -38,8 +39,9 @@ function defaultsOf(target: EditTarget): EditValues {
   };
 }
 // conflict: 訂正・取消の 412 で送信を止めた。refreshed: 登録の 412 で時間線の版を読み直した。
+// unloaded: 登録の 412 の後に時間線の版を読めず、読めるまで送信を止める。
 // gone: 読み直した一覧に、送信できる対象の記録が無い。
-type Stale = 'conflict' | 'refreshed' | 'gone' | null;
+type Stale = 'conflict' | 'refreshed' | 'unloaded' | 'gone' | null;
 
 export function RemunerationEditor({
   target,
@@ -73,7 +75,7 @@ export function RemunerationEditor({
   // 応答の後も閉じるまで送信中として扱い、応答と反映の間に閉じさせない
   const sending = operation.busy;
   const locked = outstanding !== null;
-  const halted = loading || stale === 'conflict' || stale === 'gone';
+  const halted = loading || stale === 'conflict' || stale === 'unloaded' || stale === 'gone';
   const correcting = !!current.item;
   const form = useForm<EditValues>({ defaultValues: recovery?.values ?? defaultsOf(current) });
   // 訂正・取消の入力は読み込みで初めて最新の行に置き換える。登録は入力を残し、版だけを替える。
@@ -89,7 +91,9 @@ export function RemunerationEditor({
         setStale(latest.item ? null : 'refreshed');
       });
     } catch (error) {
-      notify.error(getApiErrorMessage(error, LOAD_FAILURE));
+      // 訂正・取消は conflict のまま止まる。登録は古い版で送らないよう、読めるまで止めて領域で名乗る
+      if (!target.item) show(() => setStale('unloaded'));
+      else notify.error(getApiErrorMessage(error, LOAD_FAILURE));
     } finally {
       show(() => setLoading(false));
     }
@@ -310,6 +314,12 @@ export function RemunerationEditor({
               <p role="alert" className="text-sm">
                 他の操作で保証条件が更新されたため、最新の保証条件を読み込みました。入力内容を確認して保存し直してください。
               </p>
+            )}
+            {stale === 'unloaded' && !loading && (
+              <RegionError
+                message="最新の保証条件を読み込めませんでした。入力は残しています。"
+                onRetry={() => void loadLatest(current)}
+              />
             )}
             {stale === 'gone' && (
               <p role="alert" className="text-sm">

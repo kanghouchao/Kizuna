@@ -422,6 +422,55 @@ it('保証条件の登録は時間線の版を送り、412 ならすぐ最新の
   await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
   expect(create.mock.calls[1][1]).toBe(7);
 });
+it('登録の 412 の後に最新の版を読めなければ、入力を残して保存を止め、読み直せたら新しい版で送る', async () => {
+  allowGuarantee([], 4);
+  const create = jest.mocked(remunerationApi.createGuarantee);
+  create.mockRejectedValueOnce(stale).mockResolvedValue();
+  const failed = jest.spyOn(notify, 'error');
+  management();
+  fireEvent.click(await screen.findByRole('button', { name: '保証条件を追加・停止' }));
+  fireEvent.change(screen.getByLabelText('適用開始日'), { target: { value: '2026-10-01' } });
+  fireEvent.change(screen.getByLabelText('日額（円）'), { target: { value: '9000' } });
+  fireEvent.change(screen.getByLabelText('理由・説明'), { target: { value: '新条件' } });
+  jest.mocked(remunerationApi.guarantees).mockRejectedValueOnce(new Error('boom'));
+  fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+
+  const retry = await screen.findByRole('button', { name: '再試行' });
+  expect(screen.getByText(/最新の保証条件を読み込めませんでした/)).toBeInTheDocument();
+  // 失敗は領域が名乗るので toast は出さない
+  expect(failed).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
+  expect(screen.getByLabelText('日額（円）')).toHaveValue(9000);
+  expect(create).toHaveBeenCalledTimes(1);
+
+  allowGuarantee([term(0)], 7);
+  fireEvent.click(retry);
+  expect(await screen.findByText(/最新の保証条件を読み込みました/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '再試行' })).not.toBeInTheDocument();
+  expect(screen.getByLabelText('日額（円）')).toHaveValue(9000);
+  await waitFor(() => expect(screen.getByRole('button', { name: '保存する' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  expect(create.mock.calls[1][1]).toBe(7);
+});
+it('訂正の 412 の後に読み込みが失敗しても、送信は止めたままにする', async () => {
+  allowGuarantee([term(3)]);
+  const correct = jest.mocked(remunerationApi.correctGuarantee);
+  correct.mockRejectedValueOnce(stale);
+  management();
+  fireEvent.click(await screen.findByRole('button', { name: '保証条件を訂正' }));
+  fireEvent.change(screen.getByLabelText('訂正理由（内部記録）'), { target: { value: '転記' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+  const load = await screen.findByRole('button', { name: LOAD_LATEST_LABEL });
+  jest.mocked(remunerationApi.guarantees).mockRejectedValueOnce(new Error('boom'));
+  fireEvent.click(load);
+  await waitFor(() => expect(notify.error).toHaveBeenCalled());
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: LOAD_LATEST_LABEL })).toBeEnabled()
+  );
+  expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
+  expect(correct).toHaveBeenCalledTimes(1);
+});
 it('ボーナスの訂正はボーナスの版を送り、412 の後は読み込むまで送らない', async () => {
   meAs(7, ['BONUS_AWARD', 'REMUNERATION_CORRECT']);
   const bonus = {

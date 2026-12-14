@@ -237,7 +237,7 @@ describe('useVersionedWrite', () => {
     });
     await waitFor(() => expect(result.current.resource.data).toBe('古い内容'));
 
-    let reloading: Promise<void> = Promise.resolve();
+    let reloading: Promise<unknown> = Promise.resolve();
     await act(async () => {
       const outcome = await result.current.writer.write(rejectWith(412), messages);
       if (outcome === 'conflict') reloading = result.current.writer.reload();

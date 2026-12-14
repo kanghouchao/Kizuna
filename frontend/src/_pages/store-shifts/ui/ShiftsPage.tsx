@@ -136,9 +136,10 @@ export default function ShiftsPage() {
     return casts.filter(c => c.id !== undefined && !attended.has(c.id));
   }, [casts, attendances]);
 
-  /** 実績を書き換えたら、欠勤の導出も編集面の可否も同じ書き込みで変わる。 */
+  /** 実績を書き換えたら、欠勤の導出も編集面の可否も同じ書き込みで変わる。返すのは取り直した実績。 */
   const reloadAttendanceViews = async () => {
-    await Promise.all([reloadAttendances(), reloadAbsences()]);
+    const [rows] = await Promise.all([reloadAttendances(), reloadAbsences()]);
+    return rows;
   };
   // 訂正と取消は同じ実績の版を送るので、一つの書き込みが競合を受け持つ
   const attendanceWriter = useVersionedWrite(reloadAttendanceViews);
@@ -187,14 +188,9 @@ export default function ShiftsPage() {
     if (outcome === 'conflict') await shiftWriter.reload();
   };
 
-  /** 確認を経た削除。版は確認の時点の一覧の行から引く。行が消えるので取り直しで映す。 */
+  /** 確認を経た削除。版は確認が名乗った行のもの。行が消えるので取り直しで映す。 */
   const deleteShift = async (target: ShiftResponse) => {
-    const version = shifts.find(s => s.id === target.id)?.version;
-    if (version === undefined) {
-      notify.error('このシフトは一覧に見つかりません。削除された可能性があります');
-      return;
-    }
-    const outcome = await shiftWriter.write(() => shiftApi.delete(target.id, version), {
+    const outcome = await shiftWriter.write(() => shiftApi.delete(target.id, target.version), {
       success: 'シフトを削除しました',
       failure: (error, kind) => {
         if (kind === 'conflict')
@@ -375,7 +371,6 @@ export default function ShiftsPage() {
         onClose={() => setModalOpen(false)}
         casts={casts}
         editing={editing}
-        version={editing === null ? undefined : shifts.find(s => s.id === editing.id)?.version}
         writer={shiftWriter}
         hasAttendance={editing?.id !== undefined && attendedShifts.has(editing.id)}
         defaultDate={selectedDate}
@@ -389,11 +384,6 @@ export default function ShiftsPage() {
         castOptions={walkInCastOptions}
         casts={casts}
         defaultDate={selectedDate}
-        version={
-          attendanceTarget?.attendance
-            ? attendances.find(a => a.id === attendanceTarget.attendance?.id)?.version
-            : undefined
-        }
         writer={attendanceWriter}
         onSaved={() => void attendanceWriter.reload()}
       />
@@ -402,9 +392,6 @@ export default function ShiftsPage() {
         open={cancellingOpen}
         onClose={() => setCancellingOpen(false)}
         attendance={cancelling}
-        version={
-          cancelling === null ? undefined : attendances.find(a => a.id === cancelling.id)?.version
-        }
         writer={attendanceWriter}
         onCancelled={() => void attendanceWriter.reload()}
       />

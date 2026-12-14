@@ -4,11 +4,12 @@ import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { CastResponse } from '@/entities/cast';
 import { AttendanceResponse, ShiftResponse, attendanceApi } from '@/entities/shift';
-import { getApiErrorMessage, type useVersionedWrite, useWrite } from '@/shared/lib';
+import { getApiErrorMessage, useWrite } from '@/shared/lib';
 import { notify } from '@/shared/notify';
 import { SELECT_NONE, castValue } from '../lib/cast-select';
 import { dateOfDateTime, dateTimeInputOn, hhmmOfDateTime, toDateTimeInput } from '../lib/datetime';
 import { castName } from '../lib/labels';
+import { RowWriter, useHeldRow } from '../model/useHeldRow';
 import { ShiftDialogShell } from './ShiftDialogShell';
 import {
   Button,
@@ -25,11 +26,12 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  VersionConflictNotice,
 } from '@/shared/ui';
 
 /** 実績フォームの宛先。訂正は既存行を、記録はシフト紐づきか飛び込みかを指す。 */
 export interface AttendanceFormTarget {
-  /** 訂正の対象。null なら新規記録。 */
+  /** 訂正の対象（開いた時点の写し）。送る版もこの行から取る。null なら新規記録。 */
   attendance: AttendanceResponse | null;
   /** 紐づく確定シフト。null は飛び込み（予定なし）。訂正では表示のためだけに使う。 */
   shift: ShiftResponse | null;
@@ -45,10 +47,8 @@ interface AttendanceFormModalProps {
   casts: CastResponse[];
   /** 表示中の営業日 'yyyy-MM-dd'。飛び込みの実開始の初期値がこの日に載る。 */
   defaultDate: string;
-  /** 訂正で送る版。一覧の今の行から引く。記録では undefined */
-  version: number | undefined;
   /** 実績の版を送る書き込み。取消と共有し、競合を一つで受け持つ */
-  writer: Pick<ReturnType<typeof useVersionedWrite>, 'busy' | 'conflict' | 'write' | 'reload'>;
+  writer: RowWriter<AttendanceResponse>;
   /** 保存の成功後に呼ばれる（実績・欠勤の再取得用）。 */
   onSaved: () => void;
 }
@@ -69,7 +69,6 @@ export function AttendanceFormModal({
   castOptions,
   casts,
   defaultDate,
-  version,
   writer,
   onSaved,
 }: AttendanceFormModalProps) {
@@ -85,11 +84,12 @@ export function AttendanceFormModal({
   const { handleSubmit, reset, control } = form;
   const recording = useWrite();
   const busy = recording.busy || writer.busy;
+  const held = useHeldRow(open, target?.attendance ?? null, writer);
 
-  const attendance = target?.attendance ?? null;
+  const attendance = held.row;
   const shift = target?.shift ?? null;
   const correcting = attendance !== null;
-  const gone = correcting && version === undefined;
+  const halted = correcting && (writer.conflict || held.loss !== null || held.loading);
   // 飛び込みかどうかは宛先が決める。訂正では既存行が、記録ではシフトの有無が根拠になる。
   const walkIn = correcting ? attendance.shift_id === undefined : shift === null;
 
@@ -102,13 +102,13 @@ export function AttendanceFormModal({
 
   useEffect(() => {
     if (!open || target === null) return;
-    if (target.attendance) {
+    if (attendance) {
       reset({
-        cast_id: target.attendance.cast_id ?? '',
-        business_date: target.attendance.business_date ?? '',
-        actual_start_at: toDateTimeInput(target.attendance.actual_start_at),
-        actual_end_at: toDateTimeInput(target.attendance.actual_end_at),
-        waiting_place: target.attendance.waiting_place ?? '',
+        cast_id: attendance.cast_id ?? '',
+        business_date: attendance.business_date ?? '',
+        actual_start_at: toDateTimeInput(attendance.actual_start_at),
+        actual_end_at: toDateTimeInput(attendance.actual_end_at),
+        waiting_place: attendance.waiting_place ?? '',
       });
       return;
     }
@@ -124,19 +124,20 @@ export function AttendanceFormModal({
       actual_end_at: '',
       waiting_place: '',
     });
-  }, [open, target, defaultDate, reset]);
+  }, [open, target, attendance, defaultDate, reset]);
 
   const submit = async (values: AttendanceFormValues) => {
     if (target === null) return;
     // 空欄は「値なし」として送る。空文字のまま送ると待機場所に空の記録が残る
     const preserveTime = (value: string, original: string | undefined) =>
       original && value === toDateTimeInput(original) ? original : value;
+    const recorded = attendance;
     const common = {
-      actual_start_at: preserveTime(values.actual_start_at, target.attendance?.actual_start_at),
-      actual_end_at: preserveTime(values.actual_end_at, target.attendance?.actual_end_at) || null,
+      actual_start_at: preserveTime(values.actual_start_at, recorded?.actual_start_at),
+      actual_end_at: preserveTime(values.actual_end_at, recorded?.actual_end_at) || null,
       waiting_place: values.waiting_place.trim() || null,
     };
-    const { attendance: recorded, shift: scheduled } = target;
+    const scheduled = target.shift;
     const onSuccess = () => {
       onSaved();
       onClose();
@@ -152,13 +153,12 @@ export function AttendanceFormModal({
         { success: '当日実績を記録しました', failure: '当日実績の保存に失敗しました', onSuccess }
       );
     }
-    if (version === undefined) return;
-    const outcome = await writer.write(
+    return writer.write(
       () =>
         attendanceApi.correct(
           recorded.id,
           { business_date: values.business_date, ...common },
-          version
+          recorded.version
         ),
       {
         success: '当日実績を訂正しました',
@@ -173,36 +173,37 @@ export function AttendanceFormModal({
           else notify.error(getApiErrorMessage(error, '当日実績の保存に失敗しました'));
         },
         onSuccess,
+        onFailure: (error, kind) => held.reflectFailure(error, kind),
       }
     );
-    if (outcome === 'conflict') await writer.reload();
+  };
+  // 送信中は閉じさせない。閉じた後に競合が返ると、案内の無いまま頁の書き込みが止まる
+  const close = () => {
+    if (busy) return;
+    held.leave();
+    onClose();
   };
 
   return (
     <Form {...form}>
       <ShiftDialogShell
         open={open}
-        onClose={onClose}
+        onClose={close}
         title={correcting ? '当日実績を訂正' : '当日実績を記録'}
         // noValidate: 未達の原生制約が生きている限りブラウザが submit の手前で止め、
         // 我々の文言は永久に描かれない。執行は各 rules が担う
         form={{ onSubmit: handleSubmit(submit), noValidate: true }}
         footer={
           <>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={close} disabled={busy}>
               キャンセル
             </Button>
-            <Button type="submit" disabled={busy || writer.conflict || gone}>
+            <Button type="submit" disabled={busy || halted}>
               {busy ? '保存中...' : '保存する'}
             </Button>
           </>
         }
       >
-        {gone && (
-          <p role="alert" className="text-sm text-destructive-strong">
-            この実績は一覧に見つかりません。取り消されたか、別の営業日へ訂正された可能性があります。
-          </p>
-        )}
         {/* 記録済みの実績も、シフトから起こす記録も、キャストは動かせない。選ばせるのは
               飛び込みを新しく起こすときだけ */}
         {correcting || !walkIn ? (
@@ -324,6 +325,14 @@ export function AttendanceFormModal({
             </FormItem>
           )}
         />
+        {held.loss === 'conflict' && (
+          <VersionConflictNotice busy={busy || held.loading} onLoad={() => void held.load()} />
+        )}
+        {held.loss === 'gone' && (
+          <p role="alert" className="text-sm text-destructive-strong">
+            この実績は一覧に見つかりません。取り消されたか、別の営業日へ訂正された可能性があります。
+          </p>
+        )}
       </ShiftDialogShell>
     </Form>
   );

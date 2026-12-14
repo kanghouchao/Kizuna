@@ -13,8 +13,8 @@ interface ResourceResult<T> {
   setData: Dispatch<SetStateAction<T | null>>;
   isLoading: boolean;
   failure: ResourceFailure | null;
-  /** 取り直す。失敗の再試行もこれ。 */
-  reload: () => Promise<void>;
+  /** 取り直す。失敗の再試行もこれ。読めた値を返し、失敗や後の取り直しに追い越されたときは null。 */
+  reload: () => Promise<T | null>;
 }
 
 /** 単一値の取得。無効化中も保持値を残し、取得条件は deps で指定する。 */
@@ -33,7 +33,7 @@ export function useResource<T>(
   const [isLoading, setIsLoading] = useState(fetcher !== null);
   const [failure, setFailure] = useState<ResourceFailure | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<T | null> => {
     const currentFetcher = fetcherRef.current;
     // 在途のリクエストは、これから取りに行くかどうかに関わらず無効化する
     request.invalidate();
@@ -43,14 +43,15 @@ export function useResource<T>(
     setFailure(null);
     if (currentFetcher === null) {
       setIsLoading(false);
-      return;
+      return null;
     }
     setIsLoading(true);
     const result = await request.run(currentFetcher);
-    if (result.status === 'stale' || !result.isCurrent()) return;
+    if (result.status === 'stale' || !result.isCurrent()) return null;
     setData(result.status === 'success' ? result.data : null);
     setFailure(result.status === 'success' ? null : result.status);
     setIsLoading(false);
+    return result.status === 'success' ? result.data : null;
   }, [request]);
 
   useEffect(() => {

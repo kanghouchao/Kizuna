@@ -1,13 +1,13 @@
 'use client';
 
-import { useEffect } from 'react';
+import { startTransition, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import {
   CastFieldDefinitionResponse,
   CastFieldDefinitionUpdateRequest,
   castFieldDefinitionApi,
 } from '@/entities/cast';
-import { getApiErrorMessage, integerRule, useVersionedWrite } from '@/shared/lib';
+import { getApiErrorMessage, integerRule, type useVersionedWrite } from '@/shared/lib';
 import { notify } from '@/shared/notify';
 import {
   Button,
@@ -20,17 +20,19 @@ import {
   FormLabel,
   FormMessage,
   Input,
+  VersionConflictNotice,
 } from '@/shared/ui';
 
 interface CastFieldEditModalProps {
   open: boolean;
   onClose: () => void;
-  /** 編集対象（開いた時点の写し）。null なら何も表示しない。 */
+  /** 編集対象（開いた時点の写し）。送る版もこの行から取る。null なら何も表示しない。 */
   definition: CastFieldDefinitionResponse | null;
-  /** 送る版。一覧の今の行から引く。行が一覧に無ければ undefined */
-  version: number | undefined;
-  /** 一覧の取り直し。更新の成功後と版の競合の後に呼ぶ */
-  onReload: () => void | Promise<void>;
+  /** 定義の版を送る書き込み。削除と共有し、送信中と競合を一つで受け持つ。reload は一覧を返す */
+  writer: Pick<
+    ReturnType<typeof useVersionedWrite<CastFieldDefinitionResponse[] | null>>,
+    'busy' | 'conflict' | 'write' | 'reload'
+  >;
 }
 
 interface CastFieldEditFormValues {
@@ -44,15 +46,25 @@ const DISPLAY_ORDER_REQUIRED = '表示順を入力してください';
 export function CastFieldEditModal({
   open,
   onClose,
-  definition,
-  version,
-  onReload,
+  definition: opened,
+  writer,
 }: CastFieldEditModalProps) {
   const form = useForm<CastFieldEditFormValues>();
   const { control, handleSubmit, reset } = form;
-  const writer = useVersionedWrite(onReload);
   const busy = writer.busy;
-  const gone = version === undefined;
+  // 欄の値と送る版は同じ行から取る。一覧が裏で取り直されても変えず、差し替えるのは利用者が
+  // 最新の内容を読み込んだときだけ。見ていない内容へ版だけが進むと、他人の変更を上書きする
+  const [latest, setLatest] = useState<CastFieldDefinitionResponse | null>(null);
+  const [loss, setLoss] = useState<'conflict' | 'gone' | null>(null);
+  const [loading, setLoading] = useState(false);
+  const definition = latest ?? opened;
+  const halted = writer.conflict || loss !== null || loading;
+
+  useEffect(() => {
+    if (open) return;
+    setLatest(null);
+    setLoss(null);
+  }, [open]);
 
   useEffect(() => {
     if (!open || !definition) return;
@@ -62,14 +74,40 @@ export function CastFieldEditModal({
     });
   }, [open, definition, reset]);
 
+  const loadLatest = async () => {
+    if (!definition) return;
+    setLoading(true);
+    try {
+      const rows = await writer.reload();
+      // 読めなかったときは止めたまま残し、もう一度読み込ませる
+      if (rows === null) {
+        notify.error('最新の内容を読み込めませんでした。もう一度お試しください');
+        return;
+      }
+      const fresh = rows.find(row => row.id === definition.id);
+      if (fresh === undefined) return setLoss('gone');
+      setLatest(fresh);
+      setLoss(null);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // 送信中は閉じさせない。書き込みは頁と共有なので、競合を残して閉じると取り直して畳む
+  const close = () => {
+    if (busy) return;
+    if (writer.conflict) void writer.reload();
+    onClose();
+  };
+
   const submit = async (values: CastFieldEditFormValues) => {
-    if (!definition || version === undefined) return;
+    if (!definition) return;
     const request: CastFieldDefinitionUpdateRequest = {
       label: values.label,
       display_order: values.display_order,
     };
-    const outcome = await writer.write(
-      () => castFieldDefinitionApi.update(definition.id, request, version),
+    return writer.write(
+      () => castFieldDefinitionApi.update(definition.id, request, definition.version),
       {
         success: 'フィールドを更新しました',
         failure: (error, kind) => {
@@ -86,16 +124,19 @@ export function CastFieldEditModal({
           void writer.reload();
           onClose();
         },
+        onFailure: (_, kind) => {
+          if (kind === 'conflict') startTransition(() => setLoss('conflict'));
+          else if (kind === 'notFound') startTransition(() => setLoss('gone'));
+        },
       }
     );
-    if (outcome === 'conflict') await writer.reload();
   };
 
   return (
     <Dialog
       open={open && definition !== null}
       onOpenChange={next => {
-        if (!next) onClose();
+        if (!next) close();
       }}
     >
       <Form {...form}>
@@ -107,18 +148,15 @@ export function CastFieldEditModal({
           form={{ onSubmit: handleSubmit(submit), noValidate: true }}
           footer={
             <>
-              <Button type="button" variant="outline" onClick={onClose}>
+              <Button type="button" variant="outline" onClick={close} disabled={busy}>
                 キャンセル
               </Button>
-              <Button type="submit" disabled={busy || writer.conflict || gone}>
+              <Button type="submit" disabled={busy || halted}>
                 {busy ? '保存中...' : '保存する'}
               </Button>
             </>
           }
         >
-          {gone && (
-            <p role="alert">このフィールドは一覧に見つかりません。削除された可能性があります。</p>
-          )}
           <div>
             <span className="mb-1 block text-sm font-medium text-foreground">key</span>
             <p className="text-sm text-muted-foreground">{definition?.key}</p>
@@ -175,9 +213,15 @@ export function CastFieldEditModal({
           <p className="text-sm text-muted-foreground">
             公開区分を変えるには、一覧でこのフィールドを削除してから新しく作成してください。削除すると全キャストの現在の値も消え、再作成しても復元されません。
           </p>
-          <Button type="button" variant="link" onClick={onClose}>
+          <Button type="button" variant="link" onClick={close} disabled={busy}>
             フィールド一覧へ戻る
           </Button>
+          {loss === 'conflict' && (
+            <VersionConflictNotice busy={busy || loading} onLoad={() => void loadLatest()} />
+          )}
+          {loss === 'gone' && (
+            <p role="alert">このフィールドは一覧に見つかりません。削除された可能性があります。</p>
+          )}
         </DialogFrame>
       </Form>
     </Dialog>

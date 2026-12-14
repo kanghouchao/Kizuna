@@ -3,7 +3,8 @@
 import { PlusIcon, SquarePenIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 import { CastFieldDefinitionResponse, castFieldDefinitionApi } from '@/entities/cast';
-import { useDeleteAction, useManagedList } from '@/shared/lib';
+import { useManagedList, useVersionedWrite } from '@/shared/lib';
+import { notify } from '@/shared/notify';
 import { ListPage } from '@/widgets/list-page';
 import {
   Badge,
@@ -29,15 +30,31 @@ export default function CastFieldsPage() {
   } = useManagedList<CastFieldDefinitionResponse>(() => castFieldDefinitionApi.list());
   const [createOpen, setCreateOpen] = useState(false);
   const [editingOpen, setEditingOpen] = useState(false);
-  // 開いた時点の写し。版は送信時に一覧の今の行から引くので、競合後に取り直した版で送り直せる
   const [editing, setEditing] = useState<CastFieldDefinitionResponse | null>(null);
-  const editingNow = editing && definitions.find(row => row.id === editing.id);
-  const deletion = useDeleteAction<CastFieldDefinitionResponse>({
-    remove: definition => castFieldDefinitionApi.delete(definition.id, definition.version),
-    successMessage: 'フィールドを削除しました',
-    errorMessage: 'フィールドの削除に失敗しました',
-    reload: refetch,
-  });
+  const [deletingOpen, setDeletingOpen] = useState(false);
+  const [deleting, setDeleting] = useState<CastFieldDefinitionResponse | null>(null);
+  // 編集と削除は同じ定義の版を送るので、一つの書き込みが送信中と競合を受け持つ
+  const writer = useVersionedWrite(refetch);
+  const locked = writer.busy || writer.conflict;
+
+  /**
+   * 確認を経た削除。版は確認が名乗った行のもの。一覧の行には失われる入力が無いので、
+   * 競合はその場で取り直す。
+   */
+  const remove = async (target: CastFieldDefinitionResponse) => {
+    const outcome = await writer.write(
+      () => castFieldDefinitionApi.delete(target.id, target.version),
+      {
+        success: 'フィールドを削除しました',
+        failure: 'フィールドの削除に失敗しました',
+        onSuccess: () => void writer.reload(),
+      }
+    );
+    if (outcome === 'conflict') await writer.reload();
+    // 確認ダイアログは押した時点で閉じるので、送らなかったことを黙って捨てない
+    else if (outcome === 'refused')
+      notify.error('前の操作が終わってから、もう一度実行してください');
+  };
 
   return (
     <>
@@ -94,6 +111,7 @@ export default function CastFieldsPage() {
                       variant="ghost"
                       size="icon-sm"
                       aria-label="編集"
+                      disabled={locked}
                       onClick={() => {
                         setEditing(definition);
                         setEditingOpen(true);
@@ -105,7 +123,11 @@ export default function CastFieldsPage() {
                       variant="ghost"
                       size="icon-sm"
                       aria-label="削除"
-                      onClick={() => deletion.ask(definition)}
+                      disabled={locked}
+                      onClick={() => {
+                        setDeleting(definition);
+                        setDeletingOpen(true);
+                      }}
                     >
                       <Trash2Icon />
                     </Button>
@@ -126,16 +148,15 @@ export default function CastFieldsPage() {
       <CastFieldEditModal
         open={editingOpen}
         definition={editing}
-        version={editingNow?.version}
+        writer={writer}
         onClose={() => setEditingOpen(false)}
-        onReload={refetch}
       />
       <ConfirmDialog
-        open={deletion.open}
-        title={deletion.target ? `「${deletion.target.label}」を削除しますか？` : ''}
+        open={deletingOpen}
+        title={deleting ? `「${deleting.label}」を削除しますか？` : ''}
         description="全キャストのこのフィールドの現在の値も削除されます。同じキーで再作成しても値は復元されません。"
-        onConfirm={() => void deletion.confirm()}
-        onClose={deletion.cancel}
+        onConfirm={() => deleting !== null && void remove(deleting)}
+        onClose={() => setDeletingOpen(false)}
       />
     </>
   );

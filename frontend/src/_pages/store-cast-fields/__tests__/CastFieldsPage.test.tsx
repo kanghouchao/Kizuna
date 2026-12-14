@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { LOAD_LATEST_LABEL } from '@/shared/ui';
 import { notify } from '@/shared/notify';
 import type { CastFieldDefinitionResponse } from '@/entities/cast';
 import { castFieldDefinitionApi } from '@/entities/cast';
@@ -95,6 +96,8 @@ describe('カスタムフィールド定義の管理ページ', () => {
     fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
     await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(2));
 
+    // 取り直しが終わるまで削除の口は塞がる
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '削除' })[1]).toBeEnabled());
     fireEvent.click(screen.getAllByRole('button', { name: '削除' })[1]);
     fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
     await waitFor(() => expect(mockedApi.delete).toHaveBeenCalledTimes(2));
@@ -144,7 +147,63 @@ describe('カスタムフィールド定義の管理ページ', () => {
     expect(screen.getByLabelText('label')).toHaveValue('趣味');
   });
 
-  it('編集の 412 は入力を残して一覧を取り直し、取り直した行の版で送り直すこと', async () => {
+  it('編集の 412 は入力を残して止め、読み込みで他人の表示順と新しい版に置き換えて送ること', async () => {
+    mockedApi.update
+      .mockRejectedValueOnce({ response: { status: 412, data: { error: '更新されています' } } })
+      .mockResolvedValueOnce({} as never);
+    render(<CastFieldsPage />);
+    await screen.findByText('hobby');
+    mockedApi.list.mockResolvedValue([
+      definitions[0],
+      { ...definitions[1], display_order: 8, version: 9 },
+    ]);
+
+    fireEvent.click(screen.getAllByRole('button', { name: '編集' })[1]);
+    fireEvent.change(await screen.findByLabelText('label'), { target: { value: '休日の趣味' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+
+    const load = await screen.findByRole('button', { name: LOAD_LATEST_LABEL });
+    expect(mockedNotify.warning).toHaveBeenCalledWith('更新されています');
+    expect(mockedApi.list).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('label')).toHaveValue('休日の趣味');
+    expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
+    // 競合は頁の書き込みと共有なので、同じ定義の削除も止まる
+    expect(screen.getAllByRole('button', { name: '削除', hidden: true })[1]).toBeDisabled();
+
+    fireEvent.click(load);
+    await waitFor(() => expect(screen.getByLabelText('表示順')).toHaveValue(8));
+    fireEvent.change(screen.getByLabelText('label'), { target: { value: '休日の趣味' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存する' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+
+    await waitFor(() => expect(mockedApi.update).toHaveBeenCalledTimes(2));
+    expect(mockedApi.update.mock.calls.map(call => call[2])).toEqual([4, 9]);
+    expect(mockedApi.update.mock.calls[1][1]).toEqual({ label: '休日の趣味', display_order: 8 });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('競合を残したまま編集を閉じると取り直し、その後の削除は取り直した行の版で送ること', async () => {
+    mockedApi.update.mockRejectedValueOnce({
+      response: { status: 412, data: { error: '更新されています' } },
+    });
+    render(<CastFieldsPage />);
+    await screen.findByText('hobby');
+    mockedApi.list.mockResolvedValue([definitions[0], { ...definitions[1], version: 9 }]);
+
+    fireEvent.click(screen.getAllByRole('button', { name: '編集' })[1]);
+    await screen.findByLabelText('label');
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+    await screen.findByRole('button', { name: LOAD_LATEST_LABEL });
+    fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }));
+
+    await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '削除' })[1]).toBeEnabled());
+    fireEvent.click(screen.getAllByRole('button', { name: '削除' })[1]);
+    fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
+    await waitFor(() => expect(mockedApi.delete).toHaveBeenCalledWith('def-2', 9));
+  });
+
+  it('最新を読み込んだ後に閉じて別の定義を開くと、その定義の値と版を送ること', async () => {
     mockedApi.update
       .mockRejectedValueOnce({ response: { status: 412, data: { error: '更新されています' } } })
       .mockResolvedValueOnce({} as never);
@@ -153,17 +212,73 @@ describe('カスタムフィールド定義の管理ページ', () => {
     mockedApi.list.mockResolvedValue([definitions[0], { ...definitions[1], version: 9 }]);
 
     fireEvent.click(screen.getAllByRole('button', { name: '編集' })[1]);
-    fireEvent.change(await screen.findByLabelText('label'), { target: { value: '休日の趣味' } });
+    await screen.findByLabelText('label');
     fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+    fireEvent.click(await screen.findByRole('button', { name: LOAD_LATEST_LABEL }));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument()
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
-    await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(2));
-    expect(mockedNotify.warning).toHaveBeenCalledWith('更新されています');
-    expect(screen.getByLabelText('label')).toHaveValue('休日の趣味');
+    fireEvent.click(screen.getAllByRole('button', { name: '編集' })[0]);
+    expect(await screen.findByLabelText('label')).toHaveValue('血液型');
+    expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: '保存する' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: '保存する' }));
 
     await waitFor(() => expect(mockedApi.update).toHaveBeenCalledTimes(2));
-    expect(mockedApi.update.mock.calls.map(call => call[2])).toEqual([4, 9]);
+    expect(mockedApi.update.mock.calls[1]).toEqual([
+      'def-1',
+      { label: '血液型', display_order: 1 },
+      3,
+    ]);
+  });
+
+  it('編集の送信中は削除の口を塞ぎ、閉じさせもしないこと', async () => {
+    let finish: () => void = () => {};
+    mockedApi.update.mockReturnValueOnce(
+      new Promise(resolve => (finish = () => resolve({} as never)))
+    );
+    render(<CastFieldsPage />);
+    await screen.findByText('hobby');
+
+    fireEvent.click(screen.getAllByRole('button', { name: '編集' })[1]);
+    await screen.findByLabelText('label');
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+    await screen.findByRole('button', { name: '保存中...' });
+
+    expect(screen.getAllByRole('button', { name: '削除', hidden: true })[1]).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'キャンセル' })).toBeDisabled();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    await act(async () => finish());
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(mockedApi.delete).not.toHaveBeenCalled();
+  });
+
+  it('削除の送信中と、競合の取り直しが終わるまでは編集の口を塞ぐこと', async () => {
+    let fail: (reason: unknown) => void = () => {};
+    mockedApi.delete.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    render(<CastFieldsPage />);
+    await screen.findByText('hobby');
+
+    fireEvent.click(screen.getAllByRole('button', { name: '削除' })[1]);
+    fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
+    await waitFor(() => expect(mockedApi.delete).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '編集' })[1]).toBeDisabled());
+
+    let release: (rows: CastFieldDefinitionResponse[]) => void = () => {};
+    mockedApi.list.mockReturnValueOnce(new Promise(resolve => (release = resolve)));
+    await act(async () => fail({ response: { status: 412, data: { error: '更新されています' } } }));
+    await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(2));
+    // 取り直しの間は一覧ごと読み込み中の表示に替わり、編集の口は出ない
+    expect(screen.queryByRole('button', { name: '編集' })).not.toBeInTheDocument();
+
+    await act(async () => release(definitions));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '編集' })[1]).toBeEnabled());
+    expect(mockedApi.update).not.toHaveBeenCalled();
   });
 
   it('行そのものをクリックしても編集モーダルは開かないこと', async () => {

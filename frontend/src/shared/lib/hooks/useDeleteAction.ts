@@ -11,7 +11,7 @@ interface DeleteActionOptions<T> {
   /** サーバが理由を返さなかったときの文言 */
   errorMessage: string;
   /** 一覧の取り直し。成功・404・競合の後に走る */
-  reload: () => void | Promise<void>;
+  reload: () => unknown;
 }
 
 /**
