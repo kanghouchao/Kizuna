@@ -267,6 +267,26 @@ describe('店舗管理 3 画面の挙動', () => {
     await waitFor(() => expect(mockReloadStores).toHaveBeenCalledTimes(1));
   });
 
+  it('削除は応答の前に画面を離れても、共有の店舗一覧を取り直すこと', async () => {
+    mockedApi.getList.mockResolvedValue(
+      paginated([store({ id: '7', name: 'アルファ店', version: 3 })])
+    );
+    let respond: () => void = () => {};
+    mockedApi.delete.mockImplementationOnce(
+      () => new Promise<void>(resolve => (respond = resolve))
+    );
+
+    const { unmount } = render(<StoresPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '削除' }));
+    fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
+    await waitFor(() => expect(mockedApi.delete).toHaveBeenCalledTimes(1));
+
+    unmount();
+    await act(async () => respond());
+
+    await waitFor(() => expect(mockReloadStores).toHaveBeenCalledTimes(1));
+  });
+
   // 412 は一覧の版が古い合図。行には失われる入力が無いので、その場で取り直して最新の版で送り直せる
   it('削除の 412 は一覧を取り直し、取り直した版で削除し直せること', async () => {
     mockedApi.getList.mockResolvedValue(

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { startTransition } from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemberReservationNewPage } from '../MemberReservationNewPage';
 import { memberOrderApplicationApi } from '@/entities/order';
 import { shiftApi } from '@/entities/shift';
@@ -246,6 +247,14 @@ describe('MemberReservationNewPage', () => {
   it('申請が通った後は画面が移るまで送信ボタンを戻さない（二重申請を防ぐ）', async () => {
     mockedLookup.mockResolvedValue({ id: '7', name: 'サンプル店舗' });
     mockedCreate.mockResolvedValue({});
+    // router.push と同じく何も返さず、自分の transition の中で画面を進める
+    let arrive: () => void = () => {};
+    const navigating = new Promise<void>(resolve => (arrive = resolve));
+    mockPush.mockImplementationOnce(() => {
+      startTransition(async () => {
+        await navigating;
+      });
+    });
 
     render(<MemberReservationNewPage />);
 
@@ -256,6 +265,9 @@ describe('MemberReservationNewPage', () => {
 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/member/reservations/'));
     expect(submitButton()).toBeDisabled();
+
+    await act(async () => arrive());
+    await waitFor(() => expect(submitButton()).toBeEnabled());
   });
 
   // 名乗る名前は確定時に店舗の顧客台帳行の氏名になる。空で通すとサーバ側の 400 として
