@@ -159,6 +159,7 @@ export default function ShiftsPage() {
     const rows = targets.filter(s => s.id !== undefined);
     if (rows.length === 0) return;
     let failedCount = 0;
+    let staleCount = 0;
     const outcome = await shiftWriter.write(
       async () => {
         const results = await Promise.allSettled(
@@ -168,6 +169,7 @@ export default function ShiftsPage() {
         results.forEach(r => r.status === 'fulfilled' && replaceShift(r.value));
         const rejected = results.filter(r => r.status === 'rejected');
         failedCount = rejected.length;
+        staleCount = rejected.filter(r => isPreconditionFailed(r.reason)).length;
         // 版の競合を優先して投げる。競合の扱い（取り直し）が他の失敗より先に要る
         const stale = rejected.find(r => isPreconditionFailed(r.reason)) ?? rejected[0];
         if (stale) throw stale.reason;
@@ -175,13 +177,16 @@ export default function ShiftsPage() {
       {
         success: `${rows.length}件のシフトを${published ? '公開' : '非公開に'}しました`,
         failure: (error, kind) => {
-          if (kind === 'conflict')
+          // 競合の件数は 412 の行だけ。他の理由で落ちた行は、競合の警告に混ぜず別に知らせる
+          if (kind === 'conflict' && staleCount > 0)
             notify.warning(
-              `他の操作で更新されたシフトがあるため、${failedCount}件の公開状態を変更できませんでした。最新の状態を表示します`
+              `他の操作で更新されたシフトがあるため、${staleCount}件の公開状態を変更できませんでした。最新の状態を表示します`
             );
-          else if (failedCount === rows.length)
+          const otherCount = kind === 'conflict' ? failedCount - staleCount : failedCount;
+          if (otherCount === 0) return;
+          if (otherCount === rows.length)
             notify.error(getApiErrorMessage(error, '公開状態の変更に失敗しました'));
-          else notify.error(`${failedCount}件のシフトの公開状態を変更できませんでした`);
+          else notify.error(`${otherCount}件のシフトの公開状態を変更できませんでした`);
         },
       }
     );
@@ -206,7 +211,6 @@ export default function ShiftsPage() {
       onSuccess: () => shiftWriter.reload(),
     });
     if (outcome === 'conflict') await shiftWriter.reload();
-    // 確認ダイアログは押した時点で閉じるので、送らなかったことを黙って捨てない
     else if (outcome === 'refused')
       notify.error('前の操作が終わってから、もう一度実行してください');
   };

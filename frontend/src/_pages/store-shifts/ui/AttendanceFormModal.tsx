@@ -152,7 +152,7 @@ export function AttendanceFormModal({
         { success: '当日実績を記録しました', failure: '当日実績の保存に失敗しました', onSuccess }
       );
     }
-    return writer.write(
+    return held.write(
       () =>
         attendanceApi.correct(
           recorded.id,
@@ -172,11 +172,9 @@ export function AttendanceFormModal({
           else notify.error(getApiErrorMessage(error, '当日実績の保存に失敗しました'));
         },
         onSuccess,
-        onFailure: (error, kind) => held.reflectFailure(error, kind),
       }
     );
   };
-  // 送信中は閉じさせない。閉じた後に競合が返ると、案内の無いまま頁の書き込みが止まる
   const close = () => {
     if (busy) return;
     held.leave();

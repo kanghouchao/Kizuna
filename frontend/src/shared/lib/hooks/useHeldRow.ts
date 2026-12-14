@@ -3,7 +3,7 @@
 import { startTransition, useEffect, useRef, useState } from 'react';
 import { notify } from '@/shared/notify';
 import { isPreconditionFailed } from '../apiError';
-import type { useVersionedWrite, WriteFailure } from './useVersionedWrite';
+import type { useVersionedWrite, VersionedWriteOptions } from './useVersionedWrite';
 
 /** 一覧を取り直し、取り直した行を返す書き込み。版を送る相手は一覧の行。 */
 export type RowWriter<R> = Pick<
@@ -71,16 +71,33 @@ export function useHeldRow<R extends { id?: string }>(
     loading,
     load,
     /**
-     * 書き込みの onFailure から返す。止めるのは版が古い 412 だけで、busy が戻るのと同じ描画で見せる。
-     * 業務の 409（枠の重複等）は読み込んでも直らないので、入力も写しも残したまま競合だけを畳む。
+     * 開いた行の書き込み。止めるのは版が古い 412 だけで、busy が戻るのと同じ描画で見せる。業務の 409（枠の
+     * 重複等）は読み込んでも直らないので、入力も写しも残し、write が返った後の取り直しで競合だけを畳む。
+     * 404 は付け替え先が無いこと等もあるので、取り直した一覧に行が無いときだけ gone にする。
      */
-    reflectFailure: (error: unknown, kind: WriteFailure) => {
-      if (kind === 'notFound') startTransition(() => setLoss('gone'));
-      else if (kind === 'conflict' && isPreconditionFailed(error))
-        startTransition(() => setLoss('conflict'));
-      else if (kind === 'conflict') return writer.reload();
+    write: async <S>(
+      send: () => Promise<S>,
+      options: Omit<VersionedWriteOptions<S, R[] | null>, 'onFailure'>
+    ) => {
+      const sent = row;
+      let businessConflict = false;
+      const outcome = await writer.write(send, {
+        ...options,
+        onFailure: (error, kind, reloaded) => {
+          if (kind === 'conflict' && isPreconditionFailed(error))
+            startTransition(() => setLoss('conflict'));
+          else if (kind === 'conflict') businessConflict = true;
+          else if (kind === 'notFound' && reloaded && !reloaded.some(r => r.id === sent?.id))
+            startTransition(() => setLoss('gone'));
+        },
+      });
+      if (businessConflict) await writer.reload();
+      return outcome;
     },
-    /** 閉じる前に呼ぶ。書き込みは頁と共有なので、競合を残すと頁の書き込みが黙って断られ続ける */
+    /**
+     * 閉じる前に呼ぶ。書き込みは頁と共有なので、競合を残すと頁の書き込みが黙って断られ続ける。
+     * 呼ぶ側は送信中に閉じさせない。閉じた後に競合が返ると、案内の無いまま頁の書き込みが止まる。
+     */
     leave: () => {
       if (writer.conflict) void writer.reload();
     },

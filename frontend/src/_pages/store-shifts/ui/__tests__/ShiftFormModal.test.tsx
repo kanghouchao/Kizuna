@@ -668,6 +668,7 @@ describe('シフトの版の競合（412）', () => {
   });
 
   it('編集中の行が 404 なら、理由を示して保存を止めること', async () => {
+    reloadShifts.mockResolvedValueOnce([]);
     mockedUpdate.mockRejectedValueOnce({ response: { status: 404, data: {} } });
     renderModal({ editing: EDITING });
     await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('19:30'));
@@ -675,6 +676,37 @@ describe('シフトの版の競合（412）', () => {
 
     expect(await screen.findByText(/このシフトは一覧に見つかりません/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
+  });
+
+  it('付け替え先のキャストが 404 でも、取り直した一覧に行があれば消えたと言わず、入力を残して保存できること', async () => {
+    const MISSING_CAST = 'キャストが見つかりません';
+    reloadShifts.mockResolvedValueOnce([EDITING]);
+    mockedUpdate.mockRejectedValueOnce({
+      response: { status: 404, data: { error: MISSING_CAST } },
+    });
+    renderModal({ editing: EDITING });
+    await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('19:30'));
+    await pickOption(CAST_SELECT, 'キャストA');
+
+    submit();
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalledWith(MISSING_CAST));
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存する' })).toBeEnabled());
+    expect(screen.queryByText(/このシフトは一覧に見つかりません/)).not.toBeInTheDocument();
+    expect(selectedLabel(CAST_SELECT)).toBe('キャストA');
+  });
+
+  it('404 の後の取り直しに失敗したら、消えたとは言わないこと', async () => {
+    reloadShifts.mockResolvedValueOnce(null);
+    mockedUpdate.mockRejectedValueOnce({ response: { status: 404, data: {} } });
+    renderModal({ editing: EDITING });
+    await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('19:30'));
+
+    submit();
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存する' })).toBeEnabled());
+    expect(screen.queryByText(/このシフトは一覧に見つかりません/)).not.toBeInTheDocument();
   });
 
   it('編集の重複は応答を待つ間に終了を変えたら開始の欄に出さないこと', async () => {

@@ -51,7 +51,6 @@ export default function CastFieldsPage() {
       }
     );
     if (outcome === 'conflict') await writer.reload();
-    // 確認ダイアログは押した時点で閉じるので、送らなかったことを黙って捨てない
     else if (outcome === 'refused')
       notify.error('前の操作が終わってから、もう一度実行してください');
   };

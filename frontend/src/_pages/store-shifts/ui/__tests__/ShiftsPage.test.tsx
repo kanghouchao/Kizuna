@@ -409,6 +409,27 @@ describe('シフトの公開可否', () => {
     );
   });
 
+  it('一括で版の競合と別の失敗が混ざると、競合の件数と別の失敗の件数を分けて知らせること', async () => {
+    const third = { ...shown, id: 's7', start_time: '23:00:00', end_time: '23:30:00' };
+    const fourth = { ...shown, id: 's8', cast_id: 'c2', start_time: '19:00:00' };
+    mockedShiftList.mockResolvedValue([shown, fourth, third]);
+    mockedChangePublication.mockImplementation(async (id: string) => {
+      if (id === 's1') throw STALE_SHIFT;
+      if (id === 's8') throw { response: { status: 400, data: { error: '入力が不正です' } } };
+      return { ...third, published: false };
+    });
+    await openTimeline();
+
+    fireEvent.click(await screen.findByRole('button', { name: '全て非公開' }));
+
+    await waitFor(() =>
+      expect(notify.warning).toHaveBeenCalledWith(
+        '他の操作で更新されたシフトがあるため、1件の公開状態を変更できませんでした。最新の状態を表示します'
+      )
+    );
+    expect(notify.error).toHaveBeenCalledWith('1件のシフトの公開状態を変更できませんでした');
+  });
+
   it('別の日のシフトは一括の宛先にも一覧にも入らないこと', async () => {
     // 日を切り替えた最初のフレームは月の配列が残る。器が日で絞らないと、一括がその月全体へ及ぶ
     mockedShiftList.mockResolvedValue([shown, { ...shown, id: 's5', work_date: '2020-01-01' }]);

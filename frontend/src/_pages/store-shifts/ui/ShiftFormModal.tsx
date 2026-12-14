@@ -167,7 +167,7 @@ export function ShiftFormModal({
       });
     }
     // 更新の送信物は公開可否の欄を持たない — 切替は専用の口が受ける
-    return writer.write(() => shiftApi.update(editing.id, payload, editing.version), {
+    return held.write(() => shiftApi.update(editing.id, payload, editing.version), {
       form,
       fieldErrorPeers: SLOT_ERROR_PEERS,
       onSuccess,
@@ -182,7 +182,6 @@ export function ShiftFormModal({
           );
         else notify.error(getApiErrorMessage(error, 'シフトの保存に失敗しました'));
       },
-      onFailure: (error, kind) => held.reflectFailure(error, kind),
     });
   };
   const close = () => {
