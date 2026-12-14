@@ -291,6 +291,25 @@ it.each([400, 404])(
   }
 );
 
+it('編集の 400 で項目が残っていれば、取り直しの間も入力を外さない', async () => {
+  seedItem();
+  api.update.mockRejectedValueOnce({
+    response: { status: 400, data: { error: '名称が不正です' } },
+  });
+  render(<ServicesPage />);
+  fireEvent.click(await screen.findByRole('button', { name: '編集' }));
+  fireEvent.change(await screen.findByLabelText('名称'), { target: { value: '書き換えた名称' } });
+  let arrive: (value: typeof item) => void = () => {};
+  api.get.mockImplementationOnce(() => new Promise(resolve => (arrive = resolve)));
+  fireEvent.click(screen.getByRole('button', { name: '保存する' }));
+
+  await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+  expect(screen.getByLabelText('名称')).toHaveValue('書き換えた名称');
+  await act(async () => arrive(item));
+  await waitFor(() => expect(screen.getByRole('button', { name: '保存する' })).toBeEnabled());
+  expect(screen.getByLabelText('名称')).toHaveValue('書き換えた名称');
+});
+
 it.each([400, 404, 412])('削除の %s 応答後は一覧を更新し古い項目を除く', async status => {
   seedItem();
   api.remove.mockRejectedValueOnce({ response: { status } });

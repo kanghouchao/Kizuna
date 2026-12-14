@@ -233,11 +233,11 @@ it('退会の成立ではダイアログを閉じてから詳細を取り直す'
   fireEvent.click(screen.getByRole('button', { name: '退会させる' }));
 
   try {
-    // 取り直しの応答を待たずに閉じる。閉じる更新が取り直しの完了まで描かれないと、送り終えた入力が残って見える
+    // 取り直しの応答を待たずに閉じる。待つと、送り終えた入力が残って見える
     await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByLabelText('退会理由')).not.toBeInTheDocument());
   } finally {
-    // 取り直しを残すと、書き込みの busy が次の試験まで持ち越される
+    // 取り直しを残すと、応答が次の試験の途中で届く
     await act(async () => settle(detail({ version: 5 })));
   }
 });
@@ -331,7 +331,7 @@ it('競合の後の読み込みに失敗しても、入力を残したまま失�
     expect(api.withdraw).toHaveBeenLastCalledWith(7, { reason: '本人からの電話依頼' }, 5)
   );
   await waitFor(() => expect(notify.success).toHaveBeenCalledWith('会員を退会させました'));
-  // 成立後の取り直しまで待つ。残すと書き込みの busy が次の試験へ持ち越される
+  // 成立後の取り直しまで待つ。残すと、取り直しの応答が次の試験の途中で届く
   await waitFor(() => expect(api.get).toHaveBeenCalledTimes(4));
 });
 

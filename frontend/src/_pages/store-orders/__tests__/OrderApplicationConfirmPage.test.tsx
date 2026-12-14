@@ -265,6 +265,27 @@ describe('予約申請の確定画面', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '確定する' })).toBeEnabled());
   });
 
+  it('確定の 404 でも申請が残っていれば、取り直しの間も入力を外さない', async () => {
+    mockedConfirm.mockRejectedValueOnce({
+      response: { status: 404, data: { error: '受付担当者が見つかりません' } },
+    });
+    renderPage(guestApplication());
+    await chooseCourse();
+    fireEvent.change(await screen.findByLabelText('備考'), { target: { value: '書き足した備考' } });
+    const latest = await mockedDetail.mock.results[0].value;
+    let arrive: (value: typeof latest) => void = () => {};
+    mockedDetail.mockImplementationOnce(() => new Promise(resolve => (arrive = resolve)));
+    fireEvent.click(confirmButton());
+    await confirmPreview();
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalledWith('受付担当者が見つかりません'));
+    await waitFor(() => expect(mockedDetail).toHaveBeenCalledTimes(2));
+    expect(screen.getByLabelText('備考')).toHaveValue('書き足した備考');
+    await act(async () => arrive(latest));
+    await waitFor(() => expect(confirmButton()).toBeEnabled());
+    expect(screen.getByLabelText('備考')).toHaveValue('書き足した備考');
+  });
+
   it('確定の 409 は入力を残したまま申請を取り直し、取り直し終えれば同じ入力で送り直せる', async () => {
     mockedConfirm
       .mockRejectedValueOnce({

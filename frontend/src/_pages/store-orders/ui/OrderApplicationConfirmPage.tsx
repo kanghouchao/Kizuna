@@ -110,7 +110,7 @@ function ApplicationConfirm({ id }: { id: string }) {
             申請の内容を確認・補正し、料金を確認して受注として確定します。申請の原文は変わりません。
           </p>
         </div>
-        {isLoading && <p>読み込み中...</p>}
+        {isLoading && !writer.busy && <p>読み込み中...</p>}
         {failure === 'error' && (
           <RegionError
             message="予約申請を取得できませんでした。"
@@ -122,7 +122,8 @@ function ApplicationConfirm({ id }: { id: string }) {
         )}
         {shown &&
           failure !== 'notFound' &&
-          (kept !== null || (!isLoading && !failure)) &&
+          // 確定の 404 は受付や顧客の不在でも返る。その取り直しの間もフォームを外さない
+          (kept !== null || writer.busy || (!isLoading && !failure)) &&
           // 処理済み・失効の申請はサーバも確定を拒む。フォームを出さずに一覧へ帰す
           (shown.status !== 'PENDING' || shown.expired ? (
             <RegionError
