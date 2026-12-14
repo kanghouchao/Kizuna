@@ -1,8 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StoreProfileResponse, storeProfileApi } from '@/entities/store-profile';
-import { StoreContextProvider } from '@/entities/user';
-import { authApi } from '@/entities/user/api/auth';
-import type { AuthorizedStore } from '@/entities/user';
+import { StoreContextProvider, authApi, type AuthorizedStore } from '@/entities/user';
 import { notify } from '@/shared/notify';
 import StoreProfilePage from '../ui/ProfilePage';
 
