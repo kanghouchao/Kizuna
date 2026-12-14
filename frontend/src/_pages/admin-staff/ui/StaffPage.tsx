@@ -95,8 +95,8 @@ export default function StaffPage() {
 
   const resetPassword = (member: StaffResponse) => {
     setResetTargetOpen(false);
-    // 表示は onSuccess に置かない。反映は他の書き込みの応答待ちに揃えて確定されるので、再開が
-    // 進行中だと発行済みの仮パスワードが出ない。await の後の更新は応答の時点で描かれる
+    // 表示は onSuccess に置かない。反映は他の書き込みの反映が返した promise の完了まで描かれないので、
+    // 再開の取り直しが進行中だと発行済みの仮パスワードが出ない。await の後の更新は応答の時点で描かれる
     void reset.write(
       async () => {
         const result = await staffApi.resetPassword(member.id ?? 0);
