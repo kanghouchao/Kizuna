@@ -100,8 +100,8 @@ describe('MemberWithdrawalPage', () => {
 
   it('成功したら理由と読んだ会員行の版を送り、通知は出さずに理由コード付きでログアウトする', async () => {
     mockedWithdraw.mockResolvedValue(undefined);
-    let leave: () => void = () => {};
-    mockLogout.mockReturnValue(new Promise<void>(resolve => (leave = resolve)));
+    let stay: () => void = () => {};
+    mockLogout.mockReturnValue(new Promise<boolean>(resolve => (stay = () => resolve(false))));
     render(<MemberWithdrawalPage />);
     typeReason('引っ越しのため');
     acknowledge();
@@ -114,9 +114,14 @@ describe('MemberWithdrawalPage', () => {
     expect(notify.success).not.toHaveBeenCalled();
     // ログアウトの遷移中は再び押せない
     expect(screen.getByRole('button', { name: '手続き中...' })).toBeDisabled();
-    // ログアウトが遷移せずに終わっても、成立した退会を送り直させない
-    await act(async () => leave());
+    // ログアウトに失敗して画面が残っても、成立した退会を送り直させない。書き込みが終わるのを待ってから確かめる
+    await act(async () => {
+      stay();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
     expect(screen.getByRole('button', { name: '手続き中...' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '手続き中...' }));
+    expect(mockedWithdraw).toHaveBeenCalledTimes(1);
   });
 
   it('応答の前に画面を離れても、退会が成立したらログアウトする', async () => {

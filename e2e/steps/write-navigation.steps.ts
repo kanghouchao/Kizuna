@@ -1,15 +1,16 @@
 import { expect } from '@playwright/test';
 import { createBdd } from 'playwright-bdd';
-import { loginViaUiAndEnterStore, sidebarPanel, storeUrl, STORE1_ID } from './store-api';
+import { loginViaUiAndEnterStore, sidebarPanel, storeUrl } from './store-api';
 
 const { Given, When, Then } = createBdd();
-const dashboard = storeUrl(STORE1_ID, '/dashboard');
+let dashboard = '';
 let release: () => void = () => {};
 let sent = 0;
 
 Given('店長が新規顧客登録の画面を開いている', async ({ page }) => {
-  await loginViaUiAndEnterStore(page);
-  await page.goto(storeUrl(STORE1_ID, '/customers/create'));
+  const storeId = await loginViaUiAndEnterStore(page);
+  dashboard = storeUrl(storeId, '/dashboard');
+  await page.goto(storeUrl(storeId, '/customers/create'));
   await expect(page.getByRole('heading', { name: '新規顧客登録' })).toBeVisible();
 });
 
