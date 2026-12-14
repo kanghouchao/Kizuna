@@ -18,7 +18,7 @@ interface MeContextValue {
   isLoading: boolean;
   failure: 'notFound' | 'error' | null;
   /** 取り直す。失敗の再試行もこれ。 */
-  reload: () => Promise<void>;
+  reload: () => Promise<MeResponse | null>;
   /**
    * 更新の応答をそのまま反映する差し替え口。取り直しに倒すと、直したばかりの内容が
    * 読み込み表示で一瞬消える。

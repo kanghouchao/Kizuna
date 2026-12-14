@@ -4,10 +4,11 @@ import { useEffect, useMemo } from 'react';
 import { useForm } from 'react-hook-form';
 import { CastResponse } from '@/entities/cast';
 import { ShiftResponse, shiftApi } from '@/entities/shift';
-import { getApiErrorMessage, useVersionedWrite, useWrite } from '@/shared/lib';
+import { getApiErrorMessage, useWrite } from '@/shared/lib';
 import { notify } from '@/shared/notify';
 import { SELECT_NONE, castValue } from '../lib/cast-select';
 import { hhmm } from '../lib/datetime';
+import { RowWriter, useHeldRow } from '../model/useHeldRow';
 import { ShiftDialogShell } from './ShiftDialogShell';
 import {
   Button,
@@ -25,6 +26,7 @@ import {
   SelectTrigger,
   SelectValue,
   Switch,
+  VersionConflictNotice,
 } from '@/shared/ui';
 
 interface ShiftFormValues {
@@ -40,12 +42,10 @@ interface ShiftFormModalProps {
   open: boolean;
   onClose: () => void;
   casts: CastResponse[];
-  /** 編集対象（開いた時点の写し）。null なら新規作成。 */
+  /** 編集対象（開いた時点の写し）。null なら新規作成。送る版もこの行から取る */
   editing: ShiftResponse | null;
-  /** 送る版。一覧の今の行から引く。行が一覧に無ければ undefined */
-  version: number | undefined;
   /** シフトの版を送る書き込み。公開切替・削除と共有し、競合を一つで受け持つ */
-  writer: Pick<ReturnType<typeof useVersionedWrite>, 'busy' | 'conflict' | 'write' | 'reload'>;
+  writer: RowWriter<ShiftResponse>;
   /**
    * 編集対象に未取消の当日実績が付いているか。実績は記録時に営業日とキャストを物化しているので、
    * 事後の付け替えは後端が拒む（ADR 0014）。この画面はその可否を先に映す。
@@ -75,8 +75,7 @@ export function ShiftFormModal({
   open,
   onClose,
   casts,
-  editing,
-  version,
+  editing: opened,
   writer,
   hasAttendance,
   defaultDate,
@@ -95,7 +94,9 @@ export function ShiftFormModal({
   const { handleSubmit, reset, control } = form;
   const creation = useWrite();
   const busy = creation.busy || writer.busy;
-  const gone = editing !== null && version === undefined;
+  const held = useHeldRow(open, opened, writer);
+  const editing = held.row;
+  const halted = writer.conflict || held.loss !== null || held.loading;
   // 実績が付くのは既存のシフトだけ。新規作成の面は何も塞がない
   const locked = editing !== null && hasAttendance;
 
@@ -166,9 +167,8 @@ export function ShiftFormModal({
         failure: 'シフトの保存に失敗しました',
       });
     }
-    if (version === undefined) return;
     // 更新の送信物は公開可否の欄を持たない — 切替は専用の口が受ける
-    const outcome = await writer.write(() => shiftApi.update(editing.id, payload, version), {
+    return writer.write(() => shiftApi.update(editing.id, payload, editing.version), {
       form,
       fieldErrorPeers: SLOT_ERROR_PEERS,
       onSuccess,
@@ -183,8 +183,12 @@ export function ShiftFormModal({
           );
         else notify.error(getApiErrorMessage(error, 'シフトの保存に失敗しました'));
       },
+      onFailure: (error, kind) => held.reflectFailure(error, kind),
     });
-    if (outcome === 'conflict') await writer.reload();
+  };
+  const close = () => {
+    held.leave();
+    onClose();
   };
 
   return (
@@ -193,7 +197,7 @@ export function ShiftFormModal({
         open={open}
         // 送信中は閉じさせない。閉じると欄が外れ、応答の誤りを出した欄がどこにも見えなくなる
         onClose={() => {
-          if (!busy) onClose();
+          if (!busy) close();
         }}
         title={editing ? 'シフトを編集' : 'シフトを追加'}
         // noValidate: 未達の原生制約が生きている限りブラウザが submit の手前で止め、
@@ -201,10 +205,10 @@ export function ShiftFormModal({
         form={{ onSubmit: handleSubmit(submit), noValidate: true }}
         footer={
           <>
-            <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
+            <Button type="button" variant="outline" onClick={close} disabled={busy}>
               キャンセル
             </Button>
-            <Button type="submit" disabled={busy || writer.conflict || gone}>
+            <Button type="submit" disabled={busy || (editing !== null && halted)}>
               {busy ? '保存中...' : '保存する'}
             </Button>
           </>
@@ -212,11 +216,6 @@ export function ShiftFormModal({
       >
         {/* 塞いだ欄の手前で理由を述べる。無効化したコントロールは焦点を取れず、欄に紐づけた説明は
               読み上げに届かない — 押せない口の理由は本文の側に置く */}
-        {gone && (
-          <p role="alert" className="text-sm text-destructive-strong">
-            このシフトは一覧に見つかりません。削除された可能性があります。
-          </p>
-        )}
         {locked && (
           <div className="rounded-md bg-muted px-3 py-2 text-xs text-foreground">
             勤務日とキャストの変更 —
@@ -354,6 +353,14 @@ export function ShiftFormModal({
               </FormItem>
             )}
           />
+        )}
+        {held.loss === 'conflict' && (
+          <VersionConflictNotice busy={busy || held.loading} onLoad={() => void held.load()} />
+        )}
+        {held.loss === 'gone' && (
+          <p role="alert" className="text-sm text-destructive-strong">
+            このシフトは一覧に見つかりません。削除された可能性があります。
+          </p>
         )}
       </ShiftDialogShell>
     </Form>

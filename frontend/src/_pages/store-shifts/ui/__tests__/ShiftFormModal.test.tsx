@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { LOAD_LATEST_LABEL } from '@/shared/ui';
 import { ShiftFormModal } from '../ShiftFormModal';
 import { CastResponse } from '@/entities/cast';
 import { ShiftResponse, shiftApi } from '@/entities/shift';
@@ -51,7 +52,8 @@ const STATUS_SELECT = 1;
 
 type ModalProps = React.ComponentProps<typeof ShiftFormModal>;
 
-const reloadShifts = jest.fn(async () => {});
+/** 取り直した一覧。頁の reload と同じく、読めた行を返す */
+const reloadShifts = jest.fn(async (): Promise<ShiftResponse[] | null> => []);
 
 /** 画面と同じく、シフトの版を送る書き込みを親が持って渡す。 */
 function Harness(props: Omit<ModalProps, 'writer'>) {
@@ -67,7 +69,6 @@ function renderModal(props: Partial<Omit<ModalProps, 'writer'>> = {}) {
     onClose,
     casts: CASTS,
     editing: null,
-    version: props.editing ? 3 : undefined,
     hasAttendance: false,
     defaultDate: '2026-08-01',
     onSaved,
@@ -274,8 +275,8 @@ describe('シフトフォームのセレクト配線と送信ペイロード', (
     expect(selectedLabel(STATUS_SELECT)).toBe('確定');
   });
 
-  it('編集を未変更で保存すると既存値がそのまま更新に送られること', async () => {
-    const { onSaved, onClose } = renderModal({ editing: EDITING });
+  it('編集を未変更で保存すると既存値と編集対象の行の版がそのまま更新に送られること', async () => {
+    const { onSaved, onClose } = renderModal({ editing: { ...EDITING, version: 3 } });
 
     await waitFor(() => expect(selectedLabel(CAST_SELECT)).toBe('キャストB'));
     submit();
@@ -593,35 +594,86 @@ describe('シフトの版の競合（412）', () => {
     jest.clearAllMocks();
   });
 
-  it('編集の 412 は入力を残したまま一覧を取り直し、取り直した版で送り直せること', async () => {
-    mockedUpdate.mockRejectedValueOnce(stale()).mockResolvedValueOnce({ ...EDITING, version: 5 });
-    const { onClose, onSaved, rerenderWith } = renderModal({ editing: EDITING, version: 3 });
+  it('編集の 412 は入力を残して止め、自分では取り直さず、読み込みで他人の値と新しい版に置き換えて送れること', async () => {
+    const opened = { ...EDITING, version: 3 };
+    // 他人が終了を直した行。読み込みを押すまでは届かない
+    const theirs = { ...EDITING, end_time: '02:00:00', version: 4 };
+    reloadShifts.mockResolvedValue([theirs]);
+    mockedUpdate.mockRejectedValueOnce(stale()).mockResolvedValueOnce({ ...theirs, version: 5 });
+    const { onClose, onSaved } = renderModal({ editing: opened });
     await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('19:30'));
     fireEvent.change(screen.getByLabelText('開始'), { target: { value: '20:00' } });
 
     submit();
 
-    await waitFor(() => expect(reloadShifts).toHaveBeenCalledTimes(1));
+    const load = await screen.findByRole('button', { name: LOAD_LATEST_LABEL });
+    expect(mockedUpdate.mock.calls[0][2]).toBe(3);
     expect(notify.warning).toHaveBeenCalledWith(STALE);
+    expect(reloadShifts).not.toHaveBeenCalled();
     expect(screen.getByLabelText('開始')).toHaveValue('20:00');
+    expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
     expect(onClose).not.toHaveBeenCalled();
 
-    // 取り直した一覧の行が新しい版を渡す。入力はそのまま残る
-    rerenderWith({ version: 4 });
-    expect(screen.getByLabelText('開始')).toHaveValue('20:00');
+    fireEvent.click(load);
+
+    await waitFor(() => expect(screen.getByLabelText('終了')).toHaveValue('02:00'));
+    expect(screen.getByLabelText('開始')).toHaveValue('19:30');
+    expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('開始'), { target: { value: '20:00' } });
     await waitFor(() => expect(screen.getByRole('button', { name: '保存する' })).toBeEnabled());
     submit();
 
     await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(2));
-    expect(mockedUpdate.mock.calls[1][1].start_time).toBe('20:00:00');
+    expect(mockedUpdate.mock.calls[1][1]).toEqual(
+      expect.objectContaining({ start_time: '20:00:00', end_time: '02:00:00' })
+    );
     expect(mockedUpdate.mock.calls[1][2]).toBe(4);
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
   });
 
-  it('編集中の行が一覧から消えたら、理由を示して保存を止めること', async () => {
-    renderModal({ editing: EDITING, version: undefined });
+  it('読み込んだ一覧に行が無ければ、理由を示して保存を止めること', async () => {
+    reloadShifts.mockResolvedValue([]);
+    mockedUpdate.mockRejectedValueOnce(stale());
+    renderModal({ editing: EDITING });
+    await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('19:30'));
+    submit();
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('このシフトは一覧に見つかりません');
+    fireEvent.click(await screen.findByRole('button', { name: LOAD_LATEST_LABEL }));
+
+    expect(await screen.findByText(/このシフトは一覧に見つかりません/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
+  });
+
+  it('読み込みに失敗したら、案内と保存の停止を残したまま読み込み直せること', async () => {
+    reloadShifts.mockResolvedValueOnce(null).mockResolvedValue([{ ...EDITING, version: 4 }]);
+    mockedUpdate.mockRejectedValueOnce(stale()).mockResolvedValue({});
+    renderModal({ editing: EDITING });
+    await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('19:30'));
+    submit();
+
+    fireEvent.click(await screen.findByRole('button', { name: LOAD_LATEST_LABEL }));
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalled());
+    const load = await screen.findByRole('button', { name: LOAD_LATEST_LABEL });
+    await waitFor(() => expect(load).toBeEnabled());
+    expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
+
+    fireEvent.click(load);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument()
+    );
+    submit();
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(2));
+    expect(mockedUpdate.mock.calls[1][2]).toBe(4);
+  });
+
+  it('編集中の行が 404 なら、理由を示して保存を止めること', async () => {
+    mockedUpdate.mockRejectedValueOnce({ response: { status: 404, data: {} } });
+    renderModal({ editing: EDITING });
+    await waitFor(() => expect(screen.getByLabelText('開始')).toHaveValue('19:30'));
+    submit();
+
+    expect(await screen.findByText(/このシフトは一覧に見つかりません/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
   });
 
@@ -643,5 +695,13 @@ describe('シフトの版の競合（412）', () => {
 
     await screen.findByRole('button', { name: '保存する' });
     expect(screen.getByLabelText('開始')).not.toBeInvalid();
+    // 業務の 409 は読み込んでも直らない。版の競合の案内は出さず、入力を残したまま送り直せる
+    expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('終了')).toHaveValue('23:00');
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存する' })).toBeEnabled());
+    mockedUpdate.mockResolvedValueOnce({});
+    submit();
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(2));
+    expect(mockedUpdate.mock.calls[1][2]).toBe(EDITING.version);
   });
 });

@@ -3,8 +3,9 @@
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { AttendanceResponse, attendanceApi } from '@/entities/shift';
-import { getApiErrorMessage, type useVersionedWrite } from '@/shared/lib';
+import { getApiErrorMessage } from '@/shared/lib';
 import { notify } from '@/shared/notify';
+import { RowWriter, useHeldRow } from '../model/useHeldRow';
 import { ShiftDialogShell } from './ShiftDialogShell';
 import {
   Button,
@@ -15,17 +16,16 @@ import {
   FormLabel,
   FormMessage,
   Textarea,
+  VersionConflictNotice,
 } from '@/shared/ui';
 
 interface AttendanceCancelDialogProps {
   open: boolean;
   onClose: () => void;
-  /** 取消の対象（開いた時点の写し）。 */
+  /** 取消の対象（開いた時点の写し）。送る版もこの行から取る */
   attendance: AttendanceResponse | null;
-  /** 送る版。一覧の今の行から引く。行が一覧に無ければ undefined */
-  version: number | undefined;
   /** 実績の版を送る書き込み。訂正と共有し、競合を一つで受け持つ */
-  writer: Pick<ReturnType<typeof useVersionedWrite>, 'busy' | 'conflict' | 'write' | 'reload'>;
+  writer: RowWriter<AttendanceResponse>;
   /** 取消の成功後に呼ばれる（実績・欠勤の再取得用）。 */
   onCancelled: () => void;
 }
@@ -41,24 +41,26 @@ interface CancelFormValues {
 export function AttendanceCancelDialog({
   open,
   onClose,
-  attendance,
-  version,
+  attendance: opened,
   writer,
   onCancelled,
 }: AttendanceCancelDialogProps) {
   const form = useForm<CancelFormValues>({ defaultValues: { reason: '' } });
   const { handleSubmit, reset, control } = form;
   const busy = writer.busy;
-  const gone = attendance !== null && version === undefined;
+  const held = useHeldRow(open, opened, writer);
+  const attendance = held.row;
+  const halted = writer.conflict || held.loss !== null || held.loading;
 
+  // 最新の行を読み込んだときも理由を空に戻す。読み込みの口は入力を破棄すると名乗っている
   useEffect(() => {
     if (open) reset({ reason: '' });
-  }, [open, reset]);
+  }, [open, attendance, reset]);
 
   const submit = async (values: CancelFormValues) => {
-    if (attendance === null || version === undefined) return;
-    const outcome = await writer.write(
-      () => attendanceApi.cancel(attendance.id, values.reason, version),
+    if (attendance === null) return;
+    return writer.write(
+      () => attendanceApi.cancel(attendance.id, values.reason, attendance.version),
       {
         success: '当日実績を取り消しました',
         failure: (error, kind) => {
@@ -75,34 +77,35 @@ export function AttendanceCancelDialog({
           onCancelled();
           onClose();
         },
+        onFailure: (error, kind) => held.reflectFailure(error, kind),
       }
     );
-    if (outcome === 'conflict') await writer.reload();
+  };
+  // 送信中は閉じさせない。閉じた後に競合が返ると、案内の無いまま頁の書き込みが止まる
+  const close = () => {
+    if (busy) return;
+    held.leave();
+    onClose();
   };
 
   return (
     <Form {...form}>
       <ShiftDialogShell
         open={open}
-        onClose={onClose}
+        onClose={close}
         title="この実績を取り消しますか？"
         form={{ onSubmit: handleSubmit(submit), noValidate: true }}
         footer={
           <>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={close} disabled={busy}>
               キャンセル
             </Button>
-            <Button type="submit" variant="destructive" disabled={busy || writer.conflict || gone}>
+            <Button type="submit" variant="destructive" disabled={busy || halted}>
               {busy ? '取消中...' : '取り消す'}
             </Button>
           </>
         }
       >
-        {gone && (
-          <p role="alert" className="text-sm text-destructive-strong">
-            この実績は一覧に見つかりません。取り消されたか、別の営業日へ訂正された可能性があります。
-          </p>
-        )}
         <p className="text-sm text-muted-foreground">
           記録そのものは残り、集計と欠勤の導出から外れます。取り消したあとは記録し直せます。
         </p>
@@ -123,6 +126,14 @@ export function AttendanceCancelDialog({
             </FormItem>
           )}
         />
+        {held.loss === 'conflict' && (
+          <VersionConflictNotice busy={busy || held.loading} onLoad={() => void held.load()} />
+        )}
+        {held.loss === 'gone' && (
+          <p role="alert" className="text-sm text-destructive-strong">
+            この実績は一覧に見つかりません。取り消されたか、別の営業日へ訂正された可能性があります。
+          </p>
+        )}
       </ShiftDialogShell>
     </Form>
   );
