@@ -129,7 +129,7 @@ test('優先の付け替えの後は一覧を取り直し、外れた側の行�
   await waitFor(() =>
     expect(customerApi.preferContact).toHaveBeenCalledWith('customer1', 'phone2', 0)
   );
-  expect(await screen.findByRole('button', { name: '優先を解除' })).toBeEnabled();
+  await waitFor(() => expect(screen.getByRole('button', { name: '優先を解除' })).toBeEnabled());
   fireEvent.click(screen.getAllByRole('button', { name: '削除' })[0]);
   fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
   await waitFor(() =>

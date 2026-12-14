@@ -15,7 +15,6 @@ import {
   loginAsStoreAdmin,
   loginUser,
   openLoginForm,
-  ifMatch,
   storeUrl,
   systemConfigVersion,
   waitStaffLanding,
