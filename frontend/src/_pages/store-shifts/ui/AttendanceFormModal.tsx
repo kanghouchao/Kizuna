@@ -4,12 +4,11 @@ import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { CastResponse } from '@/entities/cast';
 import { AttendanceResponse, ShiftResponse, attendanceApi } from '@/entities/shift';
-import { getApiErrorMessage, useWrite } from '@/shared/lib';
+import { getApiErrorMessage, type RowWriter, useHeldRow, useWrite } from '@/shared/lib';
 import { notify } from '@/shared/notify';
 import { SELECT_NONE, castValue } from '../lib/cast-select';
 import { dateOfDateTime, dateTimeInputOn, hhmmOfDateTime, toDateTimeInput } from '../lib/datetime';
 import { castName } from '../lib/labels';
-import { RowWriter, useHeldRow } from '../model/useHeldRow';
 import { ShiftDialogShell } from './ShiftDialogShell';
 import {
   Button,

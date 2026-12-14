@@ -1,8 +1,9 @@
 'use client';
 
-import { startTransition, useEffect, useState } from 'react';
-import { isPreconditionFailed, type useVersionedWrite, type WriteFailure } from '@/shared/lib';
+import { startTransition, useEffect, useRef, useState } from 'react';
 import { notify } from '@/shared/notify';
+import { isPreconditionFailed } from '../apiError';
+import type { useVersionedWrite, WriteFailure } from './useVersionedWrite';
 
 /** 一覧を取り直し、取り直した行を返す書き込み。版を送る相手は一覧の行。 */
 export type RowWriter<R> = Pick<
@@ -10,7 +11,7 @@ export type RowWriter<R> = Pick<
   'busy' | 'conflict' | 'write' | 'reload'
 >;
 
-/** conflict: 版の競合で送信を止めた。gone: 行が一覧に無い（削除・取消・別の営業日へ訂正）。 */
+/** conflict: 版の競合で送信を止めた。gone: 行が一覧に無い（削除・取消・別の営業日へ訂正等）。 */
 export type HeldRowLoss = 'conflict' | 'gone' | null;
 
 /**
@@ -26,20 +27,30 @@ export function useHeldRow<R extends { id?: string }>(
   const [latest, setLatest] = useState<R | null>(null);
   const [loss, setLoss] = useState<HeldRowLoss>(null);
   const [loading, setLoading] = useState(false);
+  // 開き直し・宛先の替わりで進む番号。前の回に始めた読み込みの結果は、届いても捨てる
+  const opening = useRef(0);
+  const openedId = opened?.id;
 
   useEffect(() => {
-    if (open) return;
+    opening.current += 1;
     setLatest(null);
     setLoss(null);
-  }, [open]);
+    setLoading(false);
+  }, [open, openedId]);
 
-  const row = latest ?? opened;
+  // 別の行の写しは持たない。読み込みが後から届いても、開いた行と id が違えば使われない
+  const row =
+    latest !== null && opened !== null && openedId !== undefined && latest.id === openedId
+      ? latest
+      : opened;
 
   const load = async () => {
     if (row === null) return;
+    const own = opening.current;
     setLoading(true);
     try {
       const rows = await writer.reload();
+      if (own !== opening.current) return;
       // 読めなかったときは止めたまま残し、もう一度読み込ませる
       if (rows === null) {
         notify.error('最新の内容を読み込めませんでした。もう一度お試しください');
@@ -50,7 +61,7 @@ export function useHeldRow<R extends { id?: string }>(
       setLatest(fresh);
       setLoss(null);
     } finally {
-      setLoading(false);
+      if (own === opening.current) setLoading(false);
     }
   };
 

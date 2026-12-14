@@ -28,6 +28,8 @@ export { useBlobDownload } from './hooks/useBlobDownload';
 export { useWrite } from './hooks/useWrite';
 export { useVersionedWrite } from './hooks/useVersionedWrite';
 export type { WriteFailure, WriteOutcome } from './hooks/useVersionedWrite';
+export { useHeldRow } from './hooks/useHeldRow';
+export type { HeldRowLoss, RowWriter } from './hooks/useHeldRow';
 export { memoryOperationStore, sessionOperationStore } from './operation-store';
 export type { OperationStore } from './operation-store';
 export { useOperation, useOperationRevision } from './hooks/useOperation';

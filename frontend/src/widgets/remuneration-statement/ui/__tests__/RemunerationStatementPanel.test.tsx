@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { remunerationApi, type Guarantee, type Statement } from '../../api';
 import { LOAD_LATEST_LABEL } from '@/shared/ui';
 import { useMe } from '@/entities/user';
@@ -494,4 +494,77 @@ it('ボーナスの訂正はボーナスの版を送り、412 の後は読み込
     headers: { 'X-Store-ID': '1' },
   });
   expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
+});
+it('ボーナスの取消は取り消す行を示し、読み込んだ後は最新の行の金額を名乗ってその版で送る', async () => {
+  meAs(7, ['BONUS_AWARD', 'REMUNERATION_CORRECT']);
+  const bonus = {
+    id: 'b',
+    person_id: 2,
+    award_date: '2026-09-30',
+    amount: 5000,
+    effective_amount: 5000,
+    reason: '月間賞',
+    version: 2,
+  };
+  const bonuses = jest.mocked(remunerationApi.bonuses);
+  bonuses.mockResolvedValue({ ...page, content: [bonus] });
+  const cancel = jest.mocked(remunerationApi.cancelBonus);
+  cancel.mockRejectedValueOnce(stale).mockResolvedValue();
+  management();
+  fireEvent.click(await screen.findByRole('button', { name: 'ボーナスを取り消す' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText('2026-09-30')).toBeInTheDocument();
+  expect(within(dialog).getByText('¥5,000')).toBeInTheDocument();
+  expect(within(dialog).getByText('月間賞')).toBeInTheDocument();
+  fireEvent.change(within(dialog).getByLabelText('取消理由'), { target: { value: '誤記' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '取消内容を確認' }));
+  const first = await screen.findByRole('alertdialog');
+  expect(within(first).getByText(/2026-09-30.*¥5,000/)).toBeInTheDocument();
+  fireEvent.click(within(first).getByRole('button', { name: '取り消す' }));
+
+  // 他人が ¥5,000 を ¥50,000 へ訂正した行
+  bonuses.mockResolvedValue({
+    ...page,
+    content: [{ ...bonus, amount: 50000, effective_amount: 50000, reason: '訂正後', version: 3 }],
+  });
+  fireEvent.click(await within(dialog).findByRole('button', { name: LOAD_LATEST_LABEL }));
+  await waitFor(() => expect(within(dialog).getByText('¥50,000')).toBeInTheDocument());
+  expect(within(dialog).queryByText('¥5,000')).not.toBeInTheDocument();
+  expect(within(dialog).getByText('訂正後')).toBeInTheDocument();
+  fireEvent.change(within(dialog).getByLabelText('取消理由'), { target: { value: '誤記' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '取消内容を確認' }));
+  const second = await screen.findByRole('alertdialog');
+  expect(within(second).getByText(/2026-09-30.*¥50,000/)).toBeInTheDocument();
+  fireEvent.click(within(second).getByRole('button', { name: '取り消す' }));
+  await waitFor(() => expect(cancel).toHaveBeenCalledTimes(2));
+  expect(cancel.mock.calls[1][1]).toBe(3);
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+});
+it('保証条件の取消は取り消す条件を示し、読み込んだ後は最新の条件を名乗ってその版で送る', async () => {
+  allowGuarantee([term(3)]);
+  const cancel = jest.mocked(remunerationApi.cancelGuarantee);
+  cancel.mockRejectedValueOnce(stale).mockResolvedValue();
+  management();
+  fireEvent.click(await screen.findByRole('button', { name: '保証条件を取り消す' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText('2026-09-01')).toBeInTheDocument();
+  expect(within(dialog).getByText('日額 ¥10,000')).toBeInTheDocument();
+  fireEvent.change(within(dialog).getByLabelText('取消理由'), { target: { value: '誤記' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '取消内容を確認' }));
+  fireEvent.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', { name: '取り消す' })
+  );
+
+  allowGuarantee([term(5, { state: 'STOPPED', daily_amount: undefined, reason: '休業' })], 6);
+  fireEvent.click(await within(dialog).findByRole('button', { name: LOAD_LATEST_LABEL }));
+  await waitFor(() => expect(within(dialog).getByText('停止')).toBeInTheDocument());
+  expect(within(dialog).queryByText('日額 ¥10,000')).not.toBeInTheDocument();
+  fireEvent.change(within(dialog).getByLabelText('取消理由'), { target: { value: '誤記' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '取消内容を確認' }));
+  const confirm = await screen.findByRole('alertdialog');
+  expect(within(confirm).getByText(/2026-09-01.*停止/)).toBeInTheDocument();
+  fireEvent.click(within(confirm).getByRole('button', { name: '取り消す' }));
+  await waitFor(() => expect(cancel).toHaveBeenCalledTimes(2));
+  expect(cancel.mock.calls[1][1]).toBe(5);
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 });

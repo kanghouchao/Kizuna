@@ -9,6 +9,7 @@ import {
 } from '../model/operation';
 import { getApiErrorMessage, isPreconditionFailed } from '@/shared/lib';
 import { notify } from '@/shared/notify';
+import { yen } from './yen';
 import {
   Button,
   Checkbox,
@@ -22,6 +23,8 @@ import {
   FormLabel,
   FormMessage,
   Input,
+  KeyValueList,
+  KeyValueRow,
   RegionError,
   VersionConflictNotice,
 } from '@/shared/ui';
@@ -36,6 +39,22 @@ function defaultsOf(target: EditTarget): EditValues {
     stopped: target.kind === 'guarantee' && target.item?.state === 'STOPPED',
     reason: target.cancel ? '' : (target.item?.reason ?? ''),
     correction_reason: '',
+  };
+}
+/** 取消で名乗る行の日付と金額（停止中の条件は「停止」）。 */
+function summaryOf(target: EditTarget) {
+  if (!target.item) return null;
+  if (target.kind === 'bonus')
+    return {
+      date: target.item.award_date,
+      amount: yen(target.item.amount),
+      reason: target.item.reason,
+    };
+  const { effective_from, state, daily_amount, reason } = target.item;
+  return {
+    date: effective_from,
+    amount: state === 'STOPPED' ? '停止' : `日額 ${yen(daily_amount)}`,
+    reason,
   };
 }
 // conflict: 訂正・取消の 412 で送信を止めた。refreshed: 登録の 412 で時間線の版を読み直した。
@@ -141,6 +160,8 @@ export function RemunerationEditor({
       setConfirm(true);
     } else await save(values);
   });
+  // 取消は欄を出さないので、送る版と同じ行の中身をここで名乗る。読み込んだら読み込んだ行に替わる
+  const cancelling = current.cancel ? summaryOf(current) : null;
   const title = `${current.kind === 'guarantee' ? '日額保証' : 'ボーナス'}${current.cancel ? 'の取消' : correcting ? 'の訂正' : 'の登録'}`;
   return (
     <>
@@ -185,6 +206,19 @@ export function RemunerationEditor({
                   重複を防ぐため編集と新しい登録を止めています。結果確認後に続けてください。ページの再読み込みや終了は避けてください。
                 </p>
               </div>
+            )}
+            {cancelling && (
+              <KeyValueList>
+                <KeyValueRow label={current.kind === 'guarantee' ? '適用開始日' : '帰属日'}>
+                  {cancelling.date}
+                </KeyValueRow>
+                <KeyValueRow label={current.kind === 'guarantee' ? '条件' : '付与額'} money>
+                  {cancelling.amount}
+                </KeyValueRow>
+                <KeyValueRow label="理由・説明" long>
+                  {cancelling.reason}
+                </KeyValueRow>
+              </KeyValueList>
             )}
             <fieldset disabled={locked} className="space-y-6">
               {!current.cancel && (
@@ -332,11 +366,11 @@ export function RemunerationEditor({
       <ConfirmDialog
         open={confirm}
         title="記録を取り消しますか？"
-        description={
+        description={`${cancelling ? `${cancelling.date} の ${cancelling.amount} を取り消します。` : ''}${
           current.kind === 'guarantee'
             ? 'この条件を除いて再計算します。直前の条件が次の条件まで延長される場合があります。'
             : '付与額は集計から除外され、取消の履歴は残ります。'
-        }
+        }`}
         confirmLabel="取り消す"
         onClose={() => setConfirm(false)}
         onConfirm={() => {

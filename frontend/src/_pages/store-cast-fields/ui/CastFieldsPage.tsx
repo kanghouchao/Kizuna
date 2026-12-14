@@ -70,7 +70,7 @@ export default function CastFieldsPage() {
         state={{ rows: definitions, isLoading, failed }}
         emptyMessage="フィールドが登録されていません"
         errorMessage="フィールド定義一覧の取得に失敗しました"
-        onRetry={refetch}
+        onRetry={() => void writer.reload()}
       >
         <Table>
           <TableHeader>
@@ -143,7 +143,7 @@ export default function CastFieldsPage() {
       <CastFieldCreateModal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        onCreated={refetch}
+        onCreated={() => void writer.reload()}
       />
       <CastFieldEditModal
         open={editingOpen}

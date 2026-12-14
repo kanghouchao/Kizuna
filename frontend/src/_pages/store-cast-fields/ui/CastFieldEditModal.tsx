@@ -1,13 +1,13 @@
 'use client';
 
-import { startTransition, useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import {
   CastFieldDefinitionResponse,
   CastFieldDefinitionUpdateRequest,
   castFieldDefinitionApi,
 } from '@/entities/cast';
-import { getApiErrorMessage, integerRule, type useVersionedWrite } from '@/shared/lib';
+import { getApiErrorMessage, integerRule, type RowWriter, useHeldRow } from '@/shared/lib';
 import { notify } from '@/shared/notify';
 import {
   Button,
@@ -29,10 +29,7 @@ interface CastFieldEditModalProps {
   /** 編集対象（開いた時点の写し）。送る版もこの行から取る。null なら何も表示しない。 */
   definition: CastFieldDefinitionResponse | null;
   /** 定義の版を送る書き込み。削除と共有し、送信中と競合を一つで受け持つ。reload は一覧を返す */
-  writer: Pick<
-    ReturnType<typeof useVersionedWrite<CastFieldDefinitionResponse[] | null>>,
-    'busy' | 'conflict' | 'write' | 'reload'
-  >;
+  writer: RowWriter<CastFieldDefinitionResponse>;
 }
 
 interface CastFieldEditFormValues {
@@ -52,19 +49,9 @@ export function CastFieldEditModal({
   const form = useForm<CastFieldEditFormValues>();
   const { control, handleSubmit, reset } = form;
   const busy = writer.busy;
-  // 欄の値と送る版は同じ行から取る。一覧が裏で取り直されても変えず、差し替えるのは利用者が
-  // 最新の内容を読み込んだときだけ。見ていない内容へ版だけが進むと、他人の変更を上書きする
-  const [latest, setLatest] = useState<CastFieldDefinitionResponse | null>(null);
-  const [loss, setLoss] = useState<'conflict' | 'gone' | null>(null);
-  const [loading, setLoading] = useState(false);
-  const definition = latest ?? opened;
-  const halted = writer.conflict || loss !== null || loading;
-
-  useEffect(() => {
-    if (open) return;
-    setLatest(null);
-    setLoss(null);
-  }, [open]);
+  const held = useHeldRow(open, opened, writer);
+  const definition = held.row;
+  const halted = writer.conflict || held.loss !== null || held.loading;
 
   useEffect(() => {
     if (!open || !definition) return;
@@ -74,29 +61,10 @@ export function CastFieldEditModal({
     });
   }, [open, definition, reset]);
 
-  const loadLatest = async () => {
-    if (!definition) return;
-    setLoading(true);
-    try {
-      const rows = await writer.reload();
-      // 読めなかったときは止めたまま残し、もう一度読み込ませる
-      if (rows === null) {
-        notify.error('最新の内容を読み込めませんでした。もう一度お試しください');
-        return;
-      }
-      const fresh = rows.find(row => row.id === definition.id);
-      if (fresh === undefined) return setLoss('gone');
-      setLatest(fresh);
-      setLoss(null);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // 送信中は閉じさせない。書き込みは頁と共有なので、競合を残して閉じると取り直して畳む
+  // 送信中は閉じさせない。閉じた後に競合が返ると、案内の無いまま頁の書き込みが止まる
   const close = () => {
     if (busy) return;
-    if (writer.conflict) void writer.reload();
+    held.leave();
     onClose();
   };
 
@@ -124,10 +92,7 @@ export function CastFieldEditModal({
           void writer.reload();
           onClose();
         },
-        onFailure: (_, kind) => {
-          if (kind === 'conflict') startTransition(() => setLoss('conflict'));
-          else if (kind === 'notFound') startTransition(() => setLoss('gone'));
-        },
+        onFailure: (error, kind) => held.reflectFailure(error, kind),
       }
     );
   };
@@ -216,10 +181,10 @@ export function CastFieldEditModal({
           <Button type="button" variant="link" onClick={close} disabled={busy}>
             フィールド一覧へ戻る
           </Button>
-          {loss === 'conflict' && (
-            <VersionConflictNotice busy={busy || loading} onLoad={() => void loadLatest()} />
+          {held.loss === 'conflict' && (
+            <VersionConflictNotice busy={busy || held.loading} onLoad={() => void held.load()} />
           )}
-          {loss === 'gone' && (
+          {held.loss === 'gone' && (
             <p role="alert">このフィールドは一覧に見つかりません。削除された可能性があります。</p>
           )}
         </DialogFrame>

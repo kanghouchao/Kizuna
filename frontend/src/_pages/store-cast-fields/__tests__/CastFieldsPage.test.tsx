@@ -281,6 +281,34 @@ describe('カスタムフィールド定義の管理ページ', () => {
     expect(mockedApi.update).not.toHaveBeenCalled();
   });
 
+  it('作成の後の取り直しも競合の取り直しとして数え、最後に始めた取り直しで編集の口を開くこと', async () => {
+    let fail: (reason: unknown) => void = () => {};
+    mockedApi.delete.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    mockedApi.create.mockResolvedValue({} as never);
+    render(<CastFieldsPage />);
+    await screen.findByText('hobby');
+
+    fireEvent.click(screen.getAllByRole('button', { name: '削除' })[1]);
+    fireEvent.click(await screen.findByRole('button', { name: '削除する' }));
+    await waitFor(() => expect(mockedApi.delete).toHaveBeenCalledTimes(1));
+    let releaseConflict: (rows: CastFieldDefinitionResponse[]) => void = () => {};
+    mockedApi.list.mockReturnValueOnce(new Promise(resolve => (releaseConflict = resolve)));
+    await act(async () => fail({ response: { status: 412, data: { error: '更新されています' } } }));
+    await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(2));
+
+    // 競合の取り直しが届く前に作成し、作成後の取り直しが先に届く
+    fireEvent.click(screen.getByRole('button', { name: 'フィールドを追加' }));
+    fireEvent.change(await screen.findByLabelText('key'), { target: { value: 'height' } });
+    fireEvent.change(screen.getByLabelText('label'), { target: { value: '身長' } });
+    fireEvent.click(screen.getByRole('button', { name: '追加する' }));
+    await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '編集' })[1]).toBeEnabled());
+
+    await act(async () => releaseConflict(definitions));
+    expect(screen.getAllByRole('button', { name: '編集' })[1]).toBeEnabled();
+  });
+
   it('行そのものをクリックしても編集モーダルは開かないこと', async () => {
     render(<CastFieldsPage />);
 
