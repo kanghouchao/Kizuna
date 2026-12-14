@@ -1,11 +1,13 @@
 import { expect } from '@playwright/test';
 import { createBdd } from 'playwright-bdd';
-import { loginViaUiAndEnterStore, sidebarPanel, storeUrl } from './store-api';
+import { addCustomerContact, createCustomer, loginAsStoreAdmin, loginViaUiAndEnterStore, sidebarPanel, storeUrl } from './store-api';
 
 const { Given, When, Then } = createBdd();
 let dashboard = '';
 let release: () => void = () => {};
 let sent = 0;
+let customerId = '';
+let reloads = 0;
 
 Given('店長が新規顧客登録の画面を開いている', async ({ page }) => {
   const storeId = await loginViaUiAndEnterStore(page);
@@ -45,4 +47,40 @@ Then('登録の案内が出て、店舗のダッシュボードに留まり、�
   await expect(page.getByText('顧客を登録しました', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(dashboard);
   expect(sent).toBe(1);
+});
+
+Given('店長が連絡先を持つ顧客の編集画面を開いている', async ({ page, request }) => {
+  const token = await loginAsStoreAdmin(request);
+  customerId = await createCustomer(request, token, `遷移検証-${Date.now()}`);
+  await addCustomerContact(request, token, customerId, 'PHONE', '090-1111-2222');
+  const storeId = await loginViaUiAndEnterStore(page);
+  dashboard = storeUrl(storeId, '/dashboard');
+  await page.goto(storeUrl(storeId, `/customers/${customerId}/edit`));
+  await expect(page.getByRole('button', { name: '優先にする' })).toBeEnabled();
+});
+
+When('連絡先の取り直しを止めたまま優先にし、サイドバーのダッシュボードを押す', async ({ page }) => {
+  const held = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  reloads = 0;
+  await page.route(`**/api/customers/${customerId}/contacts?*`, async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    reloads += 1;
+    await held;
+    await route.continue().catch(() => {});
+  });
+  const saved = page.waitForResponse(
+    response => response.request().method() === 'PUT' && response.url().endsWith('/preference')
+  );
+  await page.getByRole('button', { name: '優先にする' }).click();
+  expect((await saved).status()).toBe(204);
+  await expect.poll(() => reloads).toBeGreaterThan(0);
+  await sidebarPanel(page).getByRole('link', { name: 'ダッシュボード', exact: true }).click();
+});
+
+Then('取り直しが届く前に店舗のダッシュボードが表示される', async ({ page }) => {
+  await expect(page).toHaveURL(dashboard);
+  await expect(page.getByRole('heading', { name: '顧客編集' })).toHaveCount(0);
+  release();
 });

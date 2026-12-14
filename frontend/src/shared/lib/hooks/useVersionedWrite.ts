@@ -1,6 +1,6 @@
 'use client';
 
-import { startTransition, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   isConflict,
   isForbidden,
@@ -81,16 +81,14 @@ export function useVersionedWrite<T = void>(reloadTarget: () => T | Promise<T>) 
       onSuccess,
       form,
       fieldErrorPeers,
-      onFailure: async error => {
-        let reloaded: T | undefined;
-        if (failedAs === 'conflict') {
-          // busy が戻るのと同じ描画で競合を見せる。先に見せると、押しても送信中として捨てられる案内が出る
-          startTransition(() => markConflict(true));
-        } else if (failedAs === 'notFound') {
-          // 取り直しが終わるまで送信中のまま。終わる前に次を受けると古い版で送る
-          reloaded = await reloadTarget();
-        }
-        await onFailure?.(error, failedAs, reloaded);
+      onFailure: error => {
+        // 競合は busy が戻るのと同じ描画で見せる。先に見せると、押しても送信中として捨てられる案内が出る。
+        // 反映は transition の中で呼ばれるので、ここで立てれば同じ描画になる
+        if (failedAs === 'conflict') markConflict(true);
+        const reflect = (reloaded?: T) => onFailure?.(error, failedAs, reloaded);
+        if (failedAs !== 'notFound') return reflect();
+        // 取り直しが終わるまで送信中のまま。終わる前に次を受けると古い版で送る
+        return Promise.resolve(reloadTarget()).then(reflect);
       },
     });
     return outcome === 'failed' ? failedAs : outcome;
@@ -99,8 +97,6 @@ export function useVersionedWrite<T = void>(reloadTarget: () => T | Promise<T>) 
   /**
    * 取り直してから競合を畳む。取り直しはすべてこれを通す。畳むのが先だと取得中に古い版で送れる。
    * 重なったときは最後に始めた取り直しの完了で畳む。先のものは無効化されて反映されず、終わる順も決まらない。
-   * 競合の直後に取り直す画面は、反映の中ではなく write の結末を受けた後で呼ぶ。反映の中は transition で、
-   * 取得中の表示が描かれない。
    */
   const reload = async (): Promise<T> => {
     const own = ++latestReload.current;

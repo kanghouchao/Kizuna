@@ -1,5 +1,5 @@
 'use client';
-import { startTransition, useState } from 'react';
+import { useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import {
   useRemunerationOperation,
@@ -98,23 +98,20 @@ export function RemunerationEditor({
   const correcting = !!current.item;
   const form = useForm<EditValues>({ defaultValues: recovery?.values ?? defaultsOf(current) });
   // 訂正・取消の入力は読み込みで初めて最新の行に置き換える。登録は入力を残し、版だけを替える。
-  // 書き込みの失敗の反映から呼ぶときは show に startTransition を渡し、busy が戻るのと同じ描画で見せる。
-  const loadLatest = async (target: EditTarget, show = (update: () => void) => update()) => {
-    show(() => setLoading(true));
+  const loadLatest = async (target: EditTarget) => {
+    setLoading(true);
     try {
       const latest = await onLatest(target);
-      show(() => {
-        if (!latest) return setStale('gone');
-        setCurrent(latest);
-        if (latest.item) form.reset(defaultsOf(latest));
-        setStale(latest.item ? null : 'refreshed');
-      });
+      if (!latest) return setStale('gone');
+      setCurrent(latest);
+      if (latest.item) form.reset(defaultsOf(latest));
+      setStale(latest.item ? null : 'refreshed');
     } catch (error) {
       // 訂正・取消は conflict のまま止まる。登録は古い版で送らないよう、読めるまで止めて領域で名乗る
-      if (!target.item) show(() => setStale('unloaded'));
+      if (!target.item) setStale('unloaded');
       else notify.error(getApiErrorMessage(error, LOAD_FAILURE));
     } finally {
-      show(() => setLoading(false));
+      setLoading(false);
     }
   };
   const stopped = useWatch({ control: form.control, name: 'stopped' });
@@ -133,8 +130,8 @@ export function RemunerationEditor({
       },
       onFailure: (error: unknown) => {
         if (!isPreconditionFailed(error)) return;
-        if (current.item) startTransition(() => setStale('conflict'));
-        else return loadLatest(current, startTransition);
+        if (current.item) setStale('conflict');
+        else return loadLatest(current);
       },
     };
     // 結果不明の操作は保持した元の内容で再送する。フォームの値は送らない。

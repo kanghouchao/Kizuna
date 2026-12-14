@@ -587,7 +587,10 @@ describe('日別一覧からのシフト削除', () => {
     await waitFor(() =>
       expect(mockedShiftList.mock.calls.length).toBeGreaterThan(callsBeforeReload)
     );
-    expect(other()).toBeDisabled();
+    // 取り直しの間は表が読み込み表示に替わり、削除の口そのものが無い
+    expect(
+      screen.queryByRole('button', { name: 'あおい 20:00–21:00 を削除' })
+    ).not.toBeInTheDocument();
 
     await act(async () => reloaded([tentative]));
     await waitFor(() => expect(other()).toBeEnabled());

@@ -1,6 +1,6 @@
 'use client';
 
-import { startTransition, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { notify } from '@/shared/notify';
 import { isPreconditionFailed } from '../apiError';
 import type { useVersionedWrite, VersionedWriteOptions } from './useVersionedWrite';
@@ -84,11 +84,10 @@ export function useHeldRow<R extends { id?: string }>(
       const outcome = await writer.write(send, {
         ...options,
         onFailure: (error, kind, reloaded) => {
-          if (kind === 'conflict' && isPreconditionFailed(error))
-            startTransition(() => setLoss('conflict'));
+          if (kind === 'conflict' && isPreconditionFailed(error)) setLoss('conflict');
           else if (kind === 'conflict') businessConflict = true;
           else if (kind === 'notFound' && reloaded && !reloaded.some(r => r.id === sent?.id))
-            startTransition(() => setLoss('gone'));
+            setLoss('gone');
         },
       });
       if (businessConflict) await writer.reload();

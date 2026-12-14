@@ -204,7 +204,7 @@ describe('useWrite', () => {
     expect(result.current.busy).toBe(false);
   });
 
-  it('onSuccess が同期に出した更新は、返した promise が終わるまで描かれない', async () => {
+  it('onSuccess が同期に出した更新は、返した promise を待つ間に描かれる', async () => {
     const reloading = deferred();
     const { result } = renderHook(() => {
       const [closed, setClosed] = useState(false);
@@ -221,13 +221,122 @@ describe('useWrite', () => {
         },
       });
     });
-    expect(result.current.closed).toBe(false);
+    expect(result.current.closed).toBe(true);
+    expect(result.current.busy).toBe(true);
 
     await act(async () => {
       reloading.resolve();
       await pending;
     });
-    expect(result.current.closed).toBe(true);
+    expect(result.current.busy).toBe(false);
+  });
+
+  it.each([
+    ['onSuccess', async () => null],
+    ['onFailure', rejectWith(500)],
+  ])(
+    '%s が返した promise を待つ間も、画面遷移の transition は描かれる',
+    async (reflection, send) => {
+      const { result } = renderHook(() => {
+        const [left, setLeft] = useState(false);
+        return { left, setLeft, ...useWrite() };
+      });
+      const reloading = deferred();
+
+      let pending: Promise<unknown> = Promise.resolve();
+      await act(async () => {
+        pending = result.current.write(send, { failure, [reflection]: () => reloading.promise });
+      });
+      // ルータの遷移と同じく、transition の中で画面を進める
+      await act(async () => {
+        startTransition(() => result.current.setLeft(true));
+      });
+
+      expect(result.current.left).toBe(true);
+      expect(result.current.busy).toBe(true);
+
+      await act(async () => {
+        reloading.resolve();
+        await pending;
+      });
+      expect(result.current.busy).toBe(false);
+    }
+  );
+
+  it('返した promise の中で await の後に出した状態は、busy が戻るより後には描かれない', async () => {
+    const renders: { busy: boolean; shown: boolean }[] = [];
+    const { result } = renderHook(() => {
+      const [shown, setShown] = useState(false);
+      const writer = useWrite();
+      renders.push({ busy: writer.busy, shown });
+      return { setShown, ...writer };
+    });
+    const lookup = deferred();
+
+    let pending: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      pending = result.current.write(rejectWith(404), {
+        failure,
+        onFailure: async () => {
+          await lookup.promise;
+          result.current.setShown(true);
+        },
+      });
+    });
+    await act(async () => {
+      lookup.resolve();
+      await pending;
+    });
+
+    expect(renders.at(-1)).toEqual({ busy: false, shown: true });
+    // 状態が出る前に busy が戻ると、失敗の表示が無いまま押せる描画ができる
+    expect(renders.slice(1)).not.toContainEqual({ busy: false, shown: false });
+  });
+
+  it('返した promise の中で await の後に始めた遷移も、反映されるまで busy を残す', async () => {
+    const { result } = renderHook(() => useWrite());
+    const reloading = deferred();
+    const navigating = deferred();
+
+    let pending: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      pending = result.current.write(async () => null, {
+        failure,
+        onSuccess: async () => {
+          await reloading.promise;
+          // router.push と同じく、自分の transition の中で画面を進める
+          startTransition(async () => {
+            await navigating.promise;
+          });
+        },
+      });
+    });
+    await act(async () => {
+      reloading.resolve();
+      await pending;
+    });
+    expect(result.current.busy).toBe(true);
+
+    await act(async () => {
+      navigating.resolve();
+    });
+    expect(result.current.busy).toBe(false);
+  });
+
+  it('onSuccess が返した promise の reject は呼び出し元へ返して busy を戻す', async () => {
+    const { result } = renderHook(() => useWrite());
+    const broken = new Error('取り直しに失敗');
+
+    let thrown;
+    await act(async () => {
+      thrown = await result.current
+        .write(async () => null, { failure, onSuccess: () => Promise.reject(broken) })
+        .catch(error => error);
+    });
+
+    expect(thrown).toBe(broken);
+    expect(notify.error).not.toHaveBeenCalled();
+    expect(result.current.busy).toBe(false);
   });
 
   it('onSuccess の例外は失敗として案内せず、呼び出し元へ返して busy を戻す', async () => {
