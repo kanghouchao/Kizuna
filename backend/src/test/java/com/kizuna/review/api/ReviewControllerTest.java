@@ -417,7 +417,7 @@ class ReviewControllerTest {
                   case ReviewCommand.Revoke c -> c.version();
                   case ReviewCommand.Publish c -> c.version();
                   case ReviewCommand.Correct c -> c.version();
-                  case ReviewCommand.Receive c -> -1L;
+                  case ReviewCommand.Receive _ -> -1L;
                 })
         .containsOnly(5L);
   }
