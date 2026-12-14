@@ -29,9 +29,13 @@ jest.mock('@/shared/lib/session', () => ({
   clearSession: () => mockClearSession(),
 }));
 
+const mockLoggedOut = jest.fn();
+
 function Consumer({ reason }: { reason?: string } = {}) {
   const { logout } = useAuth();
-  return (<button onClick={() => logout(reason)}>out</button>) as React.ReactElement;
+  return (
+    <button onClick={() => void logout(reason).then(mockLoggedOut)}>out</button>
+  ) as React.ReactElement;
 }
 
 describe('AuthProvider', () => {
@@ -65,6 +69,7 @@ describe('AuthProvider', () => {
     expect(mockClearSession).toHaveBeenCalled();
     expect(mockBroadcastLogout).toHaveBeenCalledWith(7);
     expect(mockPush).toHaveBeenCalledWith('/auth/login');
+    await waitFor(() => expect(mockLoggedOut).toHaveBeenCalledWith(true));
   });
 
   it('端点を待つ間に別の要求の 401 がトークンを消しても、呼ぶ前の利用者 ID で他のタブへ知らせる', async () => {
@@ -99,6 +104,7 @@ describe('AuthProvider', () => {
     expect(mockClearSession).not.toHaveBeenCalled();
     expect(mockBroadcastLogout).not.toHaveBeenCalled();
     expect(mockPush).not.toHaveBeenCalled();
+    await waitFor(() => expect(mockLoggedOut).toHaveBeenCalledWith(false));
     consoleError.mockRestore();
   });
 
