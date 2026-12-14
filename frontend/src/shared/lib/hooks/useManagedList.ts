@@ -22,27 +22,38 @@ export function useManagedList<T>(fetcher: () => Promise<T[]>) {
   const [isLoading, setIsLoading] = useState(true);
   const [failed, setFailed] = useState(false);
 
-  // 読めた一覧を返す。失敗や後の取り直しに追い越されたときは null
-  const refetch = useCallback(async (): Promise<T[] | null> => {
+  // 最後に始めた取得。追い越された呼び出しは、これの結果を自分の結果として返す
+  const latestRef = useRef<{ id: number; result: Promise<T[] | null> } | null>(null);
+
+  // 読めた一覧を返す。null は読めなかった（失敗・アンマウント）ときだけ
+  const refetch = useCallback((): Promise<T[] | null> => {
     const requestId = ++requestIdRef.current;
-    setIsLoading(true);
-    // 再取得中は失敗表示を畳む。残したままだと、押した再試行が効いているのか分からない。
-    setFailed(false);
-    try {
-      const result = await fetcherRef.current();
-      if (requestId !== requestIdRef.current) return null;
-      setItems(result);
-      return result;
-    } catch {
-      // 古い項目は残さない — 読めなかった領域に前回の内容が居座ると、それが最新に見える
-      if (requestId === requestIdRef.current) {
+    const overtaken = () => {
+      const latest = latestRef.current;
+      return latest !== null && latest.id > requestId ? latest.result : null;
+    };
+    const run = async (): Promise<T[] | null> => {
+      setIsLoading(true);
+      // 再取得中は失敗表示を畳む。残したままだと、押した再試行が効いているのか分からない。
+      setFailed(false);
+      try {
+        const result = await fetcherRef.current();
+        if (requestId !== requestIdRef.current) return overtaken();
+        setItems(result);
+        return result;
+      } catch {
+        if (requestId !== requestIdRef.current) return overtaken();
+        // 古い項目は残さない — 読めなかった領域に前回の内容が居座ると、それが最新に見える
         setItems([]);
         setFailed(true);
+        return null;
+      } finally {
+        if (requestId === requestIdRef.current) setIsLoading(false);
       }
-      return null;
-    } finally {
-      if (requestId === requestIdRef.current) setIsLoading(false);
-    }
+    };
+    const result = run();
+    latestRef.current = { id: requestId, result };
+    return result;
   }, []);
 
   useEffect(() => {

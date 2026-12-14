@@ -60,8 +60,6 @@ export function CastFieldEditModal({
       display_order: definition.display_order,
     });
   }, [open, definition, reset]);
-
-  // 送信中は閉じさせない。閉じた後に競合が返ると、案内の無いまま頁の書き込みが止まる
   const close = () => {
     if (busy) return;
     held.leave();
@@ -74,7 +72,7 @@ export function CastFieldEditModal({
       label: values.label,
       display_order: values.display_order,
     };
-    return writer.write(
+    return held.write(
       () => castFieldDefinitionApi.update(definition.id, request, definition.version),
       {
         success: 'フィールドを更新しました',
@@ -92,7 +90,6 @@ export function CastFieldEditModal({
           void writer.reload();
           onClose();
         },
-        onFailure: (error, kind) => held.reflectFailure(error, kind),
       }
     );
   };

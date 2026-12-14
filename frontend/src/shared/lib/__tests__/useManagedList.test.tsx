@@ -112,4 +112,40 @@ describe('useManagedList', () => {
     expect(result.current.failed).toBe(false);
     expect(result.current.items).toEqual(['a']);
   });
+  it('後の取り直しに追い越された refetch は、追い越した取り直しで読めた一覧を返す', async () => {
+    const resolvers: Array<(value: string[]) => void> = [];
+    const fetcher = jest.fn(() => new Promise<string[]>(resolve => resolvers.push(resolve)));
+    const { result } = renderHook(() => useManagedList(fetcher));
+    await act(async () => resolvers[0](['mount']));
+
+    let first: Promise<string[] | null> = Promise.resolve(null);
+    let second: Promise<string[] | null> = Promise.resolve(null);
+    act(() => {
+      first = result.current.refetch();
+      second = result.current.refetch();
+    });
+    await act(async () => {
+      resolvers[1](['old']);
+      resolvers[2](['new']);
+    });
+
+    await expect(first).resolves.toEqual(['new']);
+    await expect(second).resolves.toEqual(['new']);
+  });
+
+  it('アンマウントで無効化された refetch は null を返す', async () => {
+    const resolvers: Array<(value: string[]) => void> = [];
+    const fetcher = jest.fn(() => new Promise<string[]>(resolve => resolvers.push(resolve)));
+    const { result, unmount } = renderHook(() => useManagedList(fetcher));
+    await act(async () => resolvers[0](['mount']));
+    let pending: Promise<string[] | null> = Promise.resolve([]);
+    act(() => {
+      pending = result.current.refetch();
+    });
+
+    unmount();
+    resolvers[1](['late']);
+
+    await expect(pending).resolves.toBeNull();
+  });
 });

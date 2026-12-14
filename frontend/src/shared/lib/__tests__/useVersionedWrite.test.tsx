@@ -12,8 +12,11 @@ const messages = { success: '保存しました', failure: '保存に失敗し�
 const rejectWith = (status: number, error?: string) => () =>
   Promise.reject({ response: { status, data: error ? { error } : {} } });
 
+/** 取り直しの結果。404 の反映へ三つ目の引数で渡る */
+const RELOADED = ['取り直した一覧'];
+
 const setup = () => {
-  const reloadTarget = jest.fn(async () => {});
+  const reloadTarget = jest.fn(async () => RELOADED);
   const rendered = renderHook(() => useVersionedWrite(reloadTarget));
   return { ...rendered, reloadTarget };
 };
@@ -151,7 +154,7 @@ describe('useVersionedWrite', () => {
     [428, 'failed', false],
     [400, 'failed', false],
   ])(
-    'failure に関数を渡すと %i のエラーと種類 %s を受け取り、案内は出さない',
+    'failure に関数を渡すと %i のエラーと種類 %s を受け取り、案内は出さない（404 の反映は取り直した結果も受け取る）',
     async (status, kind, conflict) => {
       const { result, reloadTarget } = setup();
       const failure = jest.fn();
@@ -165,7 +168,7 @@ describe('useVersionedWrite', () => {
 
       expect(outcome).toBe(kind);
       expect(failure).toHaveBeenCalledWith(error, kind);
-      expect(onFailure).toHaveBeenCalledWith(error, kind);
+      expect(onFailure).toHaveBeenCalledWith(error, kind, status === 404 ? RELOADED : undefined);
       expect(notify.error).not.toHaveBeenCalled();
       expect(notify.success).not.toHaveBeenCalled();
       expect(result.current.conflict).toBe(conflict);
@@ -386,7 +389,7 @@ describe('useVersionedWrite', () => {
     expect(result.current.conflict).toBe(false);
     expect(reloadTarget).not.toHaveBeenCalled();
     expect(notify.error).not.toHaveBeenCalled();
-    expect(onFailure).toHaveBeenCalledWith(error, 'failed');
+    expect(onFailure).toHaveBeenCalledWith(error, 'failed', undefined);
     expect(form.errors.name?.message).toBe('同じ名前が既に登録されています');
 
     const send = jest.fn(async () => null);

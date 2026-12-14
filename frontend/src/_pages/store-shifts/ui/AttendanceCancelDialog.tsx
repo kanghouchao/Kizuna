@@ -66,7 +66,7 @@ export function AttendanceCancelDialog({
 
   const submit = async (values: CancelFormValues) => {
     if (attendance === null) return;
-    return writer.write(
+    return held.write(
       () => attendanceApi.cancel(attendance.id, values.reason, attendance.version),
       {
         success: '当日実績を取り消しました',
@@ -84,11 +84,9 @@ export function AttendanceCancelDialog({
           onCancelled();
           onClose();
         },
-        onFailure: (error, kind) => held.reflectFailure(error, kind),
       }
     );
   };
-  // 送信中は閉じさせない。閉じた後に競合が返ると、案内の無いまま頁の書き込みが止まる
   const close = () => {
     if (busy) return;
     held.leave();

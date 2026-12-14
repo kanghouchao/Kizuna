@@ -292,4 +292,59 @@ describe('useResource', () => {
 
     expect(result.current.data).toBe('updated');
   });
+  it('後の取り直しに追い越された reload は、追い越した取り直しで読めた値を返す', async () => {
+    const resolvers: Array<(value: string) => void> = [];
+    const fetcher = jest.fn(() => new Promise<string>(resolve => resolvers.push(resolve)));
+    const { result } = renderHook(() => useResource(fetcher));
+    await act(async () => resolvers[0]('mount'));
+
+    let first: Promise<string | null> = Promise.resolve(null);
+    let second: Promise<string | null> = Promise.resolve(null);
+    act(() => {
+      first = result.current.reload();
+      second = result.current.reload();
+    });
+    await act(async () => {
+      resolvers[1]('old');
+      resolvers[2]('new');
+    });
+
+    await expect(first).resolves.toBe('new');
+    await expect(second).resolves.toBe('new');
+  });
+
+  it('取りに行かなくなって無効化された reload は null を返す', async () => {
+    const resolvers: Array<(value: string) => void> = [];
+    const fetcher = jest.fn(() => new Promise<string>(resolve => resolvers.push(resolve)));
+    const { result, rerender } = renderHook(
+      ({ enabled }) => useResource(enabled ? fetcher : null, [enabled]),
+      { initialProps: { enabled: true } }
+    );
+    await act(async () => resolvers[0]('mount'));
+    let pending: Promise<string | null> = Promise.resolve('x');
+    act(() => {
+      pending = result.current.reload();
+    });
+
+    rerender({ enabled: false });
+    await act(async () => resolvers[1]('late'));
+
+    await expect(pending).resolves.toBeNull();
+  });
+
+  it('アンマウントで無効化された reload は null を返す', async () => {
+    const resolvers: Array<(value: string) => void> = [];
+    const fetcher = jest.fn(() => new Promise<string>(resolve => resolvers.push(resolve)));
+    const { result, unmount } = renderHook(() => useResource(fetcher));
+    await act(async () => resolvers[0]('mount'));
+    let pending: Promise<string | null> = Promise.resolve('x');
+    act(() => {
+      pending = result.current.reload();
+    });
+
+    unmount();
+    resolvers[1]('late');
+
+    await expect(pending).resolves.toBeNull();
+  });
 });
