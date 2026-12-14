@@ -29,7 +29,6 @@ interface OrderWriteOptions<R> {
 /**
  * 受注の書き込み。版の食い違い（412）は操作者の読み込みを待ち（onStale）、業務の競合（409）は入力を残したまま
  * 取り直す（onReload）。412 の案内は onStale が持つので、failure / onFailure へは渡さない。
- * 振り分けは書き込みが戻った後に行う。反映の中は transition で、取り直しの読み込み表示が描かれない。
  */
 export async function writeOrder<R>(
   writer: OrderWriter,

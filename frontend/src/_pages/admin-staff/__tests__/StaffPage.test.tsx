@@ -611,7 +611,12 @@ describe('パスワード再設定', () => {
     });
 
     expect(screen.getByDisplayValue('test-temporary-password')).toBeInTheDocument();
-    buttons.forEach(button => expect(button).toBeEnabled());
+    // 再設定で行の版が進むので、一覧の取り直しが終わってから戻る
+    await waitFor(() =>
+      screen
+        .getAllByRole('button', { name: 'パスワード再設定', hidden: true })
+        .forEach(button => expect(button).toBeEnabled())
+    );
   });
 
   // 仮パスワードは一度きりの表示。他の書き込みの応答待ちに引きずられて遅れてはならない

@@ -33,10 +33,12 @@ export function announceFailure(failure: string | ((error: unknown) => unknown),
   else notify.error(getApiErrorMessage(error, failure));
 }
 
+const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+  typeof (value as PromiseLike<unknown> | null)?.then === 'function';
+
 /**
  * 書き込みのライフサイクル。busy は応答で戻さず、反映（onSuccess / onFailure）が始めた遷移の反映、
  * または返した promise の完了まで残す。応答の時点で戻すと、画面が外れるまでの間に同じ要求をもう一度送れる。
- * 反映の中で同期に出した更新は transition になり、反映が返した promise の完了まで描かれない。
  * 案内は画面が外れた後も出すが、反映は呼ばない。離れた利用者を遷移で連れ戻さない。
  */
 export function useWrite() {
@@ -52,25 +54,28 @@ export function useWrite() {
     };
   }, []);
 
-  // 渡した関数が reject すると React が描画中に投げ直し、画面がエラー境界に替わる。必ず中で受ける
-  const inTransition = <T>(work: () => T | Promise<T>) =>
-    new Promise<T>((resolve, reject) => {
-      startTransition(async () => {
-        try {
-          resolve(await work());
-        } catch (error) {
-          reject(error);
-        }
-      });
-    });
-
-  // busy を戻す更新を反映と同じ transition に入れ、反映が描かれるのと同じ描画で戻す
+  /**
+   * 反映は同期の transition の中で呼び、返した promise は transition の外で待つ。React は進行中の非同期
+   * transition が終わるまで他の transition を描かないので、中で待つとルータの遷移が完了まで止まる。
+   * busy を戻す更新はどちらも transition に入れ、反映が始めた遷移と同じ描画で戻す。
+   */
   const settle = async (reflection: (() => unknown) | undefined) => {
     if (!mounted.current) return;
-    await inTransition(() => {
-      setBusy(false);
-      return reflection?.();
+    let returned: unknown;
+    let thrown: { error: unknown } | undefined;
+    startTransition(() => {
+      // transition の中から投げると React が大域のエラーとして報告する。外へ運んで投げ直す
+      try {
+        returned = reflection?.();
+      } catch (error) {
+        thrown = { error };
+      }
+      if (!thrown && !isThenable(returned)) setBusy(false);
     });
+    if (thrown) throw thrown.error;
+    if (!isThenable(returned)) return;
+    await returned;
+    startTransition(() => setBusy(false));
   };
 
   const run = async <R>(
@@ -96,8 +101,6 @@ export function useWrite() {
 
   /**
    * 送信中の呼び出しは送らずに refused を返す。反映側の例外は返す promise の reject で伝える。
-   * 応答を待つ間は transition に入れない。React は進行中の非同期 transition が終わるまで他の transition を
-   * 描かないので、入れるとルータの遷移が応答まで止まる。
    */
   const write = <R>(
     send: () => Promise<R>,
@@ -108,7 +111,7 @@ export function useWrite() {
     setBusy(true);
     return run(send, options)
       .catch(error => {
-        // 案内が投げると反映の transition まで届かない。送信中のまま残さない
+        // 案内や反映が投げると busy を戻す更新まで届かない。送信中のまま残さない
         setBusy(false);
         throw error;
       })

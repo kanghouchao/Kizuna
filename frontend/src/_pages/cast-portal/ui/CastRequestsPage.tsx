@@ -120,7 +120,7 @@ export function CastRequestsPage() {
         reset(defaultValues());
         setSheetOpen(false);
         // 提出した希望は先頭ページの最上段に載るので、先頭ページへ戻して見せる。
-        // 取り直しは待たない。待つと、シートを閉じる更新が取り直しの完了まで描かれない
+        // シートは閉じるので、取り直しの完了まで止めておく入口が無い。待たない
         void changeHistoryPage(0);
       },
     });

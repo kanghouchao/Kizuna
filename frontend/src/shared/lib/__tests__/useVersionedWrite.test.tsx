@@ -1,4 +1,4 @@
-import { startTransition } from 'react';
+import { startTransition, useState } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { notify } from '@/shared/notify';
 import { useResource, useVersionedWrite } from '@/shared/lib';
@@ -208,6 +208,34 @@ describe('useVersionedWrite', () => {
     });
     await waitFor(() => expect(onFailure).toHaveBeenCalled());
     expect(order).toEqual(['reload', 'onFailure']);
+    expect(result.current.busy).toBe(true);
+
+    await act(async () => {
+      finish();
+      await pending;
+    });
+    expect(result.current.busy).toBe(false);
+  });
+
+  it('404 の取り直しを待つ間も、画面遷移の transition は描かれる', async () => {
+    let finish: () => void = () => {};
+    const reloadTarget = jest.fn(() => new Promise<void>(resolve => (finish = resolve)));
+    const { result } = renderHook(() => {
+      const [left, setLeft] = useState(false);
+      return { left, setLeft, ...useVersionedWrite(reloadTarget) };
+    });
+
+    let pending: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      pending = result.current.write(rejectWith(404), messages);
+    });
+    expect(reloadTarget).toHaveBeenCalledTimes(1);
+    // ルータの遷移と同じく、transition の中で画面を進める
+    await act(async () => {
+      startTransition(() => result.current.setLeft(true));
+    });
+
+    expect(result.current.left).toBe(true);
     expect(result.current.busy).toBe(true);
 
     await act(async () => {
