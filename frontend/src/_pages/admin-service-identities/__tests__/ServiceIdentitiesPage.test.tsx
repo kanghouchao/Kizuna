@@ -118,6 +118,8 @@ describe('サービスID管理ページ', () => {
     fireEvent.click(await screen.findByRole('button', { name: '停止する' }));
     await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText('外部連携')).not.toBeInTheDocument());
+    // 競合の標識が畳まれるまで停止は押せない
+    await waitFor(() => expect(screen.getByRole('button', { name: '停止' })).toBeEnabled());
 
     fireEvent.click(screen.getByRole('button', { name: '停止' }));
     fireEvent.click(await screen.findByRole('button', { name: '停止する' }));

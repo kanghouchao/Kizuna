@@ -448,6 +448,8 @@ describe('停止・再開', () => {
     fireEvent.click(await screen.findByRole('button', { name: '停止する' }));
     await waitFor(() => expect(mockedStaffApi.list).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText('鈴木花子')).not.toBeInTheDocument());
+    // 競合の標識が畳まれるまで停止は押せない
+    await waitFor(() => expect(screen.getByRole('button', { name: '停止' })).toBeEnabled());
 
     fireEvent.click(screen.getByRole('button', { name: '停止' }));
     fireEvent.click(await screen.findByRole('button', { name: '停止する' }));
