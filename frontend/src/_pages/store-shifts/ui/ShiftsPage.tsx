@@ -392,6 +392,7 @@ export default function ShiftsPage() {
         open={cancellingOpen}
         onClose={() => setCancellingOpen(false)}
         attendance={cancelling}
+        casts={casts}
         writer={attendanceWriter}
         onCancelled={() => void attendanceWriter.reload()}
       />

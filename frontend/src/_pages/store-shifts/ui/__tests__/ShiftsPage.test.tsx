@@ -951,8 +951,13 @@ describe('当日実績の記録・訂正・取消', () => {
     fireEvent.change(within(dialog).getByLabelText('取消の理由'), {
       target: { value: '二重記録' },
     });
+    // 取り消す行を名乗る
+    expect(within(dialog).getByText('さくら')).toBeInTheDocument();
+    expect(within(dialog).getByText('18:05–23:10')).toBeInTheDocument();
     const callsBefore = mockedAttendanceList.mock.calls.length;
-    mockedAttendanceList.mockResolvedValue([{ ...attendance, version: 1 }]);
+    mockedAttendanceList.mockResolvedValue([
+      { ...attendance, actual_end_at: `${TODAY}T23:45:00`, version: 1 },
+    ]);
     fireEvent.click(within(dialog).getByRole('button', { name: '取り消す' }));
 
     const load = await within(dialog).findByRole('button', { name: LOAD_LATEST_LABEL });
@@ -969,6 +974,8 @@ describe('当日実績の記録・訂正・取消', () => {
     );
     // 読み込みは入力を破棄すると名乗っているので、理由も空に戻る
     await waitFor(() => expect(within(dialog).getByLabelText('取消の理由')).toHaveValue(''));
+    // 送る版と同じ行の内容を名乗り直す
+    expect(within(dialog).getByText('18:05–23:45')).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('取消の理由'), {
       target: { value: '二重記録' },
     });
@@ -976,6 +983,51 @@ describe('当日実績の記録・訂正・取消', () => {
     await waitFor(() => expect(submit).toBeEnabled());
     fireEvent.click(submit);
     await waitFor(() => expect(mockedCancel).toHaveBeenLastCalledWith('a1', '二重記録', 1));
+  });
+
+  it('閉じた後に届いた読み込みの結果を、次に開いた別の実績の取消へ持ち込まないこと', async () => {
+    const walkIn = {
+      id: 'a2',
+      cast_id: 'c2',
+      business_date: TODAY,
+      actual_start_at: `${TODAY}T19:00:00`,
+      version: 7,
+    };
+    mockedShiftList.mockResolvedValue([shift]);
+    mockedAttendanceList.mockResolvedValue([attendance, walkIn]);
+    mockedCancel.mockRejectedValueOnce(STALE_ATTENDANCE).mockResolvedValue(undefined);
+    await openBoard();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'さくらの実績を取消' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('取消の理由'), {
+      target: { value: '二重記録' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: '取り消す' }));
+    const load = await within(dialog).findByRole('button', { name: LOAD_LATEST_LABEL });
+
+    // 実績は先に届き、欠勤だけが閉じた後に届く
+    const absences: Array<(rows: unknown[]) => void> = [];
+    mockedAbsenceList.mockImplementation(() => new Promise(resolve => absences.push(resolve)));
+    mockedAttendanceList.mockResolvedValue([{ ...attendance, version: 1 }, walkIn]);
+    fireEvent.click(load);
+    await waitFor(() => expect(absences).toHaveLength(1));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'キャンセル' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    // 閉じると競合を畳むための取り直しがもう一つ走る
+    await waitFor(() => expect(absences).toHaveLength(2));
+    mockedAbsenceList.mockResolvedValue([]);
+    await act(async () => absences.forEach(resolve => resolve([])));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'あおいの実績を取消' }));
+    const next = await screen.findByRole('dialog');
+    fireEvent.change(within(next).getByLabelText('取消の理由'), { target: { value: '誤記録' } });
+    const submit = within(next).getByRole('button', { name: '取り消す' });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(() => expect(mockedCancel).toHaveBeenCalledTimes(2));
+    expect(mockedCancel).toHaveBeenLastCalledWith('a2', '誤記録', 7);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
   it('訂正の 412 は入力を残して止め、読み込みで他人の実終了と新しい版に置き換えて送ること', async () => {

@@ -2,10 +2,12 @@
 
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
+import { CastResponse } from '@/entities/cast';
 import { AttendanceResponse, attendanceApi } from '@/entities/shift';
-import { getApiErrorMessage } from '@/shared/lib';
+import { getApiErrorMessage, type RowWriter, useHeldRow } from '@/shared/lib';
 import { notify } from '@/shared/notify';
-import { RowWriter, useHeldRow } from '../model/useHeldRow';
+import { attendanceSpanLabel } from '../lib/attendance';
+import { castName } from '../lib/labels';
 import { ShiftDialogShell } from './ShiftDialogShell';
 import {
   Button,
@@ -15,6 +17,8 @@ import {
   FormItem,
   FormLabel,
   FormMessage,
+  KeyValueList,
+  KeyValueRow,
   Textarea,
   VersionConflictNotice,
 } from '@/shared/ui';
@@ -24,6 +28,8 @@ interface AttendanceCancelDialogProps {
   onClose: () => void;
   /** 取消の対象（開いた時点の写し）。送る版もこの行から取る */
   attendance: AttendanceResponse | null;
+  /** 名前解決用の名簿。 */
+  casts: CastResponse[];
   /** 実績の版を送る書き込み。訂正と共有し、競合を一つで受け持つ */
   writer: RowWriter<AttendanceResponse>;
   /** 取消の成功後に呼ばれる（実績・欠勤の再取得用）。 */
@@ -42,6 +48,7 @@ export function AttendanceCancelDialog({
   open,
   onClose,
   attendance: opened,
+  casts,
   writer,
   onCancelled,
 }: AttendanceCancelDialogProps) {
@@ -109,6 +116,14 @@ export function AttendanceCancelDialog({
         <p className="text-sm text-muted-foreground">
           記録そのものは残り、集計と欠勤の導出から外れます。取り消したあとは記録し直せます。
         </p>
+        {/* 取り消す行は送る版と同じ行から名乗る。最新を読み込んだら、ここも読み込んだ行に替わる */}
+        {attendance !== null && (
+          <KeyValueList>
+            <KeyValueRow label="キャスト">{castName(casts, attendance.cast_id)}</KeyValueRow>
+            <KeyValueRow label="営業日">{attendance.business_date}</KeyValueRow>
+            <KeyValueRow label="時間帯">{attendanceSpanLabel(attendance)}</KeyValueRow>
+          </KeyValueList>
+        )}
         <FormField
           control={control}
           name="reason"
