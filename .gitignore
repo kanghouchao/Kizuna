@@ -11,6 +11,9 @@ Thumbs.db
 # Claude Code の個人ローカル設定と worktree（.claude/ は入庫しない）
 .claude/
 
+# Codex の個人ローカル設定（.codex/ は入庫しない）
+.codex/
+
 # エージェントスキルの個人ローカル設定と、それを新しい worktree へ写す一覧
 /docs/agents/
 /.worktreeinclude
