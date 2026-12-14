@@ -119,6 +119,23 @@ describe('MemberWithdrawalPage', () => {
     expect(screen.getByRole('button', { name: '手続き中...' })).toBeDisabled();
   });
 
+  it('応答の前に画面を離れても、退会が成立したらログアウトする', async () => {
+    let respond: () => void = () => {};
+    mockedWithdraw.mockReturnValue(new Promise<void>(resolve => (respond = resolve)));
+    mockLogout.mockResolvedValue(undefined);
+    const { unmount } = render(<MemberWithdrawalPage />);
+    typeReason('引っ越しのため');
+    acknowledge();
+    await waitFor(() => expect(submitButton()).toBeEnabled());
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(mockedWithdraw).toHaveBeenCalledTimes(1));
+
+    unmount();
+    await act(async () => respond());
+
+    await waitFor(() => expect(mockLogout).toHaveBeenCalledWith('member-withdrawn'));
+  });
+
   it.each([412, 409])(
     '%i では入力を残して退会を止め、案内から読み込むと新しい版で送り直せる',
     async status => {

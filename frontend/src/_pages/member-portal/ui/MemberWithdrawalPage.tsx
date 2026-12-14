@@ -61,19 +61,25 @@ export function MemberWithdrawalPage() {
   const submit = (values: WithdrawalFormValues) => {
     if (!home.data) return;
     const version = home.data.version;
-    return writer.write(() => memberApi.withdraw({ reason: values.reason }, version), {
-      failure: (error, kind) => {
-        if (kind === 'conflict') {
-          notify.warning(getApiErrorMessage(error, '会員情報が更新されたため退会できませんでした'));
-        } else {
-          notify.error(getApiErrorMessage(error, '退会の手続きに失敗しました'));
-        }
+    return writer.write(
+      async () => {
+        await memberApi.withdraw({ reason: values.reason }, version);
+        // ログアウトは送信に含める。反映は画面を離れた後には呼ばれず、退会だけ成立してセッションが残る
+        await logout('member-withdrawn');
       },
-      onSuccess: () => {
-        setWithdrawn(true);
-        return logout('member-withdrawn');
-      },
-    });
+      {
+        failure: (error, kind) => {
+          if (kind === 'conflict') {
+            notify.warning(
+              getApiErrorMessage(error, '会員情報が更新されたため退会できませんでした')
+            );
+          } else {
+            notify.error(getApiErrorMessage(error, '退会の手続きに失敗しました'));
+          }
+        },
+        onSuccess: () => setWithdrawn(true),
+      }
+    );
   };
 
   return (

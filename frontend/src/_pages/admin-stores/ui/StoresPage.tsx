@@ -40,7 +40,7 @@ export default function StoresPage() {
 
   // 一覧の行の版で消す。版が古ければ 412 で一覧を取り直し、取り直した版で消し直せる
   const deletion = useDeleteAction<Store>({
-    // 店舗一覧は画面をまたいで共有される。反映は画面を離れると呼ばれないので、応答の直後に取り直す
+    // 共有の店舗一覧は、削除が失敗しても古いことがある（404 は既に消えた店舗）。成否を問わず要求の中で取り直す
     remove: async store => {
       try {
         await adminStoreApi.delete(store.id, store.version);
