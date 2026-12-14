@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/entities/user';
 import { useWrite } from '@/shared/lib';
@@ -9,6 +10,7 @@ import { Button, ListRow, ListRows } from '@/shared/ui';
 export function MemberAccountPage() {
   const { logout } = useAuth();
   const { busy, write } = useWrite();
+  const [leaving, setLeaving] = useState(false);
 
   return (
     <div className="space-y-6">
@@ -19,8 +21,8 @@ export function MemberAccountPage() {
       <Button
         type="button"
         variant="outline"
-        disabled={busy}
-        onClick={() => void write(() => logout(), { failure: () => {} })}
+        disabled={busy || leaving}
+        onClick={() => void write(() => logout(), { failure: () => {}, onSuccess: setLeaving })}
         className="h-12 w-full text-lg"
       >
         ログアウト

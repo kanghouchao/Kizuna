@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import { authApi, useAuth } from '@/entities/user';
 import { useResource, useWrite } from '@/shared/lib';
 import { Button, ListRow, ListRows, RegionError, Skeleton } from '@/shared/ui';
@@ -9,6 +10,7 @@ import { PANEL } from './RemunerationDetail';
 export function CastAccountPage() {
   const { logout } = useAuth();
   const { busy, write } = useWrite();
+  const [leaving, setLeaving] = useState(false);
   const { data: me, isLoading, failure, reload } = useResource(() => authApi.me());
 
   return (
@@ -35,8 +37,8 @@ export function CastAccountPage() {
       <Button
         type="button"
         variant="outline"
-        disabled={busy}
-        onClick={() => void write(() => logout(), { failure: () => {} })}
+        disabled={busy || leaving}
+        onClick={() => void write(() => logout(), { failure: () => {}, onSuccess: setLeaving })}
         className="min-h-11 w-full text-base"
       >
         ログアウト

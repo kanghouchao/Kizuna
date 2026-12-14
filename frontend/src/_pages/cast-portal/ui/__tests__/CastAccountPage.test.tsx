@@ -46,10 +46,12 @@ describe('CastAccountPage', () => {
     await screen.findByText('田中一郎');
   });
 
-  it('ログアウトは、終わるまで続けて押しても 1 回だけ送る', async () => {
+  it('ログアウトは、終わるまで続けて押しても 1 回だけ送り、失敗したらもう一度押せる', async () => {
     mockedMe.mockResolvedValue({ display_name: '田中一郎' });
     let finish: () => void = () => {};
-    mockLogout.mockReturnValueOnce(new Promise<void>(resolve => (finish = resolve)));
+    mockLogout.mockReturnValueOnce(
+      new Promise<boolean>(resolve => (finish = () => resolve(false)))
+    );
 
     render(<CastAccountPage />);
     await screen.findByText('田中一郎');
@@ -64,6 +66,23 @@ describe('CastAccountPage', () => {
 
     await act(async () => finish());
     await waitFor(() => expect(button).toBeEnabled());
+  });
+
+  it('ログアウトが成立したら、ログイン画面が描かれるまで押せないままにする', async () => {
+    mockedMe.mockResolvedValue({ display_name: '田中一郎' });
+    mockLogout.mockResolvedValueOnce(true);
+
+    render(<CastAccountPage />);
+    await screen.findByText('田中一郎');
+    const button = screen.getByRole('button', { name: 'ログアウト' });
+    fireEvent.click(button);
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(mockLogout).toHaveBeenCalledTimes(1);
   });
 
   it('表示名が取れなければ読み込み表示に固着せず、失敗を名乗って再試行できる', async () => {

@@ -66,9 +66,11 @@ describe('Header 操作', () => {
     expect(mockedLogout).toHaveBeenCalledTimes(1);
   });
 
-  it('ログアウトが終わるまで、メニューを開き直しても押せない', async () => {
+  it('ログアウトが終わるまで、メニューを開き直しても押せず、失敗したらもう一度押せる', async () => {
     let finish: () => void = () => {};
-    mockedLogout.mockReturnValueOnce(new Promise<void>(resolve => (finish = resolve)));
+    mockedLogout.mockReturnValueOnce(
+      new Promise<boolean>(resolve => (finish = () => resolve(false)))
+    );
     render(<Header />);
     openAccountMenu();
     fireEvent.click(await screen.findByRole('menuitem', { name: 'ログアウト' }));
@@ -89,6 +91,22 @@ describe('Header 操作', () => {
         'true'
       )
     );
+  });
+
+  it('ログアウトが成立したら、ログイン画面が描かれるまでメニューを開き直しても押せない', async () => {
+    mockedLogout.mockResolvedValueOnce(true);
+    render(<Header />);
+    openAccountMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'ログアウト' }));
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+
+    openAccountMenu();
+    const item = await screen.findByRole('menuitem', { name: 'ログアウト' });
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(item);
+    expect(mockedLogout).toHaveBeenCalledTimes(1);
   });
 
   // 切替 UI 自体の配線は ModeToggle.test.tsx が持つ。ここで押さえるのは

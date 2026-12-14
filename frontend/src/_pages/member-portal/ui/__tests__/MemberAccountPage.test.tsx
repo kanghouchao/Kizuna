@@ -7,6 +7,10 @@ jest.mock('@/entities/user', () => ({
 }));
 
 describe('MemberAccountPage', () => {
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
+
   it('設定の一覧から通知の設定と LINE 連携へ入れる', () => {
     render(<MemberAccountPage />);
 
@@ -35,9 +39,11 @@ describe('MemberAccountPage', () => {
     ).toBeTruthy();
   });
 
-  it('ログアウトは、終わるまで続けて押しても 1 回だけ送る', async () => {
+  it('ログアウトは、終わるまで続けて押しても 1 回だけ送り、失敗したらもう一度押せる', async () => {
     let finish: () => void = () => {};
-    mockLogout.mockReturnValueOnce(new Promise<void>(resolve => (finish = resolve)));
+    mockLogout.mockReturnValueOnce(
+      new Promise<boolean>(resolve => (finish = () => resolve(false)))
+    );
     render(<MemberAccountPage />);
 
     const button = screen.getByRole('button', { name: 'ログアウト' });
@@ -51,5 +57,20 @@ describe('MemberAccountPage', () => {
 
     await act(async () => finish());
     await waitFor(() => expect(button).toBeEnabled());
+  });
+
+  it('ログアウトが成立したら、ログイン画面が描かれるまで押せないままにする', async () => {
+    mockLogout.mockResolvedValueOnce(true);
+    render(<MemberAccountPage />);
+
+    const button = screen.getByRole('button', { name: 'ログアウト' });
+    fireEvent.click(button);
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(mockLogout).toHaveBeenCalledTimes(1);
   });
 });
