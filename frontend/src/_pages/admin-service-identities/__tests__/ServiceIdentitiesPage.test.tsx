@@ -190,7 +190,7 @@ describe('サービスID管理ページ', () => {
     await waitFor(() => expect(mockedApi.suspend).toHaveBeenCalledTimes(1));
     expect(mockedApi.suspend).toHaveBeenCalledWith(1, 9);
     expect(mockedApi.resume).toHaveBeenCalledTimes(1);
-    // 成功後の取り直しまで待つ。保留の transition を次の検査へ持ち越さない
+    // 成功後の取り直しまで待つ。残すと、取り直しの応答が次の検査の途中で届く
     await waitFor(() => expect(mockedApi.list).toHaveBeenCalledTimes(3));
     await screen.findByRole('button', { name: '停止' });
   });

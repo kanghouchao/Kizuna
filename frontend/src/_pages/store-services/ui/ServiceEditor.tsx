@@ -110,7 +110,8 @@ export function ServiceEditor({
             message="サービスの取得に失敗しました"
             onRetry={() => void writer.reload()}
           />
-        ) : resource.isLoading || (id && !resource.data) ? (
+        ) : // 書き込みの失敗の後の取り直しではフォームを外さない。外すと、項目が残っていても入力が消える
+        (resource.isLoading && !busy) || (id && !resource.data) ? (
           <p>読み込み中...</p>
         ) : (
           <>

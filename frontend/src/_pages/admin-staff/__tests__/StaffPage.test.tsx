@@ -518,7 +518,7 @@ describe('停止・再開', () => {
     await waitFor(() => expect(mockedStaffApi.suspend).toHaveBeenCalledTimes(1));
     expect(mockedStaffApi.suspend).toHaveBeenCalledWith(1, 9);
     expect(mockedStaffApi.resume).toHaveBeenCalledTimes(1);
-    // 成功後の取り直しまで待つ。保留の transition を次の検査へ持ち越さない
+    // 成功後の取り直しまで待つ。残すと、取り直しの応答が次の検査の途中で届く
     await waitFor(() => expect(mockedStaffApi.list).toHaveBeenCalledTimes(3));
     await screen.findByRole('button', { name: '停止' });
   });
