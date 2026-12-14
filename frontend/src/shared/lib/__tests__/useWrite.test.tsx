@@ -137,6 +137,32 @@ describe('useWrite', () => {
     expect(result.current.busy).toBe(false);
   });
 
+  it('応答を待つ間も、画面遷移の transition は描かれる', async () => {
+    const { result } = renderHook(() => {
+      const [left, setLeft] = useState(false);
+      return { left, setLeft, ...useWrite() };
+    });
+    const response = deferred<null>();
+
+    let pending: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      pending = result.current.write(() => response.promise, { failure });
+    });
+    // ルータの遷移と同じく、transition の中で画面を進める
+    await act(async () => {
+      startTransition(() => result.current.setLeft(true));
+    });
+
+    expect(result.current.left).toBe(true);
+    expect(result.current.busy).toBe(true);
+
+    await act(async () => {
+      response.resolve(null);
+      await pending;
+    });
+    expect(result.current.busy).toBe(false);
+  });
+
   it('onSuccess が返した promise が終わるまで busy を残す', async () => {
     const { result } = renderHook(() => useWrite());
     const reloading = deferred();
@@ -224,6 +250,31 @@ describe('useWrite', () => {
     expect(thrown).toBe(broken);
     expect(notify.success).toHaveBeenCalledWith('保存しました');
     expect(notify.error).not.toHaveBeenCalled();
+    expect(result.current.busy).toBe(false);
+
+    const send = jest.fn(async () => null);
+    await act(async () => {
+      await result.current.write(send, { failure });
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('failure の案内が投げた例外は呼び出し元へ返して busy を戻す', async () => {
+    const { result } = renderHook(() => useWrite());
+    const broken = new Error('案内に失敗');
+
+    let thrown;
+    await act(async () => {
+      thrown = await result.current
+        .write(rejectWith(500), {
+          failure: () => {
+            throw broken;
+          },
+        })
+        .catch(error => error);
+    });
+
+    expect(thrown).toBe(broken);
     expect(result.current.busy).toBe(false);
 
     const send = jest.fn(async () => null);

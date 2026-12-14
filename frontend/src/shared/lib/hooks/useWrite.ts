@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useTransition } from 'react';
+import { startTransition, useEffect, useRef, useState } from 'react';
 import { notify } from '@/shared/notify';
 import {
   applyFieldErrors,
@@ -40,10 +40,10 @@ export function announceFailure(failure: string | ((error: unknown) => unknown),
  * 案内は画面が外れた後も出すが、反映は呼ばない。離れた利用者を遷移で連れ戻さない。
  */
 export function useWrite() {
-  // isPending は次の描画まで変わらず、同じフレームの二度目の呼び出しを止められないため、ref でも持つ
+  // busy は次の描画まで変わらず、同じフレームの二度目の呼び出しを止められないため、ref でも持つ
   const inFlight = useRef(false);
   const mounted = useRef(false);
-  const [busy, startTransition] = useTransition();
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     mounted.current = true;
@@ -64,9 +64,13 @@ export function useWrite() {
       });
     });
 
-  // await の後の更新は transition に入らないので、反映は包み直して呼ぶ
-  const reflect = async (reflection: (() => unknown) | undefined) => {
-    if (reflection && mounted.current) await inTransition(reflection);
+  // busy を戻す更新を反映と同じ transition に入れ、反映が描かれるのと同じ描画で戻す
+  const settle = async (reflection: (() => unknown) | undefined) => {
+    if (!mounted.current) return;
+    await inTransition(() => {
+      setBusy(false);
+      return reflection?.();
+    });
   };
 
   const run = async <R>(
@@ -81,25 +85,36 @@ export function useWrite() {
       // 外れた画面の欄は誰にも見えないので、欄に出さずに案内する
       if (!(form && mounted.current && applyFieldErrors(error, form, sent, fieldErrorPeers)))
         announceFailure(failure, error);
-      await reflect(onFailure && (() => onFailure(error)));
+      await settle(onFailure && (() => onFailure(error)));
       return 'failed';
     }
     // 反映は catch の外で行う。反映側の例外を書き込みの失敗として報告しない（サーバでは確定している）
     if (success) notify.success(success);
-    await reflect(onSuccess && (() => onSuccess(result)));
+    await settle(onSuccess && (() => onSuccess(result)));
     return 'success';
   };
 
-  /** 送信中の呼び出しは送らずに refused を返す。反映側の例外は返す promise の reject で伝える。 */
+  /**
+   * 送信中の呼び出しは送らずに refused を返す。反映側の例外は返す promise の reject で伝える。
+   * 応答を待つ間は transition に入れない。React は進行中の非同期 transition が終わるまで他の transition を
+   * 描かないので、入れるとルータの遷移が応答まで止まる。
+   */
   const write = <R>(
     send: () => Promise<R>,
     options: WriteOptions<R>
   ): Promise<'success' | 'failed' | 'refused'> => {
     if (inFlight.current) return Promise.resolve('refused');
     inFlight.current = true;
-    return inTransition(() => run(send, options)).finally(() => {
-      inFlight.current = false;
-    });
+    setBusy(true);
+    return run(send, options)
+      .catch(error => {
+        // 案内が投げると反映の transition まで届かない。送信中のまま残さない
+        setBusy(false);
+        throw error;
+      })
+      .finally(() => {
+        inFlight.current = false;
+      });
   };
 
   return { busy, write };
