@@ -1,16 +1,14 @@
 'use client';
 
-import { useState } from 'react';
-import { authApi, useAuth } from '@/entities/user';
-import { useResource, useWrite } from '@/shared/lib';
+import { authApi } from '@/entities/user';
+import { useLogout } from '@/features/logout';
+import { useResource } from '@/shared/lib';
 import { Button, ListRow, ListRows, RegionError, Skeleton } from '@/shared/ui';
 import { PANEL } from './RemunerationDetail';
 
 /** アカウントタブ。表示名と、サービス条件・パスワード変更・LINE連携の下位画面への入口、ログアウト。 */
 export function CastAccountPage() {
-  const { logout } = useAuth();
-  const { busy, write } = useWrite();
-  const [leaving, setLeaving] = useState(false);
+  const { pending, logout } = useLogout();
   const { data: me, isLoading, failure, reload } = useResource(() => authApi.me());
 
   return (
@@ -37,8 +35,8 @@ export function CastAccountPage() {
       <Button
         type="button"
         variant="outline"
-        disabled={busy || leaving}
-        onClick={() => void write(() => logout(), { failure: () => {}, onSuccess: setLeaving })}
+        disabled={pending}
+        onClick={logout}
         className="min-h-11 w-full text-base"
       >
         ログアウト
