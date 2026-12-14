@@ -117,6 +117,26 @@ describe('SystemSettingsPage', () => {
     expect(mockUpdateConfig).toHaveBeenLastCalledWith('smtp_port', { config_value: '587' }, 5);
   });
 
+  // 競合の案内は送った設定のもの。別の設定へ移すと、送っていない行に案内が出て入力も消える
+  it('保存の 412 の後は、別の設定の値や編集を押しても入力と案内が元の設定に残る', async () => {
+    mockUpdateConfig.mockRejectedValueOnce({ response: { status: 412, data: {} } });
+    render(<SystemSettingsPage />);
+    fireEvent.click(await screen.findByText('25'));
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '587' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await screen.findByRole('alert');
+
+    fireEvent.click(screen.getByText('(秘匿設定)'));
+    const otherEdit = screen.getByRole('button', { name: '編集' });
+    expect(otherEdit).toBeDisabled();
+    fireEvent.click(otherEdit);
+
+    expect(screen.getByRole('spinbutton')).toHaveValue(587);
+    expect(screen.queryByPlaceholderText('新しい値を入力')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(mockUpdateConfig).toHaveBeenCalledTimes(1);
+  });
+
   it('秘匿設定の編集はマスク入力欄が空欄の状態から始まる', async () => {
     render(<SystemSettingsPage />);
     fireEvent.click(await screen.findByText('(秘匿設定)'));

@@ -77,6 +77,7 @@ public class ServiceSettingsService {
       Long storeId, String id, long version, ServiceSettingsCommand.Update command, long actorId) {
     stores.lockCastFields(storeId);
     var item = lock(storeId, id);
+    item.requireEditable(version);
     var before = item.getTerms();
     var beforeValues = auditValues(item);
     var next =

@@ -19,6 +19,7 @@ interface DeleteActionOptions<T> {
  * 失敗理由はサーバだけが持つ（授与中ロールの 409 等）ため、文言は常に応答から取る。
  * 一覧の行には失われる入力が無いので、競合（useVersionedWrite の conflict）はその場で取り直す。
  * 確認ダイアログの文言は対象に依存するため、描画は呼び出し側の責務（target を読んで組み立てる）。
+ * 同じ行の版を運ぶ他の書き込み（停止に対する再開）は、返す writer を共有して一方の競合で他方も止める。
  */
 export function useDeleteAction<T>({
   remove,
@@ -54,5 +55,6 @@ export function useDeleteAction<T>({
     },
     confirm,
     cancel: () => setOpen(false),
+    writer,
   };
 }

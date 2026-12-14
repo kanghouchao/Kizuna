@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { StaffResponse, staffApi, useStoreContext, hasPermission, useMe } from '@/entities/user';
 import { roleSetLabel } from '@/features/staff-management';
-import { useDeleteAction, useListPage, useVersionedWrite, useWrite } from '@/shared/lib';
+import { useDeleteAction, useListPage, useWrite } from '@/shared/lib';
 import { ListPage } from '@/widgets/list-page';
 import {
   Badge,
@@ -90,8 +90,8 @@ export default function StaffPage() {
   // 失われるため、進行中は全行の入口を塞いで直列化する。再開とは別の書き込みとして持つ —
   // 確認は押した時点で閉じるので、再開の応答待ちを理由に再設定を黙って捨てない。
   const reset = useWrite();
-  // 行には失われる入力が無いので、版の競合はその場で一覧を取り直す
-  const resumption = useVersionedWrite(list.reload);
+  // 停止と再開は同じ行の版を運ぶので書き込みを共有し、一方の送信中・競合中は他方も止める
+  const accountWriter = suspension.writer;
 
   const resetPassword = (member: StaffResponse) => {
     setResetTargetOpen(false);
@@ -114,12 +114,16 @@ export default function StaffPage() {
 
   // 再開は元に戻す操作なので確認を挟まない
   const resume = async (member: StaffResponse) => {
-    const outcome = await resumption.write(() => staffApi.resume(member.id ?? 0, member.version), {
-      success: 'アカウントを再開しました',
-      failure: 'アカウントの再開に失敗しました',
-      onSuccess: () => list.reload(),
-    });
-    if (outcome === 'conflict') await resumption.reload();
+    const outcome = await accountWriter.write(
+      () => staffApi.resume(member.id ?? 0, member.version),
+      {
+        success: 'アカウントを再開しました',
+        failure: 'アカウントの再開に失敗しました',
+        onSuccess: () => list.reload(),
+      }
+    );
+    // 行には失われる入力が無いので、版の競合はその場で一覧を取り直す
+    if (outcome === 'conflict') await accountWriter.reload();
   };
 
   // 引き金に出る文言は候補一覧から引かれるので、選べる値はここ一箇所に持つ。
@@ -266,6 +270,7 @@ export default function StaffPage() {
                               variant="ghost"
                               size="sm"
                               className="text-destructive-strong"
+                              disabled={accountWriter.busy || accountWriter.conflict}
                               onClick={() => suspension.ask(member)}
                             >
                               停止
@@ -275,7 +280,7 @@ export default function StaffPage() {
                               variant="ghost"
                               size="sm"
                               className="text-primary-strong"
-                              disabled={resumption.busy || resumption.conflict}
+                              disabled={accountWriter.busy || accountWriter.conflict}
                               onClick={() => void resume(member)}
                             >
                               再開

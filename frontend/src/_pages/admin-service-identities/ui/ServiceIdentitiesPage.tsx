@@ -9,7 +9,7 @@ import {
   useStoreContext,
 } from '@/entities/user';
 import { roleSetLabel, storeSetLabel } from '@/features/staff-management';
-import { useDeleteAction, useListPage, useVersionedWrite } from '@/shared/lib';
+import { useDeleteAction, useListPage } from '@/shared/lib';
 import { ListPage } from '@/widgets/list-page';
 import {
   Badge,
@@ -51,10 +51,11 @@ export default function ServiceIdentitiesPage() {
     reload: list.reload,
   });
 
+  // 停止と再開は同じ行の版を運ぶので書き込みを共有し、一方の送信中・競合中は他方も止める
+  const identityWriter = suspension.writer;
   // 再開は元に戻す操作なので確認を挟まない。行には失われる入力が無いので、版の競合はその場で取り直す
-  const resumption = useVersionedWrite(list.reload);
   const resume = async (identity: ServiceIdentitySummaryResponse) => {
-    const outcome = await resumption.write(
+    const outcome = await identityWriter.write(
       () => serviceIdentityApi.resume(identity.id ?? 0, identity.version),
       {
         success: 'サービスIDを再開しました',
@@ -62,7 +63,7 @@ export default function ServiceIdentitiesPage() {
         onSuccess: () => list.reload(),
       }
     );
-    if (outcome === 'conflict') await resumption.reload();
+    if (outcome === 'conflict') await identityWriter.reload();
   };
 
   return (
@@ -169,6 +170,7 @@ export default function ServiceIdentitiesPage() {
                       variant="ghost"
                       size="sm"
                       className="text-destructive-strong"
+                      disabled={identityWriter.busy || identityWriter.conflict}
                       onClick={() => suspension.ask(identity)}
                     >
                       停止
@@ -178,7 +180,7 @@ export default function ServiceIdentitiesPage() {
                       variant="ghost"
                       size="sm"
                       className="text-primary-strong"
-                      disabled={resumption.busy || resumption.conflict}
+                      disabled={identityWriter.busy || identityWriter.conflict}
                       onClick={() => void resume(identity)}
                     >
                       再開
