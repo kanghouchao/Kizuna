@@ -40,13 +40,17 @@ export default function StoresPage() {
 
   // 一覧の行の版で消す。版が古ければ 412 で一覧を取り直し、取り直した版で消し直せる
   const deletion = useDeleteAction<Store>({
-    remove: store => adminStoreApi.delete(store.id, store.version),
+    // 店舗一覧は画面をまたいで共有される。反映は画面を離れると呼ばれないので、応答の直後に取り直す
+    remove: async store => {
+      try {
+        await adminStoreApi.delete(store.id, store.version);
+      } finally {
+        void reloadStores();
+      }
+    },
     successMessage: '店舗を削除しました',
     errorMessage: '店舗の削除に失敗しました',
-    reload: async () => {
-      void reloadStores();
-      await list.reload();
-    },
+    reload: list.reload,
   });
 
   return (
