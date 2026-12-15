@@ -321,6 +321,29 @@ describe('予約申請の確定画面', () => {
     );
   });
 
+  it('確定の 409 の後の取り直しを待つ間は、古い版のままの確定を押せない', async () => {
+    mockedConfirm.mockRejectedValueOnce({
+      response: { status: 409, data: { error: '指名のキャストが出勤していません' } },
+    });
+    renderPage(guestApplication());
+    await chooseCourse();
+    let finishReload: (application: OrderApplicationDetail) => void = () => {};
+    mockedDetail.mockReturnValueOnce(
+      new Promise(resolve => {
+        finishReload = resolve;
+      })
+    );
+    fireEvent.click(confirmButton());
+    await confirmPreview();
+
+    await waitFor(() => expect(mockedDetail).toHaveBeenCalledTimes(2));
+    // busy が戻るまで、送信ボタンは「…中」を名乗る。名前が戻るのを待ってから見る
+    await waitFor(() => expect(confirmButton()).toBeDisabled());
+
+    await act(async () => finishReload(guestApplication({ version: 5 })));
+    await waitFor(() => expect(confirmButton()).toBeEnabled());
+  });
+
   it('確定の 412 は入力を残して止め、読み込むと最新の申請と版で組み直す', async () => {
     mockedConfirm
       .mockRejectedValueOnce({
