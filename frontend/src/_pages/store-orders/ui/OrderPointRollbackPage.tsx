@@ -16,7 +16,6 @@ import {
   getApiErrorMessage,
   isConflict,
   isForbidden,
-  isPreconditionFailed,
   storePath,
   useResource,
   useVersionedWrite,
@@ -116,7 +115,7 @@ function RollbackPage({ orderId }: { orderId: string }) {
         failure: (error, kind) => {
           if (kind === 'forbidden') return;
           // 412 の後は画面が自分で取り直す。読み直しを促すサーバの文言は、済んだ操作を求めることになる
-          if (isPreconditionFailed(error))
+          if (kind === 'conflict')
             notify.warning(
               '受注が他の操作で更新されていたため、巻き戻していません。最新の内容を読み込みます'
             );

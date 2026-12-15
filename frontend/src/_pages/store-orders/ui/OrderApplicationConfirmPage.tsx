@@ -134,8 +134,9 @@ function ApplicationConfirm({ id }: { id: string }) {
               confirming={{ application: shown, backHref }}
               onSubmit={submit}
               busy={writer.busy}
-              // 取得できていない間は送る版が無い。押しても何も起きない確定を出さない
-              blocked={stale || writer.conflict || application === null}
+              // 取得できていない間は送る版が無い。押しても何も起きない確定を出さない。
+              // 入力を残す取り直しの間（kept）も、古い内容で送らせない
+              blocked={stale || writer.conflict || kept !== null || application === null}
               onLoadLatest={stale ? () => void loadLatest() : undefined}
             />
           ))}
