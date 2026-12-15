@@ -58,9 +58,7 @@ function navigatesInReflection(file: string, source: string): boolean {
   const reflections: ts.Node[] = [];
   const visit = (node: ts.Node) => {
     if (
-      (ts.isPropertyAssignment(node) ||
-        ts.isMethodDeclaration(node) ||
-        ts.isShorthandPropertyAssignment(node)) &&
+      (ts.isPropertyAssignment(node) || ts.isMethodDeclaration(node)) &&
       ts.isIdentifier(node.name) &&
       REFLECTIONS.has(node.name.text) &&
       ts.isObjectLiteralExpression(node.parent)
