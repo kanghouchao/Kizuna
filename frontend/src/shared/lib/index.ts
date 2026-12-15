@@ -27,6 +27,7 @@ export { useDeleteAction } from './hooks/useDeleteAction';
 export { useBlobDownload } from './hooks/useBlobDownload';
 export { useWrite } from './hooks/useWrite';
 export type { Destination } from './hooks/useWrite';
+export { leftSince, markTransitions, recordTransitionStart } from './hooks/router-transitions';
 export { useVersionedWrite } from './hooks/useVersionedWrite';
 export type { WriteFailure, WriteOutcome } from './hooks/useVersionedWrite';
 export { useHeldRow } from './hooks/useHeldRow';

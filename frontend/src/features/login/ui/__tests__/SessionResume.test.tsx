@@ -4,6 +4,7 @@ import Cookies from 'js-cookie';
 import { authApi } from '@/entities/user';
 import type { MeResponse } from '@/entities/user';
 import { apiClient, endSession, getSessionAlert } from '@/shared/api';
+import { recordTransitionStart } from '@/shared/lib';
 import { SessionResume } from '../SessionResume';
 
 const mockReplace = jest.fn();
@@ -62,6 +63,19 @@ describe('SessionResume（ログイン画面を開いたときの継続ログイ
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/admin'));
     expect(screen.queryByText('フォーム')).not.toBeInTheDocument();
     expect(Cookies.get('session-kind')).toBe('admin');
+  });
+
+  it('本人情報の応答の前に別の画面への遷移が始まっていたら、画面が残っていても着地先へ移らない', async () => {
+    refreshReplies({ status: 200 });
+    let respond!: (response: MeResponse) => void;
+    mockedMe.mockReturnValue(new Promise<MeResponse>(resolve => (respond = resolve)));
+
+    render(<SessionResume>フォーム</SessionResume>);
+    await waitFor(() => expect(mockedMe).toHaveBeenCalled());
+    recordTransitionStart('/auth/register');
+    await act(async () => respond(me('STAFF')));
+
+    expect(mockReplace).not.toHaveBeenCalled();
   });
 
   it('本人情報の応答の前に画面を離れたら、着地先へ移らない', async () => {

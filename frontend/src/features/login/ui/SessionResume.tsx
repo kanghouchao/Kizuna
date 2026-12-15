@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { authApi } from '@/entities/user';
 import { endSession, requestRefresh } from '@/shared/api';
-import { loginReturnTarget, resolveNext } from '@/shared/lib';
+import { leftSince, loginReturnTarget, markTransitions, resolveNext } from '@/shared/lib';
 import { landFromMe } from '../model/completeLogin';
 
 /**
@@ -18,6 +18,7 @@ export function SessionResume({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    const mark = markTransitions();
     void (async () => {
       const result = await requestRefresh();
       // StrictMode の二度目の effect と競わせない（着地とフォームの表示を二重に走らせない）。
@@ -25,8 +26,8 @@ export function SessionResume({ children }: { children: React.ReactNode }) {
       if (result.status === 'ok') {
         try {
           const me = await authApi.me();
-          // 応答を待つ間に画面を離れていたら、利用者の行き先を上書きしない
-          if (!active) return;
+          // 応答を待つ間に画面を離れたか、別の画面への遷移を始めていたら、利用者の行き先を上書きしない
+          if (!active || leftSince(mark)) return;
           const next = loginReturnTarget();
           // 会員ポータルが会員以外のセッションを 403 で拒んで差し戻した場合は、着地させずに会員で入り直させる。
           // 着地すると既定の着地へ進み、会員でログインし直す機会が無いまま伝票の画面へ戻れない。
