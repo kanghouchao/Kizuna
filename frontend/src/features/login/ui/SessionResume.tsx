@@ -25,6 +25,8 @@ export function SessionResume({ children }: { children: React.ReactNode }) {
       if (result.status === 'ok') {
         try {
           const me = await authApi.me();
+          // 応答を待つ間に画面を離れていたら、利用者の行き先を上書きしない
+          if (!active) return;
           const next = loginReturnTarget();
           // 会員ポータルが会員以外のセッションを 403 で拒んで差し戻した場合は、着地させずに会員で入り直させる。
           // 着地すると既定の着地へ進み、会員でログインし直す機会が無いまま伝票の画面へ戻れない。
