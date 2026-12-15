@@ -1,5 +1,4 @@
 'use client';
-import { useRouter } from 'next/navigation';
 import { surveyListHref, writtenHref } from '../lib/surveyHref';
 import { useSurveyWrite } from '../lib/useSurveyWrite';
 import { SurveyDefinitionForm } from './SurveyDefinitionForm';
@@ -18,8 +17,7 @@ export function SurveyCreatePage() {
 
 function Create() {
   const storeId = useCurrentStoreId();
-  const router = useRouter();
-  const write = useSurveyWrite(result => router.replace(writtenHref(storeId, result)));
+  const write = useSurveyWrite(result => ({ replace: writtenHref(storeId, result) }));
   if (write.denied) return <SurveyDenied message={write.denied} />;
   return (
     <SurveyEditFrame

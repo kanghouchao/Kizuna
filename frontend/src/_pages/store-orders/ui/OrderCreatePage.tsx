@@ -5,7 +5,7 @@ import { useOrderConfirmation } from './useOrderConfirmation';
 import { OrderForm, OrderFormData } from './OrderForm';
 import { toOrderRequestBody } from '../lib/orderFormAssembly';
 import { RegionError } from '@/shared/ui';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { useCurrentStoreId, useStoreContext } from '@/entities/user';
 import { OrderCreateRequest, orderApi } from '@/entities/order';
 import { storePath, useResource, useWrite } from '@/shared/lib';
@@ -18,7 +18,6 @@ export default function CreateOrderPage() {
 
 function CreateOrder({ replacement }: { replacement?: string }) {
   const confirmation = useOrderConfirmation();
-  const router = useRouter();
   const storeId = useCurrentStoreId();
   const original = useResource(replacement ? () => orderApi.get(replacement) : null, [
     replacement,
@@ -36,7 +35,7 @@ function CreateOrder({ replacement }: { replacement?: string }) {
     await write(() => orderApi.create({ ...request, confirmation_token: token }), {
       success: 'オーダーを登録しました',
       failure: 'オーダーの登録に失敗しました',
-      onSuccess: () => router.push(storePath(storeId, '/orders')),
+      successTo: { push: storePath(storeId, '/orders') },
     });
   };
 

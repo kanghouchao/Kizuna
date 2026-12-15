@@ -7,6 +7,8 @@ import { duplicate, formWith } from '../hooks/testing/field-error-test-support';
 jest.mock('@/shared/notify', () => ({
   notify: { success: jest.fn(), error: jest.fn(), warning: jest.fn() },
 }));
+const mockRouter = { push: jest.fn(), replace: jest.fn() };
+jest.mock('next/navigation', () => ({ useRouter: () => mockRouter }));
 
 const messages = { success: '保存しました', failure: '保存に失敗しました' };
 const rejectWith = (status: number, error?: string) => () =>
@@ -351,28 +353,44 @@ describe('useVersionedWrite', () => {
     expect(result.current.conflict).toBe(false);
   });
 
-  it('onSuccess で遷移する場合は、遷移が反映されるまで busy を残す', async () => {
+  it('successTo へ移る場合は、遷移が反映されるまで busy を残す', async () => {
     const { result } = setup();
     let arrive: () => void = () => {};
     const navigating = new Promise<void>(resolve => (arrive = resolve));
     // router.push と同じく何も返さず、自分の transition の中で画面を進める
-    const push = () => {
+    mockRouter.push.mockImplementationOnce(() => {
       startTransition(async () => {
         await navigating;
       });
-    };
+    });
 
     let outcome;
     await act(async () => {
-      outcome = await result.current.write(async () => null, { ...messages, onSuccess: push });
+      outcome = await result.current.write(async () => null, {
+        ...messages,
+        successTo: { push: '/list' },
+      });
     });
     expect(outcome).toBe('success');
+    expect(mockRouter.push).toHaveBeenCalledWith('/list');
     expect(result.current.busy).toBe(true);
 
     await act(async () => {
       arrive();
     });
     expect(result.current.busy).toBe(false);
+  });
+
+  it('failureTo はエラーと失敗の種類から行き先を選ぶ', async () => {
+    const { result } = setup();
+    const failureTo = jest.fn(() => ({ replace: '/list' }));
+
+    await act(async () => {
+      await result.current.write(rejectWith(404), { ...messages, failureTo });
+    });
+
+    expect(failureTo).toHaveBeenCalledWith({ response: { status: 404, data: {} } }, 'notFound');
+    expect(mockRouter.replace).toHaveBeenCalledWith('/list');
   });
 
   it('送信中の二度目は同じ描画の中でも送らない', async () => {

@@ -14,7 +14,10 @@ import ModernReservationPage from '../templates/modern/reservation';
 import ModernReviewsPage from '../templates/modern/reviews';
 import ModernSchedulePage from '../templates/modern/schedule';
 
-jest.mock('next/navigation', () => ({ usePathname: () => '/' }));
+jest.mock('next/navigation', () => ({
+  usePathname: () => '/',
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+}));
 jest.mock('@/entities/order', () => ({
   guestOrderApplicationApi: { request: jest.fn(), consent: jest.fn() },
 }));

@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { CustomerForm, CustomerFormData, toCustomerRequest } from './CustomerForm';
 import { customerApi } from '@/entities/customer';
 import { storePath, useWrite } from '@/shared/lib';
@@ -9,14 +8,13 @@ import { useCurrentStoreId } from '@/entities/user';
 /** 新規顧客登録ページ */
 export default function CustomerCreatePage() {
   const storeId = useCurrentStoreId();
-  const router = useRouter();
   const { busy, write } = useWrite();
 
   const handleSubmit = (data: CustomerFormData) =>
     write(() => customerApi.create(toCustomerRequest(data)), {
       success: '顧客を登録しました',
       failure: '顧客の登録に失敗しました',
-      onSuccess: () => router.push(storePath(storeId, '/customers')),
+      successTo: { push: storePath(storeId, '/customers') },
     });
 
   return (

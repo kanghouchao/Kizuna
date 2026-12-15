@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { ReactNode, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { useForm, useWatch } from 'react-hook-form';
 import { CheckIcon, InfoIcon } from 'lucide-react';
 import { customerApi, MergePreferences, MergePreview, MergeProfile } from '@/entities/customer';
@@ -121,7 +121,6 @@ interface Values {
 
 function MergeEditor({ initial, survivingId, mergedId }: Target & { initial: MergePreview }) {
   const storeId = useCurrentStoreId();
-  const router = useRouter();
   const [data, setData] = useState<MergePreview | null>(initial);
   const [gone, setGone] = useState(false);
   const [preview, setPreview] = useState<MergePreview | null>(null);
@@ -212,7 +211,7 @@ function MergeEditor({ initial, survivingId, mergedId }: Target & { initial: Mer
         // 失敗は toast ではなく、再試行の導線を持つ区画の失敗表示で伝える
         failure: () => {},
         // 統合した組へ戻るボタンで戻らせない。被統合側はもう存在しない
-        onSuccess: () => router.replace(listHref(storeId)),
+        successTo: { replace: listHref(storeId) },
         onFailure: error => {
           invalidate();
           fail(error, '顧客の統合に失敗しました');

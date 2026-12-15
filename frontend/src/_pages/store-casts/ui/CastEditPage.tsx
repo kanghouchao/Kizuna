@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter, useParams } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import { CastForm, type CastFormData } from '@/features/cast-form';
 import { CastEnrollmentPanel } from './CastEnrollmentPanel';
 import { CastUpdateRequest, castApi } from '@/entities/cast';
@@ -23,7 +23,6 @@ export default function CastEditPage() {
   const storeId = useCurrentStoreId();
   const params = useParams();
   const id = params.id as string;
-  const router = useRouter();
   const {
     data: cast,
     setData: setCast,
@@ -94,7 +93,7 @@ export default function CastEditPage() {
     return writer.write(() => castApi.update(id, requestData, cast.version), {
       success: 'キャスト情報を更新しました',
       failure: failWith('キャスト情報の更新に失敗しました'),
-      onSuccess: () => router.push(storePath(storeId, '/casts')),
+      successTo: { push: storePath(storeId, '/casts') },
     });
   };
 

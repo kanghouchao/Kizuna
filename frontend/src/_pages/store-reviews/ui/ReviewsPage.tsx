@@ -1,7 +1,6 @@
 'use client';
 import Link from 'next/link';
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import {
   MePending,
   hasPermission,
@@ -28,7 +27,6 @@ export function ReviewsPage() {
 }
 function Reviews({ canManage }: { canManage: boolean }) {
   const storeId = useCurrentStoreId();
-  const router = useRouter();
   const [filters, setFilters] = useState<ReviewSearch>({});
   const [filterError, setFilterError] = useState<string | null>(null);
   const list = useListPage((page, criteria: ReviewSearch) => reviewApi.list(page, criteria), {});
@@ -47,7 +45,9 @@ function Reviews({ canManage }: { canManage: boolean }) {
       review_id: filters.review_id || undefined,
     });
   };
-  const write = useReviewWrite(review => router.push(storePath(storeId, `/reviews/${review.id}`)));
+  const write = useReviewWrite(review => ({
+    push: storePath(storeId, `/reviews/${review.id}`),
+  }));
   return (
     <>
       <ReviewWriteFeedback write={write} />

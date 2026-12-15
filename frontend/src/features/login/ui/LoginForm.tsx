@@ -1,7 +1,6 @@
 'use client';
 
 import { useForm } from 'react-hook-form';
-import { useRouter } from 'next/navigation';
 import { notify } from '@/shared/notify';
 import { authApi, LoginRequest } from '@/entities/user';
 import {
@@ -15,7 +14,6 @@ import { completeLogin } from '../model/completeLogin';
 
 /** 統一ログイン動作。ログイン成功後は URL の戻り先、無ければ本人種別ごとの既定の着地へ遷移する。 */
 export default function LoginForm() {
-  const router = useRouter();
   const {
     register,
     handleSubmit,
@@ -24,8 +22,8 @@ export default function LoginForm() {
 
   const { busy, write } = useWrite();
 
-  // セッションの開始までを送信に含め、反映は遷移だけにする。着地は別の root layout で頁の読み込みになり、
-  // 遷移を反映の中で始めれば、頁が替わるまで busy が残る
+  // セッションの開始までを送信に含める。着地は別の root layout で頁の読み込みになり、
+  // 行き先への遷移はフックが始めるので、頁が替わるまで busy が残る
   const onSubmit = async (data: LoginRequest) => {
     await write(async () => completeLogin(await authApi.login(data), loginReturnTarget()), {
       failure: error => {
@@ -37,8 +35,9 @@ export default function LoginForm() {
       onSuccess: completion => {
         if (completion.status === 'unsupported')
           notify.error('この利用者種別のポータルは準備中です');
-        else router.push(completion.path);
       },
+      successTo: completion =>
+        completion.status === 'unsupported' ? null : { push: completion.path },
     });
   };
 

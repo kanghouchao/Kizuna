@@ -22,6 +22,7 @@ jest.mock('next/navigation', () => {
   const React = jest.requireActual('react');
   return {
     ...jest.requireActual('next/navigation'),
+    useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
     useSearchParams: () => {
       const query = React.useSyncExternalStore(
         (listener: () => void) => {

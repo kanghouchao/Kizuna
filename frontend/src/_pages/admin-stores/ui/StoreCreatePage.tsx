@@ -52,7 +52,7 @@ export default function CreateStorePage() {
       {
         success: '店舗を作成しました。店舗一覧に戻ります',
         failure: '店舗作成に失敗しました。入力内容をご確認ください',
-        onSuccess: () => router.push('/admin/stores'),
+        successTo: { push: '/admin/stores' },
         form,
       }
     );

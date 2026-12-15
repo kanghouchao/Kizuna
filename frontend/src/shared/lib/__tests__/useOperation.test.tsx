@@ -12,6 +12,8 @@ jest.mock('@/shared/api/session', () => ({ getSessionUserId: () => userId }));
 jest.mock('@/shared/notify', () => ({
   notify: { success: jest.fn(), error: jest.fn(), warning: jest.fn() },
 }));
+const mockRouter = { push: jest.fn(), replace: jest.fn() };
+jest.mock('next/navigation', () => ({ useRouter: () => mockRouter }));
 
 // 画面が表示している店舗（URL の店舗 id）。
 let store = '1';
@@ -184,6 +186,27 @@ it('送らなかった呼び出しは refused で、案内も反映もしない'
   expect(notify.error).not.toHaveBeenCalled();
   expect(onSuccess).not.toHaveBeenCalled();
   expect(onFailure).not.toHaveBeenCalled();
+});
+
+it('成功は結果から選んだ successTo へ、失敗はエラーから選んだ failureTo へ移る', async () => {
+  const { send, current } = setup();
+  send.mockResolvedValueOnce('ok').mockRejectedValueOnce(fail(422));
+  const successTo = jest.fn((result: string) => ({ push: `/done/${result}` }));
+  await attempt(() => current().start({ amount: 1 }, { failure, successTo }));
+  expect(mockRouter.push).toHaveBeenCalledWith('/done/ok');
+
+  await attempt(() =>
+    current().start({ amount: 1 }, { failure, failureTo: () => ({ replace: '/list' }) })
+  );
+  expect(mockRouter.replace).toHaveBeenCalledWith('/list');
+});
+
+it('送らなかった呼び出しは failureTo へ移らない', async () => {
+  const { current } = setup();
+  const failureTo = jest.fn(() => ({ push: '/list' }));
+  const outcome = await attempt(() => current().replay({ failure, failureTo }));
+  expect(outcome).toBe('refused');
+  expect(mockRouter.push).not.toHaveBeenCalled();
 });
 
 it('送信中の二度目は送らず、結果不明の間は新しい操作を起こさない', async () => {

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import { staffApi } from '@/entities/user';
 import {
   GrantForm,
@@ -20,7 +20,6 @@ export default function StaffEditPage() {
   const rawId = useParams<{ id: string }>()?.id;
   // 数字でない id は指せる従業員が無いので、取りに行かず notFound として扱う
   const id = rawId !== undefined && /^\d+$/.test(rawId) ? Number(rawId) : null;
-  const router = useRouter();
   const detail = useResource(id !== null ? () => staffApi.get(id) : null, [id]);
   const writer = useVersionedWrite(detail.reload);
   const failure = id !== null ? detail.failure : 'notFound';
@@ -79,7 +78,7 @@ export default function StaffEditPage() {
     await writer.write(() => staffApi.update(id, toGrantRequest(values), staff.version), {
       success: '権限を更新しました',
       failure: '権限の更新に失敗しました',
-      onSuccess: () => router.push(LIST_HREF),
+      successTo: { push: LIST_HREF },
     });
   };
 

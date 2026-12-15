@@ -1,6 +1,5 @@
 'use client';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { applicantApi, type ApplicantIntake } from '@/entities/applicant';
 import { storePath, useWrite } from '@/shared/lib';
 import { Button } from '@/shared/ui';
@@ -8,13 +7,12 @@ import { ApplicantIntakeForm } from './ApplicantIntakeForm';
 import { useCurrentStoreId } from '@/entities/user';
 export default function ApplicantCreatePage() {
   const storeId = useCurrentStoreId();
-  const router = useRouter();
   const { busy, write } = useWrite();
   const save = async (data: ApplicantIntake) => {
     await write(() => applicantApi.create(data), {
       success: '応募者を登録しました',
       failure: '応募者の登録に失敗しました',
-      onSuccess: result => router.push(storePath(storeId, `/applicants/${result.id}`)),
+      successTo: result => ({ push: storePath(storeId, `/applicants/${result.id}`) }),
     });
   };
   return (

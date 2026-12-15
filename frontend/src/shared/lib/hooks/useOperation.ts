@@ -125,8 +125,8 @@ async function execute<P, R>(
 /**
  * 応答を失いうる書き込みを一つの操作として扱う。キーは操作を起こしたときに一度だけ採番し、結果不明の操作は
  * 同じ本人・同じ店舗の作用域で、保持した内容のまま再送するまで忘れない（GLOSSARY「操作の受領」）。
- * 案内と反映は useWrite と同じ。送らなかった呼び出し（送信中・結果不明・保持なし・本人か店舗が未確定）は
- * refused で、案内も反映もしない。
+ * 案内・反映・遷移は useWrite と同じ。送らなかった呼び出し（送信中・結果不明・保持なし・本人か店舗が未確定）は
+ * refused で、案内も反映も遷移もしない。
  */
 export function useOperation<P, R>(
   name: string,
@@ -146,7 +146,7 @@ export function useOperation<P, R>(
 
   const run = async (
     created: { payload: P } | undefined,
-    { success, failure, onSuccess, onFailure }: OperationOptions<R>
+    { success, failure, onSuccess, onFailure, successTo, failureTo }: OperationOptions<R>
   ): Promise<'success' | 'failed' | 'refused'> => {
     // execute が送らなかったことは失敗として受けて黙らせる。成功として受けると成功の案内が出る
     let refused = false;
@@ -164,6 +164,8 @@ export function useOperation<P, R>(
         },
         onSuccess,
         onFailure: onFailure && (error => (refused ? undefined : onFailure(error))),
+        successTo,
+        failureTo: failureTo && (error => (refused ? null : failureTo(error))),
       }
     );
     return refused ? 'refused' : outcome;

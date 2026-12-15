@@ -1,6 +1,6 @@
 'use client';
 
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import { roleApi } from '@/entities/user';
 import {
   type FieldErrorTarget,
@@ -16,7 +16,6 @@ export default function RoleEditPage() {
   const rawId = useParams<{ id: string }>()?.id;
   // 数字でない id は指せるロールが無いので、取りに行かず notFound として扱う
   const id = rawId !== undefined && /^\d+$/.test(rawId) ? Number(rawId) : null;
-  const router = useRouter();
   const {
     data: role,
     isLoading,
@@ -43,7 +42,7 @@ export default function RoleEditPage() {
             notify.error(getApiErrorMessage(error, 'ロールの保存に失敗しました'));
           }
         },
-        onSuccess: () => router.push('/admin/roles'),
+        successTo: { push: '/admin/roles' },
         form,
       }
     );
