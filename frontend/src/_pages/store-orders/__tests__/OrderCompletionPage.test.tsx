@@ -543,6 +543,37 @@ describe('受注の完了画面', () => {
     expect(mockedComplete.mock.calls[1][2]).toEqual(expect.objectContaining({ use_points: 200 }));
   });
 
+  it('完了の 404 でも受注が残っていれば、入力を残して取り直し、取り直し終えるまで再送できない', async () => {
+    const message = '参照先が見つかりません';
+    let settle!: (order: typeof confirmedOrder) => void;
+    mockedGet.mockResolvedValueOnce(confirmedOrder).mockReturnValueOnce(
+      new Promise(resolve => {
+        settle = resolve;
+      })
+    );
+    mockedComplete.mockRejectedValueOnce({ response: { status: 404, data: { error: message } } });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('利用ポイント'), { target: { value: '200' } });
+    await completeWith('8000');
+
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(2));
+    expect(screen.getByLabelText('利用ポイント')).toHaveValue(200);
+    expect(await screen.findByRole('button', { name: '処理中...' })).toBeDisabled();
+    expect(mockedComplete).toHaveBeenCalledTimes(1);
+    expect(notify.error).toHaveBeenCalledWith(message);
+
+    await act(async () => settle({ ...confirmedOrder, version: 4 }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '完了する' })).toBeEnabled());
+    expect(screen.getByLabelText('利用ポイント')).toHaveValue(200);
+    expect(screen.getByLabelText('明細1の金額')).toHaveValue(8000);
+    expect(notify.success).toHaveBeenCalledWith(INPUT_KEPT_MESSAGE);
+    fireEvent.click(screen.getByRole('button', { name: '完了する' }));
+    await confirmPreview();
+    await waitFor(() => expect(mockedComplete).toHaveBeenCalledTimes(2));
+    expect(mockedComplete.mock.calls[1][1]).toBe(4);
+    expect(mockedComplete.mock.calls[1][2]).toEqual(expect.objectContaining({ use_points: 200 }));
+  });
+
   it('入力を残す取り直しで、消した明細を戻さない', async () => {
     const withLine = {
       ...confirmedOrder,

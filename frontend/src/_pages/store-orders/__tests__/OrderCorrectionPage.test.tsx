@@ -409,6 +409,45 @@ describe('完了後訂正のページ', () => {
     expect(await screen.findByRole('button', { name: '訂正する' })).toBeEnabled();
   });
 
+  it('訂正の 404 でも受注が残っていれば、入力を残して取り直し、取り直し終えるまで再送できないこと', async () => {
+    const message = '参照先が見つかりません';
+    let settle!: (order: Order) => void;
+    mockedOrderApi.get.mockResolvedValueOnce(completedOrder()).mockReturnValueOnce(
+      new Promise<Order>(resolve => {
+        settle = resolve;
+      })
+    );
+    mockedOrderApi.correct.mockRejectedValueOnce({
+      response: { status: 404, data: { error: message } },
+    });
+    render(<OrderCorrectionPage />);
+    await waitFor(() => expect(screen.getByText(/採用済み: 60 分コース/)).toBeInTheDocument());
+
+    fireEvent.change(screen.getByLabelText('理由'), { target: { value: '金額の誤記' } });
+    fireEvent.click(screen.getByRole('button', { name: '訂正する' }));
+    await confirmPreview();
+
+    await waitFor(() => expect(mockedOrderApi.get).toHaveBeenCalledTimes(2));
+    expect(screen.getByLabelText('理由')).toHaveValue('金額の誤記');
+    expect(await screen.findByRole('button', { name: '訂正中...' })).toBeDisabled();
+    expect(mockedOrderApi.correct).toHaveBeenCalledTimes(1);
+    expect(notify.error).toHaveBeenCalledWith(message);
+
+    await act(async () => settle(completedOrder({ version: 9 })));
+    await waitFor(() => expect(screen.getByRole('button', { name: '訂正する' })).toBeEnabled());
+    expect(screen.getByLabelText('理由')).toHaveValue('金額の誤記');
+    expect(notify.success).toHaveBeenCalledWith(INPUT_KEPT_MESSAGE);
+    expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '訂正する' }));
+    await confirmPreview();
+    await waitFor(() => expect(mockedOrderApi.correct).toHaveBeenCalledTimes(2));
+    expect(mockedOrderApi.correct).toHaveBeenLastCalledWith(
+      'o1',
+      9,
+      expect.objectContaining({ reason: '金額の誤記' })
+    );
+  });
+
   it('理由の無い訂正は送らないこと', async () => {
     mockedOrderApi.get.mockResolvedValue(completedOrder());
     render(<OrderCorrectionPage />);

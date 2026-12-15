@@ -754,6 +754,48 @@ test('保存の 404 では取り直してフォームを畳み、見つからな
   expect(mockedOrderApi.get).toHaveBeenCalledTimes(2);
 });
 
+test('保存の 404 でも受注が残っていれば、入力を残して取り直し、取り直し終えるまで再送できない', async () => {
+  // 入力が指す相手（受付担当・選んだ顧客）が無いときも、保存は 404 を返す
+  const message = '受付担当者が見つかりません';
+  let settle!: (order: Order) => void;
+  mockedOrderApi.get.mockResolvedValueOnce(confirmedOrder()).mockReturnValueOnce(
+    new Promise<Order>(resolve => {
+      settle = resolve;
+    })
+  );
+  mockedOrderApi.update
+    .mockRejectedValueOnce({ response: { status: 404, data: { error: message } } })
+    .mockResolvedValue(confirmedOrder());
+  render(<OrderEditPage />);
+  await waitFor(() => expect(screen.getByLabelText('人数')).toHaveValue(2));
+  fireEvent.change(screen.getByLabelText('人数'), { target: { value: '5' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await confirmPreview();
+
+  await waitFor(() => expect(mockedOrderApi.get).toHaveBeenCalledTimes(2));
+  expect(screen.getByLabelText('人数')).toHaveValue(5);
+  expect(await screen.findByRole('button', { name: '保存中...' })).toBeDisabled();
+  expect(mockedOrderApi.update).toHaveBeenCalledTimes(1);
+  expect(notify.error).toHaveBeenCalledWith(message);
+
+  await act(async () => settle(confirmedOrder({ version: 4, remarks: '他の操作者の備考' })));
+  // 触った欄は残り、触っていない欄は取り直した内容になる
+  await waitFor(() => expect(screen.getByLabelText('備考')).toHaveValue('他の操作者の備考'));
+  expect(screen.getByLabelText('人数')).toHaveValue(5);
+  expect(screen.queryByText('この受注は見つかりませんでした。')).not.toBeInTheDocument();
+  expect(notify.success).toHaveBeenCalledWith(INPUT_KEPT_MESSAGE);
+  expect(screen.queryByRole('button', { name: LOAD_LATEST_LABEL })).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole('button', { name: '保存' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await confirmPreview();
+  await waitFor(() => expect(mockedOrderApi.update).toHaveBeenCalledTimes(2));
+  expect(mockedOrderApi.update).toHaveBeenLastCalledWith(
+    'o1',
+    4,
+    expect.objectContaining({ pax: 5 })
+  );
+});
+
 test.each([
   {
     name: '試算の後に変わった採用条件',
