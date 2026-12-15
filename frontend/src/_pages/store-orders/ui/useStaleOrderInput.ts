@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { Order } from '@/entities/order';
 import {
   isConflict,
+  isNotFound,
   isPreconditionFailed,
   useVersionedWrite,
   type FieldErrorTarget,
@@ -13,8 +14,18 @@ import { notify } from '@/shared/notify';
 import { INPUT_KEPT_MESSAGE, LATEST_LOADED_MESSAGE, STALE_MESSAGE } from './orderStaleMessages';
 import { StaleOrderError } from './useOrderConfirmation';
 
-type OrderWriter = Pick<ReturnType<typeof useVersionedWrite>, 'write'>;
+type OrderWriter<T = unknown> = Pick<ReturnType<typeof useVersionedWrite<T>>, 'write'>;
 type OrderReload = KeyedResource<Order>['reload'];
+type OrderReloaded = Awaited<ReturnType<OrderReload>>;
+
+/**
+ * 書き込みの 404 の始末。受注が残っていても、入力が指す相手（受付担当・選んだ顧客）が無ければ 404 が返る。
+ * onMissing は書き込みの hook が取り直す前に、onReloaded はその取り直しの結果を受けて呼ぶ。
+ */
+interface MissingHandlers<T> {
+  onMissing: () => void;
+  onReloaded: (reloaded: T | undefined) => void;
+}
 
 interface OrderWriteOptions<R> {
   success?: string;
@@ -30,11 +41,16 @@ interface OrderWriteOptions<R> {
  * 受注の書き込み。版の食い違い（412）は操作者の読み込みを待ち（onStale）、業務の競合（409）は入力を残したまま
  * 取り直す（onReload）。412 の案内は onStale が持つので、failure / onFailure へは渡さない。
  */
-export async function writeOrder<R>(
-  writer: OrderWriter,
+export async function writeOrder<R, T = unknown>(
+  writer: OrderWriter<T>,
   send: () => Promise<R>,
   { failure, onFailure, ...options }: OrderWriteOptions<R>,
-  { onStale, onReload }: { onStale: () => void; onReload: () => unknown }
+  {
+    onStale,
+    onReload,
+    onMissing,
+    onReloaded,
+  }: { onStale: () => void; onReload: () => unknown } & Partial<MissingHandlers<T>>
 ): Promise<void> {
   // 欄にすべて出せた 409 では failure が呼ばれないので、onFailure でも受ける
   let cause: unknown;
@@ -42,10 +58,13 @@ export async function writeOrder<R>(
     ...options,
     failure: error => {
       cause = error;
+      // 404 の取り直しは hook が onFailure より先に始める。入力を残す決定はその前のここでしか置けない
+      if (isNotFound(error)) onMissing?.();
       if (!isPreconditionFailed(error)) failure(error);
     },
-    onFailure: error => {
+    onFailure: (error, _kind, reloaded) => {
       cause = error;
+      if (isNotFound(error)) onReloaded?.(reloaded);
       if (!isPreconditionFailed(error)) return onFailure?.(error);
     },
   });
@@ -69,7 +88,7 @@ export async function settleStalePreview(
  */
 export function useStaleOrderInput(
   scope: string,
-  writer: OrderWriter & { reload: OrderReload },
+  writer: OrderWriter<OrderReloaded> & { reload: OrderReload },
   announces: (order: Order) => boolean = () => true
 ) {
   const [keepInputFor, setKeepInputFor] = useState<string | null>(null);
@@ -82,11 +101,14 @@ export function useStaleOrderInput(
     setKeepInputFor(keep ? scope : null);
     return writer.reload();
   };
-  const reloadAnnouncing = async (keep: boolean, message: string) => {
-    const result = await reloadOrder(keep);
+  const announce = (result: OrderReloaded, message: string) => {
     if (result.status === 'success' && result.isCurrent() && announces(result.data)) {
       notify.success(message);
     }
+  };
+  const reloadAnnouncing = async (keep: boolean, message: string) => {
+    const result = await reloadOrder(keep);
+    announce(result, message);
     return result;
   };
   // 通知は消えるので、画面にも止めている理由を残す（押せなくなった操作のそばの案内）
@@ -99,10 +121,12 @@ export function useStaleOrderInput(
   };
   const reloadKeepingInput = () => reloadAnnouncing(true, INPUT_KEPT_MESSAGE);
 
+  const keepInput = () => setKeepInputFor(scope);
+
   return {
     stale: staleFor === scope,
     keepingInput,
-    keepInput: () => setKeepInputFor(scope),
+    keepInput,
     seeded: () => {
       setKeepInputFor(null);
       if (!keepingInput) setStaleFor(null);
@@ -112,7 +136,12 @@ export function useStaleOrderInput(
     loadLatest,
     reloadKeepingInput,
     write: <R>(send: () => Promise<R>, options: OrderWriteOptions<R>) =>
-      writeOrder(writer, send, options, { onStale: markStale, onReload: reloadKeepingInput }),
+      writeOrder(writer, send, options, {
+        onStale: markStale,
+        onReload: reloadKeepingInput,
+        onMissing: keepInput,
+        onReloaded: reloaded => reloaded && announce(reloaded, INPUT_KEPT_MESSAGE),
+      }),
     settleStalePreview: (error: unknown) =>
       settleStalePreview(error, { onStale: markStale, onLoadLatest: loadLatest }),
   };
