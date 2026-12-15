@@ -1,5 +1,5 @@
 'use client';
-import { surveyListHref, writtenHref } from '../lib/surveyHref';
+import { surveyListHref, replaceWithWritten } from '../lib/surveyHref';
 import { useSurveyWrite } from '../lib/useSurveyWrite';
 import { SurveyDefinitionForm } from './SurveyDefinitionForm';
 import { SurveyEditFrame, editCard } from './SurveyEditFrame';
@@ -17,7 +17,7 @@ export function SurveyCreatePage() {
 
 function Create() {
   const storeId = useCurrentStoreId();
-  const write = useSurveyWrite(result => ({ replace: writtenHref(storeId, result) }));
+  const write = useSurveyWrite(replaceWithWritten(storeId));
   if (write.denied) return <SurveyDenied message={write.denied} />;
   return (
     <SurveyEditFrame

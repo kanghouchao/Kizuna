@@ -99,9 +99,10 @@ export function useWrite() {
       if (!yields && !isThenable(returned)) setBusy(false);
     });
     if (thrown) throw thrown.error;
-    if (yields || !isThenable(returned)) return;
+    if (!isThenable(returned)) return;
+    // 譲るのは遷移だけで、反映の完了と失敗は待って呼び出し元へ返す
     await returned;
-    startTransition(() => setBusy(false));
+    if (!yields) startTransition(() => setBusy(false));
   };
 
   const run = async <R>(

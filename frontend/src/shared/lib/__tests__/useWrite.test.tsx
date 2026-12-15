@@ -600,19 +600,35 @@ describe('useWrite', () => {
     });
 
     it('遷移を譲った後は、onSuccess が返した promise が終わっても busy を残す', async () => {
-      const reloaded = deferred();
       const result = await respondAfter(
-        { failure, successTo: { push: '/list' }, onSuccess: () => reloaded.promise },
+        { failure, successTo: { push: '/list' }, onSuccess: () => Promise.resolve() },
         () => recordTransitionStart('/dashboard')
       );
-
-      await act(async () => {
-        reloaded.resolve();
-      });
 
       expect(mockRouter.push).not.toHaveBeenCalled();
       expect(result.current.busy).toBe(true);
     });
+
+    it.each([
+      ['onSuccess', 'resolve'],
+      ['onFailure', 'reject'],
+    ] as const)(
+      '遷移を譲った後も、%s が返した promise の reject は呼び出し元へ返す',
+      async (reflection, outcome) => {
+        const broken = new Error('取り直しに失敗');
+        const options: WriteOptions<{ id: number }> = {
+          failure,
+          successTo: { push: '/list' },
+          failureTo: () => ({ push: '/list' }),
+          [reflection]: () => Promise.reject(broken),
+        };
+
+        await expect(
+          respondAfter(options, () => recordTransitionStart('/dashboard'), outcome)
+        ).rejects.toBe(broken);
+        expect(mockRouter.push).not.toHaveBeenCalled();
+      }
+    );
 
     it.each([
       ['クエリだけを変える遷移', () => recordTransitionStart('/?status=open')],
