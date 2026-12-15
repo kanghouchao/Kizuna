@@ -90,7 +90,7 @@ When('顧客の長い目印を編集して保存する', async ({ page }) => {
     else await route.continue();
   });
   await page.getByRole('button', { name: '保存する', exact: true }).click();
-  await expect(page.getByText('顧客情報の更新に失敗しました', { exact: true })).toBeVisible();
+  await expect(page.getByText('保存失敗', { exact: true })).toBeVisible();
   await expect(page.getByRole('textbox', { name: '目印', exact: true })).toHaveValue(longLandmark);
   await page.unroute(`**/api/customers/${customerId}`);
   await page.getByRole('button', { name: '保存する', exact: true }).click();
