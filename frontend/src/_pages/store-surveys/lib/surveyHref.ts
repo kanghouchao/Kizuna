@@ -37,3 +37,8 @@ export const writtenHref = (storeId: string, result: WriteResponse) =>
   'answer' in result
     ? answerHref(storeId, result.answer.id)
     : revisionHref(storeId, result.revision.survey_id, result.revision.id);
+
+/** 書込みの後の行き先。書いた画面は履歴に残さない */
+export const replaceWithWritten = (storeId: string) => (result: WriteResponse) => ({
+  replace: writtenHref(storeId, result),
+});

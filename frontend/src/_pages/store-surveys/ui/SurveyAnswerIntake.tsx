@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useResource } from '@/shared/lib';
 import { RegionError } from '@/shared/ui';
-import { surveyListHref, writtenHref } from '../lib/surveyHref';
+import { surveyListHref, replaceWithWritten } from '../lib/surveyHref';
 import { useSurveyRefresh } from '../lib/useSurveyRefresh';
 import { useSurveyWrite } from '../lib/useSurveyWrite';
 import { AnswerTarget, SurveyAnswerForm } from './SurveyAnswerForm';
@@ -30,7 +30,7 @@ export function SurveyAnswerIntake({
   notFoundMessage: string;
 }) {
   const storeId = useCurrentStoreId();
-  const write = useSurveyWrite(result => ({ replace: writtenHref(storeId, result) }));
+  const write = useSurveyWrite(replaceWithWritten(storeId));
   const [gone, setGone] = useState(false);
   const refresher = useSurveyRefresh(write, () => setGone(true));
   const guard = useGuardedRead(write.deny);

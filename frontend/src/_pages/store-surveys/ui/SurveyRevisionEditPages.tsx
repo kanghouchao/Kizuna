@@ -5,7 +5,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Revision, surveyApi } from '@/entities/survey';
 import { isNotFound, useResource } from '@/shared/lib';
 import { Button, RegionError } from '@/shared/ui';
-import { revisionHref, surveyListHref, writtenHref } from '../lib/surveyHref';
+import { revisionHref, surveyListHref, replaceWithWritten } from '../lib/surveyHref';
 import { useSurveyRefresh } from '../lib/useSurveyRefresh';
 import { useSurveyWrite } from '../lib/useSurveyWrite';
 import { SurveyDefinitionForm } from './SurveyDefinitionForm';
@@ -50,7 +50,7 @@ function RevisionMissing() {
 function Replace({ sid, rid }: { sid: string; rid: string }) {
   const storeId = useCurrentStoreId();
   const router = useRouter();
-  const write = useSurveyWrite(result => ({ replace: writtenHref(storeId, result) }));
+  const write = useSurveyWrite(replaceWithWritten(storeId));
   const refresher = useSurveyRefresh(write, () => router.replace(surveyListHref(storeId)));
   const guard = useGuardedRead(write.deny);
   const detail = useResource(() => guard(() => surveyApi.revision(sid, rid)), [sid, rid]);
@@ -116,7 +116,7 @@ function Replace({ sid, rid }: { sid: string; rid: string }) {
 function Revise({ sid, from }: { sid: string; from: string | null }) {
   const storeId = useCurrentStoreId();
   const router = useRouter();
-  const write = useSurveyWrite(result => ({ replace: writtenHref(storeId, result) }));
+  const write = useSurveyWrite(replaceWithWritten(storeId));
   const refresher = useSurveyRefresh(write, () => router.replace(surveyListHref(storeId)));
   const guard = useGuardedRead(write.deny);
   const detail = useResource(
