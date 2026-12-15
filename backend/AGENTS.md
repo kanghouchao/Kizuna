@@ -78,6 +78,8 @@ Two questions decide the boundaries:
   - A replacement operation, where the latest call wins by voiding the previous one. These are exactly `POST /casts/{id}/invitation`, `POST /orders/{id}/receipt-token`, `POST /staff/{id}/password-reset`, and `POST /me/email-verification`. Adding one is the repository owner's decision.
   - `PUT /me/password`: the current password in the body is its precondition.
   - `PUT /me/member/notification-settings/{purpose}`: the setting row may not exist yet (its default derives from the email-verification state), so there is no version to match; the member replaces a two-valued setting whole, and the latest write wins.
+- `IfMatchRequirementTests` enumerates every handler and fails unless the writes that take no `@IfMatchVersion` — among every `PUT` / `PATCH` / `DELETE` and every `POST` whose path has a variable or sits under `/me/` — are exactly its named list, in both directions. A URL cannot tell an action from a creation, so an addition under a parent is named there with the rest; a `POST` with neither a path variable nor `/me/` is taken as creation and not checked.
+- `RequestVersionFieldTests` fails for a `@RequestBody` field (followed through nested `com.kizuna` types) or a `@RequestParam` whose name contains `version`, unless it is named there as a prerequisite's version. A version carried under another name, or inside a `Map` / `JsonNode`, rests on review.
 
 A row updated in passing — one the request URL does not address — is serialized instead of left to `@Version`. Use one of:
 
