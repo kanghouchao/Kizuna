@@ -675,7 +675,8 @@ describe('シフトの版の競合（412）', () => {
     submit();
 
     expect(await screen.findByText(/このシフトは一覧に見つかりません/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
+    // 取り直しの後に出す理由は、busy が戻るより先に描かれうる。ボタンは送信中の表示が戻るのを待つ
+    expect(await screen.findByRole('button', { name: '保存する' })).toBeDisabled();
   });
 
   it('付け替え先のキャストが 404 でも、取り直した一覧に行があれば消えたと言わず、入力を残して保存できること', async () => {
