@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import { applicantApi, type ApplicantEnrollmentInput } from '@/entities/applicant';
 import type { CastCreateRequest } from '@/entities/cast';
 import { CastForm, type CastFormData, toCastCreateRequest } from '@/features/cast-form';
@@ -20,7 +20,6 @@ void enrollmentMirrorsCastCreation;
 export default function ApplicantEnrollmentPage() {
   const storeId = useCurrentStoreId();
   const { id } = useParams<{ id: string }>();
-  const router = useRouter();
   const resource = useResource(() => applicantApi.get(id), [id]);
   const writer = useVersionedWrite(resource.reload);
   const detailPath = storePath(storeId, `/applicants/${id}`);
@@ -32,7 +31,7 @@ export default function ApplicantEnrollmentPage() {
       {
         success: '在籍を登録しました',
         failure: '在籍の登録に失敗しました',
-        onSuccess: () => router.push(detailPath),
+        successTo: { push: detailPath },
       }
     );
   };

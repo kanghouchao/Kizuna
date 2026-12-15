@@ -1,20 +1,56 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { createBdd } from 'playwright-bdd';
-import { addCustomerContact, createCustomer, loginAsStoreAdmin, loginViaUiAndEnterStore, sidebarPanel, storeUrl } from './store-api';
+import {
+  addCustomerContact,
+  createCustomer,
+  loginAsStoreAdmin,
+  loginViaUiAndEnterStore,
+  sidebarPanel,
+  storePath,
+  storeUrl,
+} from './store-api';
 
 const { Given, When, Then } = createBdd();
 let dashboard = '';
+let customerList = '';
 let release: () => void = () => {};
+let releaseDashboard: () => void = () => {};
 let sent = 0;
 let customerId = '';
 let reloads = 0;
 
+async function openCustomerCreate(page: Page, storeId: string) {
+  await page.goto(storeUrl(storeId, '/customers/create'));
+  await expect(page.getByRole('heading', { name: '新規顧客登録' })).toBeVisible();
+}
+
 Given('店長が新規顧客登録の画面を開いている', async ({ page }) => {
   const storeId = await loginViaUiAndEnterStore(page);
   dashboard = storeUrl(storeId, '/dashboard');
-  await page.goto(storeUrl(storeId, '/customers/create'));
-  await expect(page.getByRole('heading', { name: '新規顧客登録' })).toBeVisible();
+  await openCustomerCreate(page, storeId);
 });
+
+// 画面を開く前に止める。開いた後の先読みが済むと、押しても取得が起きずに描かれうる
+Given(
+  '店長が店舗のダッシュボードの読み込みを止めて、新規顧客登録の画面を開いている',
+  async ({ page }) => {
+    const storeId = await loginViaUiAndEnterStore(page);
+    dashboard = storeUrl(storeId, '/dashboard');
+    customerList = storeUrl(storeId, '/customers');
+    const held = new Promise<void>(resolve => {
+      releaseDashboard = resolve;
+    });
+    const path = storePath(storeId, '/dashboard');
+    await page.route(
+      url => url.pathname === path || url.pathname.startsWith(`${path}/`),
+      async route => {
+        await held;
+        await route.continue();
+      }
+    );
+    await openCustomerCreate(page, storeId);
+  }
+);
 
 When('応答を止めたまま顧客を登録し、サイドバーのダッシュボードを押す', async ({ page }) => {
   const held = new Promise<void>(resolve => {
@@ -83,4 +119,30 @@ Then('取り直しが届く前に店舗のダッシュボードが表示され�
   await expect(page).toHaveURL(dashboard);
   await expect(page.getByRole('heading', { name: '顧客編集' })).toHaveCount(0);
   release();
+});
+
+When('ダッシュボードの読み込み中に、止めていた登録の応答を通す', async ({ page }) => {
+  const responded = page.waitForResponse(
+    response =>
+      response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/customers'
+  );
+  release();
+  await responded;
+});
+
+Then('登録の案内が出ても顧客一覧へは移らず、保存はまだ押せない', async ({ page }) => {
+  await expect(page.getByText('顧客を登録しました', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '保存中...', exact: true })).toBeDisabled();
+  expect(page.url()).not.toBe(customerList);
+});
+
+When('止めていたダッシュボードの読み込みを通す', async () => {
+  releaseDashboard();
+});
+
+// フックが遷移を譲らなければ、後から始まった顧客一覧への遷移が勝ち、ダッシュボードは描かれない
+Then('店舗のダッシュボードが表示され、登録は一度だけ送られている', async ({ page }) => {
+  await expect(page).toHaveURL(dashboard);
+  await expect(page.getByRole('heading', { name: '新規顧客登録' })).toHaveCount(0);
+  expect(sent).toBe(1);
 });

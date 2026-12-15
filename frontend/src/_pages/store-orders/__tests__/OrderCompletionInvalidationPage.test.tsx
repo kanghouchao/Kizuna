@@ -34,7 +34,10 @@ const meWith = (permissions: PermissionCode[]) =>
 const allPermissions: PermissionCode[] = ['ORDER_MANAGE', 'ORDER_CORRECT', 'POINT_ADJUST'];
 let mockStoreId = '1';
 let mockParams = { id: 'o1' };
-jest.mock('next/navigation', () => ({ useParams: () => mockParams }));
+jest.mock('next/navigation', () => ({
+  useParams: () => mockParams,
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+}));
 jest.mock('@/entities/user', () => ({
   ...jest.requireActual('@/entities/user'),
   useCurrentStoreId: () => mockStoreId,

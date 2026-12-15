@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useStoreContext } from '@/entities/user';
 import { Review, ReviewCommand, ReviewWriteResponse, reviewApi } from '@/entities/content/review';
 import {
+  type Destination,
   isConflict,
   isNotFound,
   isPreconditionFailed,
@@ -13,8 +14,12 @@ import { accessError } from '../ui/reviewErrors';
 /**
  * 口コミの書込み。結果不明の操作はタブ内のメモリに（操作名・本人・店舗）ごとに一つ残るので、
  * 一覧・詳細・受付・訂正のどの画面からも同じ要求で結果を確認できる。
+ * 成功の後は destinationOf が結果の口コミから選んだ画面へ移り、onDone は遷移以外の反映を持つ。
  */
-export function useReviewWrite(onDone: (review: Review) => void) {
+export function useReviewWrite(
+  destinationOf: (review: Review) => Destination | null,
+  onDone?: (review: Review) => void
+) {
   const storeId = useStoreContext().currentStoreId;
   const operation = useOperation('reviews', {
     storeId,
@@ -32,8 +37,9 @@ export function useReviewWrite(onDone: (review: Review) => void) {
       setDenied(null);
       setConflict(false);
       setMissing(false);
-      onDone(result.review);
+      onDone?.(result.review);
     },
+    successTo: (result: ReviewWriteResponse) => destinationOf(result.review),
     // 照会を返すので、照会が終わるまで busy が残る
     onFailure: async (error: unknown) => {
       if (isPreconditionFailed(error) || isConflict(error)) setConflict(true);

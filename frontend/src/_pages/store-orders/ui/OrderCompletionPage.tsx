@@ -177,9 +177,10 @@ function Completion({ id }: { id: string }) {
           if (!operation.isCurrent()) return;
           notify.success('オーダーを完了しました');
           if (completed.receipt_token) setReceiptToken(completed.receipt_token);
-          // 履歴を置き換え、戻るで完了済みの受注の画面へ帰らないようにする
-          else router.replace(backHref);
         },
+        // 履歴を置き換え、戻るで完了済みの受注の画面へ帰らないようにする
+        successTo: completed =>
+          operation.isCurrent() && !completed.receipt_token ? { replace: backHref } : null,
       }
     );
   };

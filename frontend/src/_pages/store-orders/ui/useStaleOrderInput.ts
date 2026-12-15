@@ -7,6 +7,7 @@ import {
   isNotFound,
   isPreconditionFailed,
   useVersionedWrite,
+  type Destination,
   type FieldErrorTarget,
   type KeyedResource,
 } from '@/shared/lib';
@@ -32,6 +33,7 @@ interface OrderWriteOptions<R> {
   /** 412 以外の失敗の案内。サーバが対処の分かる文言を返すので、画面ごとの文言で受ける */
   failure: (error: unknown) => unknown;
   onSuccess?: (result: R) => unknown;
+  successTo?: Destination | ((result: R) => Destination | null);
   /** 412 以外の失敗の反映 */
   onFailure?: (error: unknown) => unknown;
   form?: FieldErrorTarget;

@@ -263,10 +263,9 @@ export default function OrderEditPage() {
           notify.error(getApiErrorMessage(error, '受注の更新に失敗しました'));
         },
         onSuccess: () => {
-          if (!operation.isCurrent()) return;
-          notify.success('受注を更新しました');
-          router.push(storePath(storeId, '/orders'));
+          if (operation.isCurrent()) notify.success('受注を更新しました');
         },
+        successTo: () => (operation.isCurrent() ? { push: storePath(storeId, '/orders') } : null),
       }
     );
   };

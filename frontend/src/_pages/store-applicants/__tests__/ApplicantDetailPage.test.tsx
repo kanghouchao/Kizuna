@@ -3,7 +3,10 @@ import { applicantApi, applicantAttachmentApi } from '@/entities/applicant';
 import { useMe } from '@/entities/user';
 import type { PermissionCode } from '@/entities/user';
 import ApplicantDetailPage from '../ui/ApplicantDetailPage';
-jest.mock('next/navigation', () => ({ useParams: () => ({ id: 'a' }) }));
+jest.mock('next/navigation', () => ({
+  useParams: () => ({ id: 'a' }),
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+}));
 jest.mock('@/entities/user', () => ({
   ...jest.requireActual('@/entities/user'),
   useCurrentStoreId: () => '1',

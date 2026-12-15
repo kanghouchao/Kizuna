@@ -5,7 +5,10 @@ import type { PermissionCode } from '@/entities/user';
 import { notify } from '@/shared/notify';
 import { AdminMemberDetailPage } from '../ui/AdminMemberDetailPage';
 
-jest.mock('next/navigation', () => ({ useParams: () => ({ id: '7' }) }));
+jest.mock('next/navigation', () => ({
+  useParams: () => ({ id: '7' }),
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+}));
 jest.mock('@/entities/member', () => ({
   ...jest.requireActual('@/entities/member'),
   adminMemberApi: { get: jest.fn(), pointEntries: jest.fn(), withdraw: jest.fn() },

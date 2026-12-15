@@ -1,7 +1,6 @@
 'use client';
 import Link from 'next/link';
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { SurveySearch, surveyApi } from '@/entities/survey';
 import { useListPage } from '@/shared/lib';
 import {
@@ -29,8 +28,7 @@ export function SurveysPage() {
 
 function Catalogue({ canManage }: SurveyCapabilities) {
   const storeId = useCurrentStoreId();
-  const router = useRouter();
-  const write = useSurveyWrite(result => router.push(writtenHref(storeId, result)));
+  const write = useSurveyWrite(result => ({ push: writtenHref(storeId, result) }));
   const guard = useGuardedRead(write.deny);
   const [search, setSearch] = useState<SurveySearch>({});
   const list = useListPage(

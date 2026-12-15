@@ -2,11 +2,15 @@ import { startTransition, useState } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { notify } from '@/shared/notify';
 import { useWrite } from '@/shared/lib';
+import { recordTransitionStart } from '../hooks/router-transitions';
+import type { WriteOptions } from '../hooks/useWrite';
 import { duplicate, formWith } from '../hooks/testing/field-error-test-support';
 
 jest.mock('@/shared/notify', () => ({
   notify: { success: jest.fn(), error: jest.fn(), warning: jest.fn() },
 }));
+const mockRouter = { push: jest.fn(), replace: jest.fn() };
+jest.mock('next/navigation', () => ({ useRouter: () => mockRouter }));
 
 const failure = '保存に失敗しました';
 const rejectWith = (status: number, error?: string) => () =>
@@ -183,18 +187,18 @@ describe('useWrite', () => {
     expect(result.current.busy).toBe(false);
   });
 
-  it('onSuccess が始めた遷移が反映されるまで busy を残す', async () => {
+  it('successTo への遷移が反映されるまで busy を残す', async () => {
     const { result } = renderHook(() => useWrite());
     const navigating = deferred();
     // router.push と同じく何も返さず、自分の transition の中で画面を進める
-    const push = () => {
+    mockRouter.push.mockImplementationOnce(() => {
       startTransition(async () => {
         await navigating.promise;
       });
-    };
+    });
 
     await act(async () => {
-      await result.current.write(async () => null, { failure, onSuccess: push });
+      await result.current.write(async () => null, { failure, successTo: { push: '/list' } });
     });
     expect(result.current.busy).toBe(true);
 
@@ -529,5 +533,116 @@ describe('useWrite', () => {
 
     expect(form.errors).toEqual({});
     expect(notify.error).toHaveBeenCalledWith('同じ名前が既に登録されています');
+  });
+  describe('行き先', () => {
+    // 応答を待つ間に利用者が遷移を始めたことは、instrumentation-client が呼ぶ記録の関数で起こす
+    const respondAfter = async (
+      options: WriteOptions<{ id: number }>,
+      during: () => void,
+      outcome: 'resolve' | 'reject' = 'resolve'
+    ) => {
+      const { result } = renderHook(() => useWrite());
+      const response = deferred<{ id: number }>();
+      let pending: Promise<unknown> = Promise.resolve();
+      await act(async () => {
+        pending = result.current.write(() => response.promise, options);
+      });
+      during();
+      await act(async () => {
+        if (outcome === 'resolve') response.resolve({ id: 7 });
+        else response.reject({ response: { status: 404, data: {} } });
+        await pending;
+      });
+      return result;
+    };
+
+    it.each([
+      ['push', { push: '/list' }],
+      ['replace', { replace: '/list' }],
+    ] as const)('成功の後に successTo へ %s で移る', async (method, successTo) => {
+      const result = await respondAfter({ failure, successTo }, () => {});
+
+      expect(mockRouter[method]).toHaveBeenCalledWith('/list');
+      expect(result.current.busy).toBe(false);
+    });
+
+    it('関数の successTo は結果を受け取り、null なら移らない', async () => {
+      const successTo = jest.fn(({ id }: { id: number }) =>
+        id === 7 ? { push: `/items/${id}` } : null
+      );
+      await respondAfter({ failure, successTo }, () => {});
+      expect(successTo).toHaveBeenCalledWith({ id: 7 });
+      expect(mockRouter.push).toHaveBeenCalledWith('/items/7');
+
+      jest.clearAllMocks();
+      const result = await respondAfter({ failure, successTo: () => null }, () => {});
+      expect(mockRouter.push).not.toHaveBeenCalled();
+      expect(mockRouter.replace).not.toHaveBeenCalled();
+      expect(result.current.busy).toBe(false);
+    });
+
+    it('応答を待つ間に別のパスへの遷移が始まったら移らず、反映は呼び、busy を残して次を送らない', async () => {
+      const onSuccess = jest.fn();
+      const result = await respondAfter({ failure, successTo: { push: '/list' }, onSuccess }, () =>
+        recordTransitionStart('/dashboard')
+      );
+
+      expect(mockRouter.push).not.toHaveBeenCalled();
+      expect(onSuccess).toHaveBeenCalledWith({ id: 7 });
+      expect(result.current.busy).toBe(true);
+      const send = jest.fn(async () => null);
+      let second;
+      await act(async () => {
+        second = await result.current.write(send, { failure });
+      });
+      expect(second).toBe('refused');
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['クエリだけを変える遷移', () => recordTransitionStart('/?status=open')],
+      [
+        '別のパスへ移って元のパスへ戻る遷移',
+        () => {
+          recordTransitionStart('/dashboard');
+          recordTransitionStart('http://localhost/');
+        },
+      ],
+    ])('応答を待つ間の%sは離れた扱いにせず、successTo へ移る', async (_, during) => {
+      const result = await respondAfter({ failure, successTo: { push: '/list' } }, during);
+
+      expect(mockRouter.push).toHaveBeenCalledWith('/list');
+      expect(result.current.busy).toBe(false);
+    });
+
+    it('失敗の後に failureTo がエラーから返した行き先へ移る', async () => {
+      const failureTo = jest.fn(() => ({ push: '/auth/login' }));
+      const result = await respondAfter({ failure, failureTo }, () => {}, 'reject');
+
+      expect(failureTo).toHaveBeenCalledWith({ response: { status: 404, data: {} } });
+      expect(mockRouter.push).toHaveBeenCalledWith('/auth/login');
+      expect(result.current.busy).toBe(false);
+    });
+
+    it('失敗の応答を待つ間に別のパスへの遷移が始まったら移らず、onFailure は呼び、busy を残す', async () => {
+      const onFailure = jest.fn();
+      const result = await respondAfter(
+        { failure, failureTo: () => ({ push: '/auth/login' }), onFailure },
+        () => recordTransitionStart('/dashboard'),
+        'reject'
+      );
+
+      expect(mockRouter.push).not.toHaveBeenCalled();
+      expect(onFailure).toHaveBeenCalled();
+      expect(result.current.busy).toBe(true);
+    });
+
+    it('行き先が無ければ、応答を待つ間に離れても busy を戻す', async () => {
+      const result = await respondAfter({ failure, successTo: () => null }, () =>
+        recordTransitionStart('/dashboard')
+      );
+
+      expect(result.current.busy).toBe(false);
+    });
   });
 });

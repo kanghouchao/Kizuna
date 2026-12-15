@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { staffApi } from '@/entities/user';
 import { GrantForm, toGrantRequest, type GrantFormValues } from '@/features/staff-management';
 import {
@@ -19,8 +18,6 @@ interface StaffCreateValues extends GrantFormValues {
 }
 
 export default function StaffCreatePage() {
-  const router = useRouter();
-
   const { busy, write } = useWrite();
 
   const submit = async (values: StaffCreateValues, form: FieldErrorTarget) => {
@@ -35,7 +32,7 @@ export default function StaffCreatePage() {
       {
         success: '従業員を追加しました',
         failure: '従業員の追加に失敗しました',
-        onSuccess: () => router.push(LIST_HREF),
+        successTo: { push: LIST_HREF },
         form,
       }
     );

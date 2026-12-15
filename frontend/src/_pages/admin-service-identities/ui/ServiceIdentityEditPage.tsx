@@ -1,6 +1,6 @@
 'use client';
 
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import { serviceIdentityApi } from '@/entities/user';
 import {
   GrantForm,
@@ -17,7 +17,6 @@ export default function ServiceIdentityEditPage() {
   const rawId = useParams<{ id: string }>()?.id;
   // 数字でない id は指せるサービスIDが無いので、取りに行かず notFound として扱う
   const id = rawId !== undefined && /^\d+$/.test(rawId) ? Number(rawId) : null;
-  const router = useRouter();
   const detail = useResource(id !== null ? () => serviceIdentityApi.get(id) : null, [id]);
   const writer = useVersionedWrite(detail.reload);
   const failure = id !== null ? detail.failure : 'notFound';
@@ -63,7 +62,7 @@ export default function ServiceIdentityEditPage() {
       {
         success: '権限を更新しました',
         failure: '権限の更新に失敗しました',
-        onSuccess: () => router.push(LIST_HREF),
+        successTo: { push: LIST_HREF },
       }
     );
   };

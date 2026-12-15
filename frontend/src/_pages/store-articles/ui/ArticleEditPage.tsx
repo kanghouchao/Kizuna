@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import { Article, ArticleInput, articleApi } from '@/entities/content/article';
 import {
   PublicationFields,
@@ -39,7 +39,6 @@ export function ArticleEditPage() {
 function ArticleEdit() {
   const storeId = useCurrentStoreId();
   const id = useParams<{ id: string }>().id;
-  const router = useRouter();
   const detail = useResource(() => articleApi.get(id), [id]);
   const writer = useVersionedWrite(detail.reload);
   const [deleting, setDeleting] = useState(false);
@@ -157,7 +156,7 @@ function ArticleEdit() {
           void writer.write(() => articleApi.remove(id, article.version), {
             success: '記事を削除しました',
             failure: '記事を削除できませんでした',
-            onSuccess: () => router.push(storePath(storeId, '/articles')),
+            successTo: { push: storePath(storeId, '/articles') },
           });
         }}
       />

@@ -1,6 +1,6 @@
 'use client';
 
-import { useRouter, useParams } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import { CustomerForm, CustomerFormData, toCustomerRequest } from './CustomerForm';
 import { CustomerContactsSection } from './CustomerContactsSection';
 import { MemberLinkSection } from './MemberLinkSection';
@@ -27,7 +27,6 @@ export default function CustomerEditPage() {
   const storeId = useCurrentStoreId();
   const params = useParams();
   const id = params.id as string;
-  const router = useRouter();
   const {
     data: customer,
     isLoading,
@@ -69,7 +68,7 @@ export default function CustomerEditPage() {
           notify.warning(getApiErrorMessage(error, '他の操作で更新されたため保存できませんでした'));
         else notify.error('顧客情報の更新に失敗しました');
       },
-      onSuccess: () => router.push(storePath(storeId, '/customers')),
+      successTo: { push: storePath(storeId, '/customers') },
     });
   };
 

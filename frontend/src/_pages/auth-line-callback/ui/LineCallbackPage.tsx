@@ -153,7 +153,7 @@ export default function LineCallbackPage() {
     await write(() => registerMember(values), {
       failure: '会員登録に失敗しました',
       // 消費済みのコールバック URL と使用済みフォームを履歴に残さない
-      onSuccess: landing => router.replace(landing),
+      successTo: landing => ({ replace: landing }),
       form,
     });
   };

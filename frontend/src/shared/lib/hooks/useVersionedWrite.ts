@@ -9,7 +9,7 @@ import {
   type FieldErrorPeers,
   type FieldErrorTarget,
 } from '../apiError';
-import { announceFailure, useWrite } from './useWrite';
+import { announceFailure, useWrite, type Destination, type WriteOptions } from './useWrite';
 
 /** 失敗の種類。画面は状態コードを自分で見分けず、これで案内と表示を選ぶ。 */
 export type WriteFailure = 'conflict' | 'notFound' | 'forbidden' | 'failed';
@@ -26,13 +26,17 @@ export interface VersionedWriteOptions<R, T = unknown> {
   success?: string;
   /** サーバが理由を返さなかったときの文言。関数を渡すとエラーと種類を受け取り、案内を任される。 */
   failure: string | ((error: unknown, kind: WriteFailure) => unknown);
-  /** 成功応答の反映（setData・行の差し替え・遷移等）。busy の残り方は useWrite に従う */
+  /** 成功応答の反映（setData・行の差し替え等）。遷移はしない。busy の残り方は useWrite に従う */
   onSuccess?: (result: R) => unknown;
   /**
    * 競合の標識・404 の取り直しの後に呼ぶ、失敗の反映。busy の残り方は useWrite に従う。
    * reloaded は 404 で取り直した結果で、他の種類では undefined。
    */
   onFailure?: (error: unknown, kind: WriteFailure, reloaded?: T) => unknown;
+  /** useWrite と同じ。成功の後の行き先 */
+  successTo?: WriteOptions<R>['successTo'];
+  /** useWrite と同じ。失敗の後の行き先を、エラーと種類から選ぶ */
+  failureTo?: (error: unknown, kind: WriteFailure) => Destination | null;
   /** useWrite と同じ。すべてを欄に出せた失敗は 'failed' で、競合を立てない。 */
   form?: FieldErrorTarget;
   /** useWrite と同じ。組で一つの誤りを出す欄の、組の他の欄 */
@@ -64,7 +68,16 @@ export function useVersionedWrite<T = void>(reloadTarget: () => T | Promise<T>) 
 
   const write = async <R>(
     send: () => Promise<R>,
-    { success, failure, onSuccess, onFailure, form, fieldErrorPeers }: VersionedWriteOptions<R, T>
+    {
+      success,
+      failure,
+      onSuccess,
+      onFailure,
+      successTo,
+      failureTo,
+      form,
+      fieldErrorPeers,
+    }: VersionedWriteOptions<R, T>
   ): Promise<WriteOutcome> => {
     if (conflictRef.current) return 'refused';
     // すべてを欄に出せた失敗では failure が呼ばれず、種類は failed のまま残る
@@ -79,6 +92,8 @@ export function useVersionedWrite<T = void>(reloadTarget: () => T | Promise<T>) 
         );
       },
       onSuccess,
+      successTo,
+      failureTo: failureTo && (error => failureTo(error, failedAs)),
       form,
       fieldErrorPeers,
       onFailure: error => {

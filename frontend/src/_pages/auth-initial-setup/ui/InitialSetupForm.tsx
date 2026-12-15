@@ -1,7 +1,6 @@
 'use client';
 
 import { useForm } from 'react-hook-form';
-import { useRouter } from 'next/navigation';
 import { notify } from '@/shared/notify';
 import { authApi, initialSetupApi, InitialSetupRequest } from '@/entities/user';
 import { completeLogin } from '@/features/login';
@@ -19,7 +18,6 @@ interface InitialSetupFormValues extends InitialSetupRequest {
 
 /** 最初の管理者の登録フォーム。登録後はそのままログインして管理画面へ遷移する。 */
 export function InitialSetupForm() {
-  const router = useRouter();
   const form = useForm<InitialSetupFormValues>({
     defaultValues: { email: '', display_name: '', password: '', confirm_password: '' },
   });
@@ -53,16 +51,10 @@ export function InitialSetupForm() {
             : getApiErrorMessage(error, '登録に失敗しました')
         ),
       onSuccess: landing => {
-        if (landing !== null) {
-          router.push(landing);
-          return;
-        }
-        notify.success('登録が完了しました。ログインしてください');
-        router.push('/auth/login');
+        if (landing === null) notify.success('登録が完了しました。ログインしてください');
       },
-      onFailure: error => {
-        if (isNotFound(error)) router.push('/auth/login');
-      },
+      successTo: landing => ({ push: landing ?? '/auth/login' }),
+      failureTo: error => (isNotFound(error) ? { push: '/auth/login' } : null),
       form,
     });
   };

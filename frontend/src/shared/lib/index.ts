@@ -26,6 +26,7 @@ export { useResource } from './hooks/useResource';
 export { useDeleteAction } from './hooks/useDeleteAction';
 export { useBlobDownload } from './hooks/useBlobDownload';
 export { useWrite } from './hooks/useWrite';
+export type { Destination } from './hooks/useWrite';
 export { useVersionedWrite } from './hooks/useVersionedWrite';
 export type { WriteFailure, WriteOutcome } from './hooks/useVersionedWrite';
 export { useHeldRow } from './hooks/useHeldRow';

@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import {
   MePending,
   hasPermission,
@@ -36,7 +36,6 @@ export function ReviewEditPage() {
 /** 訂正再受付は旧記録を取り下げて新しい口コミを作るので、成功後は訂正先の詳細へ移る。 */
 function Edit({ id, canOrder }: { id: string; canOrder: boolean }) {
   const storeId = useCurrentStoreId();
-  const router = useRouter();
   const [access, setAccess] = useState<string | null>(null);
   const detail = useResource(() => {
     setAccess(null);
@@ -45,9 +44,9 @@ function Edit({ id, canOrder }: { id: string; canOrder: boolean }) {
       throw error;
     });
   }, [id]);
-  const write = useReviewWrite(review =>
-    router.replace(storePath(storeId, `/reviews/${review.id}`))
-  );
+  const write = useReviewWrite(review => ({
+    replace: storePath(storeId, `/reviews/${review.id}`),
+  }));
   const detailHref = storePath(storeId, `/reviews/${id}`);
   const row = detail.data;
   return (

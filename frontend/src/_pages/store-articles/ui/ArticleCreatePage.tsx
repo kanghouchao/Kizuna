@@ -1,5 +1,4 @@
 'use client';
-import { useRouter } from 'next/navigation';
 import { ArticleInput, articleApi } from '@/entities/content/article';
 import { storePath, useWrite } from '@/shared/lib';
 import { Card, CardContent } from '@/shared/ui';
@@ -18,13 +17,12 @@ export function ArticleCreatePage() {
 
 function ArticleCreate() {
   const storeId = useCurrentStoreId();
-  const router = useRouter();
   const { busy, write } = useWrite();
   const submit = async (input: ArticleInput) => {
     await write(() => articleApi.create(input), {
       success: '記事を作成しました',
       failure: '記事を作成できませんでした',
-      onSuccess: ({ id }) => router.push(storePath(storeId, `/articles/${id}/edit`)),
+      successTo: ({ id }) => ({ push: storePath(storeId, `/articles/${id}/edit`) }),
     });
   };
   return (

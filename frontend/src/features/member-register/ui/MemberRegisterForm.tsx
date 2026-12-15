@@ -1,7 +1,6 @@
 'use client';
 
 import { useForm } from 'react-hook-form';
-import { useRouter } from 'next/navigation';
 import { notify } from '@/shared/notify';
 import { landSession, storeSessionToken } from '@/shared/api';
 import { memberApi, MemberRegisterRequest } from '@/entities/member';
@@ -19,7 +18,6 @@ import {
  * 登録成功後はそのままログインし、ログイン画面から持ち越した戻り先、無ければ会員ポータルのホームへ遷移する。
  */
 export function MemberRegisterForm() {
-  const router = useRouter();
   const form = useForm<MemberRegisterRequest>({
     defaultValues: { email: '', password: '', display_name: '' },
   });
@@ -48,13 +46,9 @@ export function MemberRegisterForm() {
     await write(() => registerAndLogin(values), {
       failure: '登録に失敗しました',
       onSuccess: landing => {
-        if (landing !== null) {
-          router.push(landing);
-          return;
-        }
-        notify.success('登録が完了しました。ログインしてください');
-        router.push(loginPath({ next: loginReturnTarget() }));
+        if (landing === null) notify.success('登録が完了しました。ログインしてください');
       },
+      successTo: landing => ({ push: landing ?? loginPath({ next: loginReturnTarget() }) }),
       form,
     });
   };

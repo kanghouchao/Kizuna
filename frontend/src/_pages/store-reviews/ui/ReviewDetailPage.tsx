@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import {
   MePending,
   hasPermission,
@@ -48,7 +48,6 @@ function Detail({
   canOrder: boolean;
 }) {
   const storeId = useCurrentStoreId();
-  const router = useRouter();
   const [editor, setEditor] = useState<DetailEditor | null>(null);
   const [latest, setLatest] = useState<Review | undefined>();
   const [revision, setRevision] = useState(0);
@@ -56,12 +55,14 @@ function Detail({
   useEffect(() => {
     if (editor) operationHeading.current?.focus();
   }, [editor]);
-  const write = useReviewWrite(review => {
-    setEditor(null);
-    // 同じ要求の再確認は別の口コミ（受付・訂正先）の結果を返しうる
-    if (review.id === id) setLatest(review);
-    else router.push(storePath(storeId, `/reviews/${review.id}`));
-  });
+  // 同じ要求の再確認は別の口コミ（受付・訂正先）の結果を返しうる
+  const write = useReviewWrite(
+    review => (review.id === id ? null : { push: storePath(storeId, `/reviews/${review.id}`) }),
+    review => {
+      setEditor(null);
+      if (review.id === id) setLatest(review);
+    }
+  );
   const settled = !write.denied && !write.conflict;
   return (
     <div className="space-y-6">

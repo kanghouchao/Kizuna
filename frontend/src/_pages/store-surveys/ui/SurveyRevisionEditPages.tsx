@@ -50,7 +50,7 @@ function RevisionMissing() {
 function Replace({ sid, rid }: { sid: string; rid: string }) {
   const storeId = useCurrentStoreId();
   const router = useRouter();
-  const write = useSurveyWrite(result => router.replace(writtenHref(storeId, result)));
+  const write = useSurveyWrite(result => ({ replace: writtenHref(storeId, result) }));
   const refresher = useSurveyRefresh(write, () => router.replace(surveyListHref(storeId)));
   const guard = useGuardedRead(write.deny);
   const detail = useResource(() => guard(() => surveyApi.revision(sid, rid)), [sid, rid]);
@@ -116,7 +116,7 @@ function Replace({ sid, rid }: { sid: string; rid: string }) {
 function Revise({ sid, from }: { sid: string; from: string | null }) {
   const storeId = useCurrentStoreId();
   const router = useRouter();
-  const write = useSurveyWrite(result => router.replace(writtenHref(storeId, result)));
+  const write = useSurveyWrite(result => ({ replace: writtenHref(storeId, result) }));
   const refresher = useSurveyRefresh(write, () => router.replace(surveyListHref(storeId)));
   const guard = useGuardedRead(write.deny);
   const detail = useResource(

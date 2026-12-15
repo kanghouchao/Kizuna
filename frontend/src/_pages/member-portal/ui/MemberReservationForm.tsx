@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { memberOrderApplicationApi } from '@/entities/order';
@@ -51,7 +50,6 @@ export function MemberReservationForm({
   /** 渡すと見出しの横に「店舗を選び直す」を出す。 */
   onChangeStore?: () => void;
 }) {
-  const router = useRouter();
   const { busy, write } = useWrite();
 
   const form = useForm<ReservationFormValues>({
@@ -113,7 +111,7 @@ export function MemberReservationForm({
       {
         success: '予約を申請しました',
         failure: '予約の申請に失敗しました',
-        onSuccess: () => router.push('/member/reservations/'),
+        successTo: { push: '/member/reservations/' },
       }
     );
 

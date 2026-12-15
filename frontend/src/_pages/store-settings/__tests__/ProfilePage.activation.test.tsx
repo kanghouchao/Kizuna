@@ -6,7 +6,10 @@ import StoreProfilePage from '../ui/ProfilePage';
 
 // 店舗コンテキストは実物を使う。取り直しの失敗で直前の一覧が残る契約ごと、稼働の止め方を確かめる
 jest.mock('@/entities/user/api/auth', () => ({ authApi: { stores: jest.fn() } }));
-jest.mock('next/navigation', () => ({ usePathname: () => '/store/1/settings/profile' }));
+jest.mock('next/navigation', () => ({
+  usePathname: () => '/store/1/settings/profile',
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+}));
 
 jest.mock('@/entities/store-profile', () => ({
   storeProfileApi: { get: jest.fn(), update: jest.fn(), activate: jest.fn() },

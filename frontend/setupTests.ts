@@ -39,3 +39,17 @@ if (typeof window !== 'undefined') {
       class PointerEventStub extends MouseEvent {} as unknown as typeof PointerEvent;
   }
 }
+
+// useWrite が useRouter を呼ぶので、App Router の文脈なしに部品を描くテストのために既定の router を与える。
+// 自前で next/navigation を mock するテストはそちらが優先する。毎回同じ object を返し、呼び出しを見られる
+jest.mock('next/navigation', () => {
+  const router = {
+    push: jest.fn(),
+    replace: jest.fn(),
+    back: jest.fn(),
+    forward: jest.fn(),
+    refresh: jest.fn(),
+    prefetch: jest.fn(),
+  };
+  return { ...jest.requireActual('next/navigation'), useRouter: () => router };
+});

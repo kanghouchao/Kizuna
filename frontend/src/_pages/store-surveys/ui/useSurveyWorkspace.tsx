@@ -22,13 +22,17 @@ export function useSurveyWorkspace(here: string) {
   const [task, setTask] = useState<SurveyTask | null>(null);
   const [taskKey, setTaskKey] = useState(0);
   const [open, setOpen] = useState(false);
-  const write = useSurveyWrite(result => {
-    setTask(null);
-    setOpen(false);
-    const target = writtenHref(storeId, result);
-    if (target === here) setEpoch(n => n + 1);
-    else router.push(target);
-  });
+  const write = useSurveyWrite(
+    result => {
+      const target = writtenHref(storeId, result);
+      return target === here ? null : { push: target };
+    },
+    result => {
+      setTask(null);
+      setOpen(false);
+      if (writtenHref(storeId, result) === here) setEpoch(n => n + 1);
+    }
+  );
   const refresher = useSurveyRefresh(write, () => {
     setTask(null);
     setOpen(false);

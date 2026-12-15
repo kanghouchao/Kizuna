@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { OrderApplicationDetail, orderApplicationApi } from '@/entities/order';
 import { useCurrentStoreId, useStoreContext } from '@/entities/user';
 import { getApiErrorMessage, useKeyedResource, useVersionedWrite } from '@/shared/lib';
@@ -26,7 +26,6 @@ export default function OrderApplicationConfirmPage() {
  */
 function ApplicationConfirm({ id }: { id: string }) {
   const storeId = useCurrentStoreId();
-  const router = useRouter();
   // 一覧から渡された検索条件。戻る・確定後の遷移で同じ条件の作業キューへ帰る
   const backHref = orderListHref(storeId, useSearchParams().toString());
   const confirmation = useOrderConfirmation(id);
@@ -92,7 +91,7 @@ function ApplicationConfirm({ id }: { id: string }) {
         // 指名の再検証や失効など、サーバは対処方法を含む文言を返す。汎用文言に潰さない
         failure: error => notify.error(getApiErrorMessage(error, '予約の確定に失敗しました')),
         // 履歴を置き換え、戻るで処理済みの申請の画面へ帰らないようにする
-        onSuccess: () => router.replace(backHref),
+        successTo: { replace: backHref },
       },
       { onStale: markStale, onReload: reloadKeepingInput }
     );

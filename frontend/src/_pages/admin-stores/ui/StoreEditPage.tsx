@@ -114,7 +114,7 @@ function StoreEditForm({
       {
         success: '店舗情報を更新しました',
         failure: '更新に失敗しました。入力内容をご確認ください',
-        onSuccess: () => router.push('/admin/stores'),
+        successTo: { push: '/admin/stores' },
         form,
       }
     );
