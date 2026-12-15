@@ -15,18 +15,21 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 
 /**
- * 既にある資源への書き込みが {@code If-Match} を受けることを、全 handler の列挙で検証する（backend/AGENTS.md の Status codes）。 対象は
- * PUT / PATCH / DELETE のすべてと、URL が資源を指す POST（パス変数を持つか {@code /me/} 配下）。 版を受けない書き込みは {@link
- * #WITHOUT_IF_MATCH} に理由と共に名指す。パス変数も {@code /me/} も持たない POST は新規作成として見ない。
+ * 既にある資源への書き込みが {@code If-Match} を受けることを、全 handler の列挙で検証する（backend/AGENTS.md の Status codes）。 POST
+ * / PUT / PATCH / DELETE のうち版を受けないものは、新規作成も含めてすべて {@link #WITHOUT_IF_MATCH} に理由と共に名指す。 URL
+ * からは操作と新規作成を見分けられないので、名指した理由が正しいかはレビューに依る。
  */
 class IfMatchRequirementTests {
 
+  private static final String CREATION = "新規作成。照合する版がまだ無い";
   private static final String ADDITION = "配下への追加（新規作成）。照合する版がまだ無い";
+  private static final String SESSION = "セッションの開始・更新・終了。読んだ資源の版を持たない";
+  private static final String ONE_TIME_TOKEN = "匿名の一度きりのトークン。呼び出し側は対象を読んでいない";
   private static final String OPERATION_KEY = "操作キーを持つ。再送は鍵の命中で答える";
   private static final String REPLACEMENT = "置き換えの操作。最後の 1 回が前の結果を無効にする";
   private static final String READ = "読み取り。状態を変えない";
 
-  /** {@code If-Match} を受けない書き込みと、その理由。足すのはリポジトリの所有者の決定による。 */
+  /** {@code If-Match} を受けない要求と、その理由。置き換えの操作を足すのはリポジトリの所有者の決定による。 */
   private static final Map<String, String> WITHOUT_IF_MATCH =
       Map.ofEntries(
           Map.entry("POST /casts/{id}/invitation", REPLACEMENT),
@@ -50,27 +53,64 @@ class IfMatchRequirementTests {
           Map.entry("POST /me/shift-requests", ADDITION),
           Map.entry("POST /me/shift-requests/changes", ADDITION),
           Map.entry("POST /me/statement-acceptances", ADDITION),
+          Map.entry("POST /advertising-costs", CREATION),
+          Map.entry("POST /applicants", CREATION),
+          Map.entry("POST /articles", CREATION),
+          Map.entry("POST /attendances", CREATION),
+          Map.entry("POST /benefit-rules", CREATION),
+          Map.entry("POST /bonus-awards", CREATION),
+          Map.entry("POST /casts", CREATION),
+          Map.entry("POST /casts/fields", CREATION),
+          Map.entry("POST /customers", CREATION),
+          Map.entry("POST /files", CREATION),
+          Map.entry("POST /media", CREATION),
+          Map.entry("POST /member-notification-deliveries", CREATION),
+          Map.entry("POST /members", CREATION),
+          Map.entry("POST /notification-deliveries", CREATION),
+          Map.entry("POST /order-applications/public", CREATION),
+          Map.entry("POST /orders", CREATION),
+          Map.entry("POST /reviews", CREATION),
+          Map.entry("POST /roles", CREATION),
+          Map.entry("POST /service-identities", CREATION),
+          Map.entry("POST /services", CREATION),
+          Map.entry("POST /shifts", CREATION),
+          Map.entry("POST /staff", CREATION),
+          Map.entry("POST /stores", CREATION),
+          Map.entry("POST /surveys", CREATION),
+          Map.entry("POST /task-executions", CREATION),
+          Map.entry("POST /auth/initial-setup", CREATION),
+          Map.entry("POST /auth/line/register", CREATION),
+          Map.entry("POST /auth/login", SESSION),
+          Map.entry("POST /auth/logout", SESSION),
+          Map.entry("POST /auth/refresh", SESSION),
+          Map.entry("POST /auth/line/login", SESSION),
+          Map.entry("POST /auth/email-verification/confirmation", ONE_TIME_TOKEN),
+          Map.entry("POST /cast-invitations/acceptance", ONE_TIME_TOKEN),
+          Map.entry("POST /cast-invitations/acceptance/existing", ONE_TIME_TOKEN),
+          Map.entry("POST /cast-invitations/view", READ),
+          Map.entry("POST /orders/preview", READ),
           Map.entry("POST /customers/{customerId}/merge-preview", READ));
 
-  private static final Set<RequestMethod> ALWAYS =
-      Set.of(RequestMethod.PUT, RequestMethod.PATCH, RequestMethod.DELETE);
+  private static final Set<RequestMethod> WRITES =
+      Set.of(RequestMethod.POST, RequestMethod.PUT, RequestMethod.PATCH, RequestMethod.DELETE);
 
   @Test
-  @DisplayName("既にある資源への書き込みのうち If-Match を受けないものが、名指した一覧と一致すること")
+  @DisplayName("書き込みのうち If-Match を受けないものが、名指した一覧と一致すること")
   void writesWithoutIfMatchAreExactlyTheNamedOnes() throws Exception {
     Set<String> subject = new TreeSet<>();
     Set<String> without = new TreeSet<>();
     for (ControllerHandlers.Handler handler : ControllerHandlers.all()) {
       boolean versioned = takesIfMatch(handler.method());
       for (String endpoint : endpoints(handler)) {
-        if (!addressesExistingResource(endpoint)) continue;
+        RequestMethod verb = RequestMethod.valueOf(endpoint.substring(0, endpoint.indexOf(' ')));
+        if (!WRITES.contains(verb)) continue;
         subject.add(endpoint);
         if (!versioned) without.add(endpoint);
       }
     }
 
     // 暗黙の no-op 防止: 走査が If-Match を受ける書き込みを実際に捉えていること
-    assertThat(subject).as("既にある資源への書き込み").hasSizeGreaterThan(WITHOUT_IF_MATCH.size());
+    assertThat(subject).as("書き込みの端点").hasSizeGreaterThan(WITHOUT_IF_MATCH.size());
 
     assertThat(without)
         .as(
@@ -84,20 +124,15 @@ class IfMatchRequirementTests {
         .anyMatch(p -> p.isAnnotationPresent(IfMatchVersion.class));
   }
 
-  private static boolean addressesExistingResource(String endpoint) {
-    String[] parts = endpoint.split(" ", 2);
-    if (ALWAYS.contains(RequestMethod.valueOf(parts[0]))) return true;
-    return parts[0].equals("POST") && (parts[1].contains("{") || parts[1].startsWith("/me/"));
-  }
-
-  /** 型と方法の映射を Spring と同じく合成し、「POST /orders/{id}/completion」の形で返す。 */
+  /** 型とメソッドの映射を Spring と同じく合成し、「POST /orders/{id}/completion」の形で返す。 */
   private static Set<String> endpoints(ControllerHandlers.Handler handler) {
     RequestMapping onType =
         AnnotatedElementUtils.findMergedAnnotation(handler.type(), RequestMapping.class);
     RequestMapping onMethod =
         AnnotatedElementUtils.findMergedAnnotation(handler.method(), RequestMapping.class);
+    // HttpExchange だけの handler は映射を読めない。黙って飛ばさず、ここで落として対応を促す
+    assertThat(onMethod).as(handler.name() + " の RequestMapping").isNotNull();
     Set<String> endpoints = new TreeSet<>();
-    if (onMethod == null) return endpoints;
     String[] prefixes = onType == null ? new String[0] : onType.path();
     for (RequestMethod verb : onMethod.method()) {
       for (String prefix : prefixes.length == 0 ? new String[] {""} : prefixes) {

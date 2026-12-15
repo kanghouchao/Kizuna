@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 
@@ -45,7 +46,8 @@ class RequestVersionFieldTests {
         if (parameter.isAnnotationPresent(RequestBody.class)) {
           collect(parameter.getParameterizedType(), bodies, found);
         }
-        RequestParam query = parameter.getAnnotation(RequestParam.class);
+        RequestParam query =
+            AnnotatedElementUtils.findMergedAnnotation(parameter, RequestParam.class);
         if (query != null) {
           String name = query.name().isEmpty() ? parameter.getName() : query.name();
           if (namesVersion(name)) found.add(handler.name() + "?" + name);
