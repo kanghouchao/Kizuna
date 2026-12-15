@@ -599,6 +599,21 @@ describe('useWrite', () => {
       expect(send).not.toHaveBeenCalled();
     });
 
+    it('遷移を譲った後は、onSuccess が返した promise が終わっても busy を残す', async () => {
+      const reloaded = deferred();
+      const result = await respondAfter(
+        { failure, successTo: { push: '/list' }, onSuccess: () => reloaded.promise },
+        () => recordTransitionStart('/dashboard')
+      );
+
+      await act(async () => {
+        reloaded.resolve();
+      });
+
+      expect(mockRouter.push).not.toHaveBeenCalled();
+      expect(result.current.busy).toBe(true);
+    });
+
     it.each([
       ['クエリだけを変える遷移', () => recordTransitionStart('/?status=open')],
       [
