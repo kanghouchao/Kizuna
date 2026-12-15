@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { validateContactValue } from '../lib/contactValidation';
 import { useForm, useWatch } from 'react-hook-form';
 import { customerApi, ContactInput, ContactResponse, ContactState } from '@/entities/customer';
-import { useListPage, useVersionedWrite, type WriteOutcome } from '@/shared/lib';
+import { isConflict, useListPage, useVersionedWrite, type WriteOutcome } from '@/shared/lib';
 import { contactFailure } from '../lib/contactFailure';
 import {
   Button,
@@ -64,6 +64,8 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
   const resync = async (outcome: WriteOutcome) => {
     if (outcome === 'conflict') await writer.reload();
   };
+  // 409 は同じ一覧の別の行（優先に指定された連絡先）が変わったときにも返る。送信中のまま一覧を取り直す
+  const reloadOnConflict = (error: unknown) => (isConflict(error) ? writer.reload() : undefined);
   const [permission, setPermission] = useState<{
     contact: ContactResponse;
     purpose: ContactPurpose;
@@ -94,6 +96,7 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
       await writer.write(operation, {
         success: '連絡先を更新しました',
         failure: contactFailure('連絡先を更新できませんでした'),
+        onFailure: reloadOnConflict,
         onSuccess: refresh,
       })
     );
@@ -108,6 +111,7 @@ export function CustomerContactsSection({ customerId }: { customerId: string }) 
         {
           success: '連絡先を保存しました',
           failure: contactFailure('連絡先を保存できませんでした'),
+          onFailure: reloadOnConflict,
           onSuccess: () => {
             setOpen(false);
             void refresh();

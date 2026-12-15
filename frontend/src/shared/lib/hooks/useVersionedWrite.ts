@@ -2,7 +2,6 @@
 
 import { useRef, useState } from 'react';
 import {
-  isConflict,
   isForbidden,
   isNotFound,
   isPreconditionFailed,
@@ -37,23 +36,22 @@ export interface VersionedWriteOptions<R, T = unknown> {
   successTo?: WriteOptions<R>['successTo'];
   /** useWrite と同じ。失敗の後の行き先を、エラーと種類から選ぶ */
   failureTo?: (error: unknown, kind: WriteFailure) => Destination | null;
-  /** useWrite と同じ。すべてを欄に出せた失敗は 'failed' で、競合を立てない。 */
+  /** useWrite と同じ */
   form?: FieldErrorTarget;
   /** useWrite と同じ。組で一つの誤りを出す欄の、組の他の欄 */
   fieldErrorPeers?: FieldErrorPeers;
 }
 
 const failureKind = (error: unknown): WriteFailure => {
-  if (isPreconditionFailed(error) || isConflict(error)) return 'conflict';
+  if (isPreconditionFailed(error)) return 'conflict';
   if (isNotFound(error)) return 'notFound';
   return isForbidden(error) ? 'forbidden' : 'failed';
 };
 
 /**
- * version を往復する書き込みのライフサイクル。412（If-Match の版が古い）と、版を本文で送るモジュールの
- * 409 は「表示中の対象が古いかもしれない」合図で、競合フラグを立て、取り直す（reload）まで次を送らない。
- * details をすべて form の欄に出せた 409（値の重複等）は対象が古い合図ではないので除く。404 は即座に取り直す。
- * useOperation の 409（受領内容の不一致）は確定した結果で取り直さない。別物として扱う。
+ * version を往復する書き込みのライフサイクル。412（If-Match の版が古い）は「表示中の対象が古い」合図で、
+ * 競合フラグを立て、取り直す（reload）まで次を送らない。404 は即座に取り直す。
+ * 409 は保存済みのデータと両立しない拒否で、取り直しても変わらないので、ほかの失敗と同じく failed にする。
  */
 export function useVersionedWrite<T = void>(reloadTarget: () => T | Promise<T>) {
   const conflictRef = useRef(false);

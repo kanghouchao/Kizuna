@@ -335,6 +335,7 @@ export default function OrderEditPage() {
             order={current}
             writer={writer}
             stale={stale}
+            reseeding={keepingInput}
             onStale={markStale}
             onLoadLatest={() => void loadLatest()}
             // 進行操作の応答と業務の競合後の取り直しでは、未保存の編集内容を保持する
@@ -598,7 +599,10 @@ export default function OrderEditPage() {
                     >
                       キャンセル
                     </Button>
-                    <Button type="submit" disabled={busy || writer.conflict || stale}>
+                    <Button
+                      type="submit"
+                      disabled={busy || writer.conflict || stale || keepingInput}
+                    >
                       {busy ? '保存中...' : '保存'}
                     </Button>
                   </div>

@@ -41,6 +41,7 @@ function Harness({
       order={order}
       writer={writer}
       stale={stale}
+      reseeding={false}
       onStale={onStale}
       onLoadLatest={() => void writer.reload()}
       onOrderUpdated={onOrderUpdated}
@@ -126,7 +127,7 @@ test('開始の版競合では取り直さずに画面へ伝え、最新を読�
   await waitFor(() => expect(orderApi.start).toHaveBeenLastCalledWith('o1', 2, '提供開始'));
 });
 
-test('業務の競合ではサーバの文言を節に出し、取り直すまで開始を塞ぐ', async () => {
+test('業務の競合ではサーバの文言を節に出し、受注を取り直す', async () => {
   (orderApi.start as jest.Mock).mockRejectedValue({
     isAxiosError: true,
     response: { status: 409, data: { error: '本人拒否の処置が必要です' } },
@@ -143,7 +144,6 @@ test('業務の競合ではサーバの文言を節に出し、取り直すま�
   fireEvent.click(screen.getByRole('button', { name: 'サービスを開始' }));
   await screen.findByText('本人拒否の処置が必要です');
   await waitFor(() => expect(onReload).toHaveBeenCalledTimes(1));
-  expect(screen.getByRole('button', { name: 'サービスを開始' })).toBeDisabled();
   await act(async () => settle());
   expect(await screen.findByRole('button', { name: 'サービスを開始' })).toBeEnabled();
 });

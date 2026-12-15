@@ -37,9 +37,9 @@ export function getApiErrorMessage(error: unknown, fallback: string): string {
 }
 
 /**
- * 楽観ロック競合（409）か。version を往復する編集フォームが、競合を「保存失敗」一般と
- * 区別して一覧の再取得へ倒すために使う。再取得しないと編集対象が古い version を抱えたままになり、
- * 再試行も閉じ直しも同じ 409 を繰り返す。
+ * 要求は正しいが、保存済みのデータと両立しない（409）か。値の重複のように取り直しても変わらない拒否が多いので、
+ * 画面が見せているもの（前提の対象の版、試算の条件、同じ一覧の別の行）が変わったと分かる書き込みだけが、
+ * これで見分けて取り直す。表示中の対象そのものの版の食い違いは 412（isPreconditionFailed）。
  */
 export function isConflict(error: unknown): boolean {
   return statusOf(error) === 409;

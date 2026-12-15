@@ -83,7 +83,7 @@ test('取得した版で登録し、詳細へ戻る', async () => {
   expect(notify.success).toHaveBeenCalledWith('在籍を登録しました');
   expect(push).toHaveBeenCalledWith('/store/1/applicants/a');
 });
-test('競合の拒否は入力を残して通知し、取り直すまで送らせない', async () => {
+test('業務の 409 は入力を残して通知し、送信を止めない', async () => {
   (applicantApi.enroll as jest.Mock).mockRejectedValue({
     isAxiosError: true,
     response: { status: 409, data: { error: 'この応募者は既に在籍登録されています' } },
@@ -95,16 +95,12 @@ test('競合の拒否は入力を残して通知し、取り直すまで送ら�
     expect(notify.error).toHaveBeenCalledWith('この応募者は既に在籍登録されています')
   );
   expect(push).not.toHaveBeenCalled();
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    '他の操作で更新されたため、操作を止めています'
-  );
+  expect(
+    screen.queryByText(/他の操作で更新されたため、操作を止めています/)
+  ).not.toBeInTheDocument();
   expect(screen.getByLabelText('源氏名 *')).toHaveValue('あおい');
-  expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled();
+  expect(await screen.findByRole('button', { name: '保存する' })).toBeEnabled();
   expect(applicantApi.enroll).toHaveBeenCalledTimes(1);
-
-  (applicantApi.get as jest.Mock).mockResolvedValue({ ...hired, enrollment_id: 'e1' });
-  fireEvent.click(screen.getByRole('button', { name: '入力を破棄して最新の内容を読み込む' }));
-  expect(await screen.findByRole('link', { name: '在籍を開く' })).toBeVisible();
 });
 test('版の食い違いの 412 は入力を残して送信を止め、読み直した版で送り直させる', async () => {
   (applicantApi.enroll as jest.Mock).mockRejectedValueOnce({

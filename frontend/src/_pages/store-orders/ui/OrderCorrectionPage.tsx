@@ -402,7 +402,7 @@ function CorrectionEditor() {
                 >
                   一覧へ戻る
                 </Button>
-                <Button type="submit" disabled={busy || writer.conflict || stale}>
+                <Button type="submit" disabled={busy || writer.conflict || stale || keepingInput}>
                   {busy ? '訂正中...' : '訂正する'}
                 </Button>
               </div>

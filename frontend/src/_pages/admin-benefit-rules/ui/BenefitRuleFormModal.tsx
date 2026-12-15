@@ -189,7 +189,7 @@ export function BenefitRuleFormModal({
     };
     const version = editingRule?.version;
     if (editingId !== null && version === undefined) return;
-    const outcome = await writer.write(
+    await writer.write(
       (): Promise<BenefitRuleResponse> =>
         editingId !== null && version !== undefined
           ? benefitRuleApi.update(editingId, payload, version)
@@ -197,8 +197,7 @@ export function BenefitRuleFormModal({
       {
         success: editingId !== null ? '特典規則を更新しました' : '特典規則を作成しました',
         failure: (error, kind) => {
-          // 新規作成の 409 は版の食い違いではないので、サーバの理由をそのまま出す
-          if (kind === 'conflict' && editingId !== null) {
+          if (kind === 'conflict') {
             notify.warning(
               '他の管理者が更新したため保存できませんでした。入力中の内容は画面に残しています'
             );
@@ -217,8 +216,6 @@ export function BenefitRuleFormModal({
         form,
       }
     );
-    // 新規作成には読み込み直す対象が無いので、競合をその場で畳んで入力のまま送り直せるようにする
-    if (outcome === 'conflict' && editingId === null) await writer.reload();
   };
 
   return (

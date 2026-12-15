@@ -141,21 +141,14 @@ describe('useHeldRow', () => {
     expect(notify.error).not.toHaveBeenCalled();
   });
 
-  it('業務の 409 は止めず写しも残し、write が返った後に取り直して競合を畳む', async () => {
-    const business: Failure = { error: { response: { status: 409, data: {} } }, kind: 'conflict' };
-    const writer = writerOf(async () => [{ ...A, version: 2 }], true, business);
-    let reloadedInsideWrite = false;
-    (writer.write as jest.Mock).mockImplementation(async (_send, options) => {
-      await options.onFailure?.(business.error, business.kind);
-      reloadedInsideWrite = (writer.reload as jest.Mock).mock.calls.length > 0;
-      return business.kind;
-    });
+  it('業務の 409 は止めず、写しを残して取り直さない', async () => {
+    const business: Failure = { error: { response: { status: 409, data: {} } }, kind: 'failed' };
+    const writer = writerOf(async () => [{ ...A, version: 2 }], false, business);
     const { result } = setup(writer);
 
     await writeThrough(result.current);
 
-    expect(reloadedInsideWrite).toBe(false);
-    expect(writer.reload).toHaveBeenCalledTimes(1);
+    expect(writer.reload).not.toHaveBeenCalled();
     expect(result.current.loss).toBeNull();
     expect(result.current.row).toBe(A);
   });

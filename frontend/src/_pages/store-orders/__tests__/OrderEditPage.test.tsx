@@ -825,7 +825,7 @@ test.each([
   expect(await screen.findByRole('button', { name: '保存' })).toBeDisabled();
   expect(mockedOrderApi.get).toHaveBeenCalledTimes(2);
   expect(mockedOrderApi.update).toHaveBeenCalledTimes(1);
-  // 開始は同じ受注の版を送るので、同じ競合で塞がる
+  // 開始は同じ受注の版を送るので、同じ取り直しの間は塞がる
   expect(screen.getByRole('button', { name: 'サービスを開始' })).toBeDisabled();
   // 業務の競合は受注の版の食い違いではない。読み込みの案内は出さず、サーバの文言で知らせる
   expect(notify.error).toHaveBeenCalledWith(data.error);
@@ -937,7 +937,7 @@ test('開始の 409 では、取り直し終えるまで編集の保存も押せ
 
   await waitFor(() => expect(mockedOrderApi.get).toHaveBeenCalledTimes(2));
   expect(await screen.findByText('読み込み中...')).toBeInTheDocument();
-  // 送信中の表示（保存中...）が戻った後も、競合の標識が保存を塞ぐ
+  // 送信中の表示（保存中...）が戻った後も、取り直した受注が播かれるまで保存を塞ぐ
   expect(await screen.findByRole('button', { name: '保存' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'サービスを開始' })).toBeDisabled();
 

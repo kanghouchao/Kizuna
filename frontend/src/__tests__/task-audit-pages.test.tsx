@@ -209,6 +209,31 @@ test('再試行の 412 は詳細を取り直し、入力した理由のまま取
   expect(tasks.retry).toHaveBeenLastCalledWith(1, 4, '修正したため');
   expect(await within(modal).findByText('成功', { exact: true })).toBeVisible();
 });
+test('再試行の 409 はサーバの文言を出し、理由を残したまま詳細を取り直すこと', async () => {
+  const message = '最新の失敗または中断した実行だけを再試行できます';
+  tasks.list.mockResolvedValue({ rows: [row], page: 0, pageCount: 1, total: 1 });
+  tasks.get.mockResolvedValue({
+    execution: row,
+    logical_key: 'daily',
+    retry_of: null,
+    initiated_by: null,
+    reason: '初回実行',
+  });
+  tasks.retry.mockRejectedValueOnce({ response: { status: 409, data: { error: message } } });
+  render(<TaskExecutionsPage />);
+  fireEvent.click(await screen.findByRole('button', { name: '詳細' }));
+  const modal = screen.getByRole('dialog');
+  fireEvent.change(await within(modal).findByLabelText('操作の理由'), {
+    target: { value: '修正したため' },
+  });
+  fireEvent.click(within(modal).getByRole('button', { name: '再試行する' }));
+  await waitFor(() => expect(notify.error).toHaveBeenCalledWith(message));
+  await waitFor(() => expect(tasks.get).toHaveBeenCalledTimes(2));
+  expect(within(modal).getByLabelText('操作の理由')).toHaveValue('修正したため');
+  await waitFor(() =>
+    expect(within(modal).getByRole('button', { name: '再試行する' })).toBeEnabled()
+  );
+});
 test('監査詳細の取得失敗は一覧の値で埋めず領域内で再取得する', async () => {
   const event = {
     id: 1,

@@ -73,9 +73,9 @@ describe('useDeleteAction', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it.each([412, 409])('競合（%i）は一覧をその場で取り直し、次の削除を止めない', async status => {
+  it('競合（412）は一覧をその場で取り直し、次の削除を止めない', async () => {
     const remove = jest.fn(async () => {
-      throw { response: { status, data: { error: '他の操作で更新されています' } } };
+      throw { response: { status: 412, data: { error: '他の操作で更新されています' } } };
     });
     const { result, reload } = setup(remove);
 

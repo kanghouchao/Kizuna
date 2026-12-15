@@ -11,6 +11,7 @@ import {
 import { shiftApi } from '@/entities/shift';
 import {
   formatMinutes,
+  isConflict,
   isForbidden,
   isNotFound,
   useListPage,
@@ -128,6 +129,8 @@ function Conditions({ storeId, storeName }: { storeId: string; storeName: string
     const consentVersion = item.consent_version;
     if (consentVersion === undefined) return;
     setMessage('');
+    // 409 は同意しようとした条件の版（terms_version）が変わった合図で、意思の版の 412 と同じく読み直させる
+    let termsChanged = false;
     const outcome = await write(
       () =>
         ownServiceApi.decide(
@@ -139,6 +142,9 @@ function Conditions({ storeId, storeName }: { storeId: string; storeName: string
       {
         success: '意思を保存しました',
         failure: '意思の保存に失敗しました。もう一度操作してください。',
+        onFailure: error => {
+          termsChanged = isConflict(error);
+        },
       }
     );
     if (outcome === 'refused') return;
@@ -147,7 +153,7 @@ function Conditions({ storeId, storeName }: { storeId: string; storeName: string
     if (outcome === 'success') await reload();
     else if (outcome === 'notFound')
       setMessage('サービスまたは在籍が変更されています。最新の一覧を確認してください。');
-    else if (outcome === 'conflict') {
+    else if (outcome === 'conflict' || termsChanged) {
       setMessage('条件または意思が変更されています。最新の内容を確認してから操作してください。');
       await reload();
     }

@@ -3,7 +3,14 @@
 import { useId, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { taskExecutionApi, ExecutionSummary } from '@/entities/task-execution';
-import { createUuid, useListPage, useResource, useVersionedWrite, useWrite } from '@/shared/lib';
+import {
+  createUuid,
+  isConflict,
+  useListPage,
+  useResource,
+  useVersionedWrite,
+  useWrite,
+} from '@/shared/lib';
 import { TriangleAlertIcon } from 'lucide-react';
 import {
   Badge,
@@ -81,6 +88,8 @@ function ExecutionDetail({ id, onChanged }: { id: number; onChanged: (id: number
           detail.setData(result);
           form.reset();
         },
+        // 409 は他の人が先に再試行して、この実行が最新でなくなったときにも返る。詳細を取り直して今の状態を見せる
+        onFailure: error => (isConflict(error) ? reload() : undefined),
       }
     );
     // 取り直しの間も詳細と理由の入力は描いたまま（読み込み中の表示は初回だけ）なので、入力を失わずにすぐ取り直せる

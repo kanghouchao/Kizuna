@@ -141,7 +141,7 @@ describe('MemberWithdrawalPage', () => {
     await waitFor(() => expect(mockLogout).toHaveBeenCalledWith('member-withdrawn'));
   });
 
-  it.each([412, 409])(
+  it.each([412])(
     '%i では入力を残して退会を止め、案内から読み込むと新しい版で送り直せる',
     async status => {
       mockedWithdraw

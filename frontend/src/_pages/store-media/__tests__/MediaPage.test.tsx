@@ -145,16 +145,18 @@ test.each(Object.keys(rowActions) as (keyof typeof rowActions)[])(
   }
 );
 
-test('参照されている媒体の削除（409）も一覧を取り直す', async () => {
+test('参照されている媒体の削除（409）はサーバの文言を出し、一覧を取り直さない', async () => {
   api.delete.mockRejectedValue(rejected(409, '記録から参照されている媒体は削除できません'));
   render(<MediaPage />);
   fireEvent.click(await screen.findByRole('button', { name: '「求人誌」を削除' }));
   fireEvent.click(
     within(await screen.findByRole('alertdialog')).getByRole('button', { name: '削除する' })
   );
-  await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+  await waitFor(() =>
+    expect(notify.error).toHaveBeenCalledWith('記録から参照されている媒体は削除できません')
+  );
   expect(api.delete).toHaveBeenCalledWith('m1', 3);
-  expect(notify.error).toHaveBeenCalledWith('記録から参照されている媒体は削除できません');
+  expect(api.list).toHaveBeenCalledTimes(1);
 });
 
 test('登録は前後の空白を除いて送り、一覧を取り直して閉じる', async () => {
@@ -264,10 +266,25 @@ test('改名の応答で行を差し替えて閉じる', async () => {
   expect(api.list).toHaveBeenCalledTimes(1);
 });
 
-test.each([
-  ['版が古い（412）', 412, STALE],
-  ['項目の無い 409', 409, DUPLICATE],
-])(
+test('改名の項目の無い 409 は案内を出し、一覧を取り直さずに入力を残して同じ版で送り直させる', async () => {
+  api.rename.mockRejectedValueOnce(rejected(409, DUPLICATE));
+  render(<MediaPage />);
+  const dialog = await openRename();
+  fireEvent.change(within(dialog).getByLabelText('媒体名'), { target: { value: '求人サイト' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存する' }));
+  await waitFor(() => expect(notify.error).toHaveBeenCalledWith(DUPLICATE));
+  expect(api.list).toHaveBeenCalledTimes(1);
+  expect(within(screen.getByRole('dialog')).getByLabelText('媒体名')).toHaveValue('求人サイト');
+
+  api.rename.mockResolvedValue({ ...medium, name: '別名', version: 4 });
+  fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('媒体名'), {
+    target: { value: '別名' },
+  });
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '保存する' }));
+  await waitFor(() => expect(api.rename).toHaveBeenLastCalledWith('m1', '別名', 3));
+});
+
+test.each([['版が古い（412）', 412, STALE]])(
   '改名の%sは案内を出し、入力を残したまま一覧を取り直して、取り直した版で送り直させる',
   async (_, status, message) => {
     api.rename.mockRejectedValueOnce(rejected(status, message));
