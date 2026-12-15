@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios';
 import Cookies from 'js-cookie';
 import { authApi } from '@/entities/user';
@@ -62,6 +62,19 @@ describe('SessionResume（ログイン画面を開いたときの継続ログイ
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/admin'));
     expect(screen.queryByText('フォーム')).not.toBeInTheDocument();
     expect(Cookies.get('session-kind')).toBe('admin');
+  });
+
+  it('本人情報の応答の前に画面を離れたら、着地先へ移らない', async () => {
+    refreshReplies({ status: 200 });
+    let respond!: (response: MeResponse) => void;
+    mockedMe.mockReturnValue(new Promise<MeResponse>(resolve => (respond = resolve)));
+
+    const { unmount } = render(<SessionResume>フォーム</SessionResume>);
+    await waitFor(() => expect(mockedMe).toHaveBeenCalled());
+    unmount();
+    await act(async () => respond(me('STAFF')));
+
+    expect(mockReplace).not.toHaveBeenCalled();
   });
 
   it('ログイン画面の next が本人種別の戻り先なら、着地先はそれを断片ごと優先する', async () => {
