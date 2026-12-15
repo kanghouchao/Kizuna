@@ -127,6 +127,7 @@ export function useStaleOrderInput(
 
   return {
     stale: staleFor === scope,
+    /** 入力を残す取り直しが播かれるのを待っている。画面はその間、送信の入口を塞ぐ */
     keepingInput,
     keepInput,
     seeded: () => {

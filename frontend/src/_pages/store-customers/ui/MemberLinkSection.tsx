@@ -5,7 +5,13 @@ import { useForm, useWatch } from 'react-hook-form';
 import { customerApi } from '@/entities/customer';
 import { PointAdjustmentDialog } from './PointAdjustmentDialog';
 import { hasPermission, useMe } from '@/entities/user';
-import { useListPage, useResource, useVersionedWrite, type WriteOutcome } from '@/shared/lib';
+import {
+  isConflict,
+  useListPage,
+  useResource,
+  useVersionedWrite,
+  type WriteOutcome,
+} from '@/shared/lib';
 import {
   Badge,
   Button,
@@ -106,6 +112,13 @@ function MemberLinkContent({ customerId }: MemberLinkSectionProps) {
       setNeedsReconfirmation(true);
     if (outcome === 'conflict') await writer.reload();
   };
+  // 紐づけの 409 は、画面が見ていた現況（expected_link_id）が変わったときにも返る。
+  // 送信中のまま現況を取り直し、確かめ直す案内を出す
+  const recheckOnConflict = (error: unknown) => {
+    if (!isConflict(error)) return;
+    setNeedsReconfirmation(true);
+    return writer.reload();
+  };
 
   const handleLink = async () =>
     reconfirm(
@@ -119,6 +132,7 @@ function MemberLinkContent({ customerId }: MemberLinkSectionProps) {
         {
           success: '会員を紐づけました',
           failure: '会員の紐づけに失敗しました',
+          onFailure: recheckOnConflict,
           onSuccess: () => {
             form.reset();
             setNeedsReconfirmation(false);

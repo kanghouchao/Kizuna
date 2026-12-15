@@ -338,7 +338,7 @@ it('競合の後の読み込みに失敗しても、入力を残したまま失�
   await waitFor(() => expect(api.get).toHaveBeenCalledTimes(4));
 });
 
-it.each([412, 409])(
+it.each([412])(
   '%i の後に読み込んだ会員が退会済みなら、ダイアログを閉じて退会情報を見せる',
   async status => {
     meWith(['MEMBER_WITHDRAW']);

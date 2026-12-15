@@ -221,8 +221,7 @@ describe('ShiftRequestInbox', () => {
     expect(screen.queryByRole('button', { name: '非公開で承認' })).not.toBeInTheDocument();
   });
 
-  // 版を送る書き込みは details の無い 409 も競合として扱い、警告で出して一覧を取り直す
-  it('同じ枠が既に埋まっていて承認できない（409）ときは、応答の文言をそのまま出すこと', async () => {
+  it('同じ枠が既に埋まっていて承認できない（409）ときは、応答の文言をそのまま出し、一覧を取り直さないこと', async () => {
     const message = '同じキャストの同じ日時のシフトが既に登録されているため承認できません';
     mockedList.mockResolvedValue([REQUEST]);
     mockedApprove.mockRejectedValueOnce({ response: { status: 409, data: { error: message } } });
@@ -233,9 +232,10 @@ describe('ShiftRequestInbox', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '承認' }));
 
-    await waitFor(() => expect(notify.warning).toHaveBeenCalledWith(message));
+    await waitFor(() => expect(notify.error).toHaveBeenCalledWith(message));
     expect(onApproved).not.toHaveBeenCalled();
-    expect(await screen.findByRole('button', { name: '承認' })).toBeInTheDocument();
+    expect(mockedList).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('button', { name: '承認' })).toBeEnabled();
   });
 
   it('辞退すると一覧のみ再取得し、シフト再取得は呼ばないこと', async () => {

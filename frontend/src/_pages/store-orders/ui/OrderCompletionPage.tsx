@@ -354,7 +354,7 @@ function Completion({ id }: { id: string }) {
                       戻る
                     </Button>
                   )}
-                  <Button type="submit" disabled={busy || writer.conflict || stale}>
+                  <Button type="submit" disabled={busy || writer.conflict || stale || keepingInput}>
                     {busy ? '処理中...' : '完了する'}
                   </Button>
                 </div>

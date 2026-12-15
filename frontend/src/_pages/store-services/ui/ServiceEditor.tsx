@@ -49,12 +49,11 @@ export function ServiceEditor({
       const body = { name, duration_minutes, charge_type, price, remuneration };
       return serviceApi.update(id, body, current.version);
     };
-    const outcome = await writer.write(send, {
+    await writer.write(send, {
       success: 'サービスを保存しました',
-      // 競合・消失・権限なしは画面の表示で伝えるので、案内はそれ以外の失敗にだけ出す。
-      // 新規作成の競合は画面に案内を出さないので、ここで伝える
+      // 競合・消失・権限なしは画面の表示で伝えるので、案内はそれ以外の失敗にだけ出す
       failure: (error, kind) => {
-        if (kind === 'failed' || (kind === 'conflict' && !id))
+        if (kind === 'failed')
           notify.error(getApiErrorMessage(error, 'サービスの保存に失敗しました'));
       },
       onSuccess: () => {
@@ -67,8 +66,6 @@ export function ServiceEditor({
         else if (kind === 'failed' && id && isBadRequest(error)) return writer.reload();
       },
     });
-    // 新規作成には読み込み直す対象が無いので、競合をその場で畳んで入力のまま送り直せるようにする
-    if (outcome === 'conflict' && !id) await writer.reload();
   };
   const { busy, conflict } = writer;
   const unavailable = missing || resource.failure === 'notFound' || resource.data?.deleted;

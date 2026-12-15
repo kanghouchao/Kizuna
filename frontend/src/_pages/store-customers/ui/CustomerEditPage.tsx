@@ -66,7 +66,7 @@ export default function CustomerEditPage() {
       failure: (error, kind) => {
         if (kind === 'conflict')
           notify.warning(getApiErrorMessage(error, '他の操作で更新されたため保存できませんでした'));
-        else notify.error('顧客情報の更新に失敗しました');
+        else notify.error(getApiErrorMessage(error, '顧客情報の更新に失敗しました'));
       },
       successTo: { push: storePath(storeId, '/customers') },
     });

@@ -45,39 +45,58 @@ describe('useVersionedWrite', () => {
     expect(result.current.busy).toBe(false);
   });
 
-  // 412 は If-Match の版が古い。版を本文で送るモジュールはまだ版の食い違いを 409 で返す
-  it.each([412, 409])(
-    '%i は競合を立てて取り直すまで次を送らず、reload が競合を畳む',
-    async status => {
-      const { result, reloadTarget } = setup();
+  it('412 は競合を立てて取り直すまで次を送らず、reload が競合を畳む', async () => {
+    const { result, reloadTarget } = setup();
 
-      let outcome;
-      await act(async () => {
-        outcome = await result.current.write(rejectWith(status, '更新されています'), messages);
-      });
-      expect(outcome).toBe('conflict');
-      expect(result.current.conflict).toBe(true);
-      expect(notify.error).toHaveBeenCalledWith('更新されています');
-      expect(reloadTarget).not.toHaveBeenCalled();
+    let outcome;
+    await act(async () => {
+      outcome = await result.current.write(rejectWith(412, '更新されています'), messages);
+    });
+    expect(outcome).toBe('conflict');
+    expect(result.current.conflict).toBe(true);
+    expect(notify.error).toHaveBeenCalledWith('更新されています');
+    expect(reloadTarget).not.toHaveBeenCalled();
 
-      const send = jest.fn(async () => null);
-      await act(async () => {
-        outcome = await result.current.write(send, messages);
-      });
-      expect(outcome).toBe('refused');
-      expect(send).not.toHaveBeenCalled();
+    const send = jest.fn(async () => null);
+    await act(async () => {
+      outcome = await result.current.write(send, messages);
+    });
+    expect(outcome).toBe('refused');
+    expect(send).not.toHaveBeenCalled();
 
-      await act(async () => {
-        await result.current.reload();
-      });
-      expect(reloadTarget).toHaveBeenCalledTimes(1);
-      expect(result.current.conflict).toBe(false);
-      await act(async () => {
-        outcome = await result.current.write(send, messages);
-      });
-      expect(outcome).toBe('success');
-    }
-  );
+    await act(async () => {
+      await result.current.reload();
+    });
+    expect(reloadTarget).toHaveBeenCalledTimes(1);
+    expect(result.current.conflict).toBe(false);
+    await act(async () => {
+      outcome = await result.current.write(send, messages);
+    });
+    expect(outcome).toBe('success');
+  });
+
+  it('409 はサーバの文言を出し、競合を立てず取り直さず、もう一度送れる', async () => {
+    const { result, reloadTarget } = setup();
+    const send = jest
+      .fn()
+      .mockRejectedValueOnce({ response: { status: 409, data: { error: '授与中です' } } })
+      .mockResolvedValueOnce(undefined);
+
+    let first;
+    await act(async () => {
+      first = await result.current.write(send, messages);
+    });
+    expect(result.current.conflict).toBe(false);
+    let second;
+    await act(async () => {
+      second = await result.current.write(send, messages);
+    });
+
+    expect(first).toBe('failed');
+    expect(notify.error).toHaveBeenCalledWith('授与中です');
+    expect(reloadTarget).not.toHaveBeenCalled();
+    expect(second).toBe('success');
+  });
 
   it('競合は busy が戻るのと同じ描画で立てる', async () => {
     const reloadTarget = jest.fn(async () => {});
@@ -150,7 +169,7 @@ describe('useVersionedWrite', () => {
 
   it.each([
     [412, 'conflict', true],
-    [409, 'conflict', true],
+    [409, 'failed', false],
     [404, 'notFound', false],
     [403, 'forbidden', false],
     [428, 'failed', false],
@@ -416,7 +435,7 @@ describe('useVersionedWrite', () => {
     expect(result.current.busy).toBe(false);
   });
 
-  it('form の欄に details を出せた 409 は failed で、競合を立てず取り直さず、次を送る', async () => {
+  it('form の欄に details を出せた 409 は案内を出さず、次を送る', async () => {
     const { result, reloadTarget } = setup();
     const form = formWith('name');
     const onFailure = jest.fn();
@@ -445,7 +464,7 @@ describe('useVersionedWrite', () => {
     expect(outcome).toBe('success');
   });
 
-  it('form に欄の無い details の 409 は今までどおり競合を立てる', async () => {
+  it('form に欄の無い details の 409 は、案内を出して競合は立てない', async () => {
     const { result } = setup();
     const form = formWith('name');
 
@@ -457,12 +476,12 @@ describe('useVersionedWrite', () => {
       });
     });
 
-    expect(outcome).toBe('conflict');
-    expect(result.current.conflict).toBe(true);
+    expect(outcome).toBe('failed');
+    expect(result.current.conflict).toBe(false);
     expect(notify.error).toHaveBeenCalledWith('同じ名前が既に登録されています');
   });
 
-  it('応答を待つ間に書き換えた欄を名指す 409 は、欄に出さずに競合を立てる', async () => {
+  it('応答を待つ間に書き換えた欄を名指す 409 は、欄に出さずに案内を出す', async () => {
     const { result } = setup();
     const form = formWith('name');
     let reject: (reason: unknown) => void = () => {};
@@ -481,12 +500,12 @@ describe('useVersionedWrite', () => {
       outcome = await pending;
     });
 
-    expect(outcome).toBe('conflict');
+    expect(outcome).toBe('failed');
     expect(form.errors).toEqual({});
     expect(notify.error).toHaveBeenCalledWith('同じ名前が既に登録されています');
   });
 
-  it('details の一部しか欄に出せない 409 は、出せた欄に誤りを残して競合を立てる', async () => {
+  it('details の一部しか欄に出せない 409 は、出せた欄に誤りを残して案内も出す', async () => {
     const { result } = setup();
     const form = formWith('name');
     const error = {
@@ -504,8 +523,8 @@ describe('useVersionedWrite', () => {
       outcome = await result.current.write(() => Promise.reject(error), { ...messages, form });
     });
 
-    expect(outcome).toBe('conflict');
-    expect(result.current.conflict).toBe(true);
+    expect(outcome).toBe('failed');
+    expect(result.current.conflict).toBe(false);
     expect(form.errors.name?.message).toBe('名前の重複');
     expect(notify.error).toHaveBeenCalledWith('値が重複しています');
   });

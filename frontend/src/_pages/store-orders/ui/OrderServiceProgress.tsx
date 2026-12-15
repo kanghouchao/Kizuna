@@ -12,13 +12,14 @@ import {
 import { Button, Input, Label, Pager, RegionError, VersionConflictNotice } from '@/shared/ui';
 import { writeOrder } from './useStaleOrderInput';
 
-/** 編集画面と同じ受注の版を送るので、書き込みは編集画面のものを共有する。競合はどちらの送信も塞ぐ。 */
+/** 編集画面と同じ受注の版を送るので、書き込みは編集画面のものを共有する。412 の競合はどちらの送信も塞ぐ。 */
 type OrderWriter = Pick<ReturnType<typeof useVersionedWrite>, 'busy' | 'conflict' | 'write'>;
 
 export function OrderServiceProgress({
   order,
   writer,
   stale,
+  reseeding,
   onStale,
   onLoadLatest,
   onOrderUpdated,
@@ -28,10 +29,12 @@ export function OrderServiceProgress({
   writer: OrderWriter;
   /** 画面の受注の版が食い違っている。操作者が最新を読み込むまで開始を塞ぐ */
   stale: boolean;
+  /** 入力を残す取り直しが画面に播かれるのを待っている。その間は古い内容で送らせない */
+  reseeding: boolean;
   onStale: () => void;
   onLoadLatest: () => void;
   onOrderUpdated: (order: Order) => void;
-  /** 入力を残したまま受注を取り直す。取り直しは共有の書き込みを通し、競合を畳む */
+  /** 入力を残したまま受注を取り直す。取り直しは共有の書き込みを通す */
   onReload: KeyedResource<Order>['reload'];
 }) {
   const store = useStoreContext().currentStoreId;
@@ -102,6 +105,7 @@ export function OrderServiceProgress({
                 busy ||
                 writer.conflict ||
                 stale ||
+                reseeding ||
                 order.requires_attention ||
                 order.version === undefined
               }

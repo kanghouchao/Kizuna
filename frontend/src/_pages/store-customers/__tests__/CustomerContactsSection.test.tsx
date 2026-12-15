@@ -163,6 +163,21 @@ test('行の操作が版の競合で止まったら、その場で一覧を取�
   );
 });
 
+test('行の操作の 409 は、サーバの文言を出して一覧を取り直す（別の行が変わったことを映す）', async () => {
+  const message = '変更先の種類に優先連絡先があります。先に優先指定を解除してください';
+  (customerApi.contacts as jest.Mock).mockResolvedValue(
+    pageOf([{ id: 'phone1', version: 1, type: 'PHONE', value: '+819012345678', preferred: false }])
+  );
+  (customerApi.preferContact as jest.Mock).mockRejectedValueOnce({
+    response: { status: 409, data: { error: message } },
+  });
+  render(<CustomerContactsSection customerId="customer1" />);
+  fireEvent.click(await screen.findByRole('button', { name: '優先にする' }));
+  await waitFor(() => expect(notify.error).toHaveBeenCalledWith(message));
+  await waitFor(() => expect(customerApi.contacts).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.getByRole('button', { name: '優先にする' })).toBeEnabled());
+});
+
 test('編集の保存が版の競合で止まったら、入力を残したまま取り直した版で送り直せる', async () => {
   (customerApi.contacts as jest.Mock)
     .mockResolvedValueOnce(

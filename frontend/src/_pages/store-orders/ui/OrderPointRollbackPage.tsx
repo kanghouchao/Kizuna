@@ -14,6 +14,7 @@ import { useForm } from 'react-hook-form';
 import { OrderPointRollbackResult, orderApi } from '@/entities/order';
 import {
   getApiErrorMessage,
+  isConflict,
   isForbidden,
   isPreconditionFailed,
   storePath,
@@ -119,7 +120,7 @@ function RollbackPage({ orderId }: { orderId: string }) {
             notify.warning(
               '受注が他の操作で更新されていたため、巻き戻していません。最新の内容を読み込みます'
             );
-          else if (kind === 'conflict')
+          else if (isConflict(error))
             notify.warning(getApiErrorMessage(error, '内容が変わりました。再確認してください'));
           else notify.error(getApiErrorMessage(error, 'ポイントの巻き戻しに失敗しました'));
         },
@@ -127,8 +128,10 @@ function RollbackPage({ orderId }: { orderId: string }) {
           setResult(response);
           return writer.reload();
         },
-        onFailure: (_error, kind) => {
+        onFailure: (error, kind) => {
           if (kind === 'forbidden') setAllowed(false);
+          // 409 は下見の金額か巻き戻しの有無が変わった合図。送信中のまま下見を取り直す
+          if (isConflict(error)) return writer.reload();
         },
       }
     );
