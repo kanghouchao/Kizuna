@@ -129,8 +129,12 @@ function Conditions({ storeId, storeName }: { storeId: string; storeName: string
     const consentVersion = item.consent_version;
     if (consentVersion === undefined) return;
     setMessage('');
-    // 409 は同意しようとした条件の版（terms_version）が変わった合図で、意思の版の 412 と同じく読み直させる
-    let termsChanged = false;
+    // 競合でもシートは閉じる。シートは表示時の条件を復唱しており、開いたままでは古い条件に同意させる
+    const showLatest = () => {
+      setSheetOpen(false);
+      setMessage('条件または意思が変更されています。最新の内容を確認してから操作してください。');
+      return reload();
+    };
     const outcome = await write(
       () =>
         ownServiceApi.decide(
@@ -142,21 +146,16 @@ function Conditions({ storeId, storeName }: { storeId: string; storeName: string
       {
         success: '意思を保存しました',
         failure: '意思の保存に失敗しました。もう一度操作してください。',
-        onFailure: error => {
-          termsChanged = isConflict(error);
-        },
+        // 409 は同意しようとした条件の版（terms_version）が変わった合図で、意思の版の 412 と同じく読み直させる
+        onFailure: error => (isConflict(error) ? showLatest() : undefined),
       }
     );
     if (outcome === 'refused') return;
-    // 競合でもシートは閉じる。シートは表示時の条件を復唱しており、開いたままでは古い条件に同意させる
     setSheetOpen(false);
     if (outcome === 'success') await reload();
     else if (outcome === 'notFound')
       setMessage('サービスまたは在籍が変更されています。最新の一覧を確認してください。');
-    else if (outcome === 'conflict' || termsChanged) {
-      setMessage('条件または意思が変更されています。最新の内容を確認してから操作してください。');
-      await reload();
-    }
+    else if (outcome === 'conflict') await showLatest();
   };
 
   const failure = list.failed ? list.error : null;

@@ -79,7 +79,7 @@ Two questions decide the boundaries:
   - `PUT /me/password`: the current password in the body is its precondition.
   - `PUT /me/member/notification-settings/{purpose}`: the setting row may not exist yet (its default derives from the email-verification state), so there is no version to match; the member replaces a two-valued setting whole, and the latest write wins.
 - `IfMatchRequirementTests` enumerates every handler and fails unless the `POST` / `PUT` / `PATCH` / `DELETE` handlers that take no `@IfMatchVersion` are exactly its named list, in both directions. A URL cannot tell an action from a creation, so every creation, session request, and read sent as `POST` is named there with its reason beside the exceptions above; whether a stated reason is true rests on review.
-- `RequestVersionFieldTests` fails for a `@RequestBody` field (followed through nested `com.kizuna` types) or a `@RequestParam` whose name contains `version`, unless it is named there as a prerequisite's version. A version carried under another name, or inside a `Map` / `JsonNode`, rests on review.
+- `RequestVersionFieldTests` fails for a `@RequestBody` field (followed through nested `com.kizuna` types) or a `@RequestParam` whose name (a `@JsonProperty` / `@JsonAlias` on the field included) contains `version`, unless it is named there as a prerequisite's version. A version carried under another name, or inside a `Map` / `JsonNode`, rests on review.
 
 A row updated in passing — one the request URL does not address — is serialized instead of left to `@Version`. Use one of:
 

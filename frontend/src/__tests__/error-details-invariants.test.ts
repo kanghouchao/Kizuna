@@ -25,6 +25,12 @@ function mainFiles(dir: string): string[] {
   });
 }
 
+/** 分割代入が引く名前。引用符で書いた名前も同じに読み、計算した名前は読まない。 */
+function boundName(element: ts.BindingElement): string | undefined {
+  const name = element.propertyName ?? element.name;
+  return ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : undefined;
+}
+
 function readsDetails(file: string, source: string): boolean {
   const reads = (node: ts.Node): boolean =>
     (ts.isPropertyAccessExpression(node) && node.name.text === 'details') ||
@@ -33,7 +39,7 @@ function readsDetails(file: string, source: string): boolean {
       node.argumentExpression.text === 'details') ||
     (ts.isBindingElement(node) &&
       ts.isObjectBindingPattern(node.parent) &&
-      (node.propertyName ?? node.name).getText() === 'details') ||
+      boundName(node) === 'details') ||
     (ts.forEachChild(node, reads) ?? false);
   return reads(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true));
 }
@@ -43,6 +49,16 @@ const readers = mainFiles(SRC)
   .map(file => relative(SRC, file).split(sep).join('/'));
 
 describe('応答の details の鍵で処理を分けない', () => {
+  it.each([
+    'data.details',
+    "data['details']",
+    'const { details } = data',
+    'const { details: errors } = data',
+    "const { 'details': errors } = data",
+  ])('%s を details の読み取りと判定する', source => {
+    expect(readsDetails('sample.ts', source)).toBe(true);
+  });
+
   it('details を読むファイルは、名指した一覧と一致する', () => {
     expect(readers.sort()).toEqual(Object.keys(READS_DETAILS).sort());
   });
