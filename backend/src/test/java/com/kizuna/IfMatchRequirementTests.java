@@ -132,6 +132,8 @@ class IfMatchRequirementTests {
         AnnotatedElementUtils.findMergedAnnotation(handler.method(), RequestMapping.class);
     // HttpExchange だけの handler は映射を読めない。黙って飛ばさず、ここで落として対応を促す
     assertThat(onMethod).as(handler.name() + " の RequestMapping").isNotNull();
+    // メソッドを指定しない映射は書き込みにも一致するのに、下の列挙には一つも出ない
+    assertThat(onMethod.method()).as(handler.name() + " の HTTP メソッドの指定").isNotEmpty();
     Set<String> endpoints = new TreeSet<>();
     String[] prefixes = onType == null ? new String[0] : onType.path();
     for (RequestMethod verb : onMethod.method()) {
