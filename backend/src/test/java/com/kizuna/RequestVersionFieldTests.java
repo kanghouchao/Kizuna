@@ -2,14 +2,7 @@ package com.kizuna;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.annotation.JsonAlias;
-import com.fasterxml.jackson.annotation.JsonProperty;
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
 import java.lang.reflect.Parameter;
-import java.lang.reflect.ParameterizedType;
-import java.lang.reflect.Type;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -19,14 +12,19 @@ import org.junit.jupiter.api.Test;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
+import tools.jackson.databind.JavaType;
+import tools.jackson.databind.introspect.BeanPropertyDefinition;
+import tools.jackson.databind.introspect.ClassIntrospector;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 要求の URL が指す資源の版は {@code If-Match} だけが運ぶことを、全 handler の本文とクエリ引数の列挙で検証する（backend/AGENTS.md の Status
- * codes）。名前に version を含む項目は、URL が指さない前提の対象の版として {@link #PREREQUISITE_VERSIONS} に名指したものだけを認める。
- * 見るのは項目の名前（項目に付いた {@code @JsonProperty} / {@code @JsonAlias} の名前を含む）だけで、version
- * を含まない名前で運ぶ版と、{@code Map} や {@code JsonNode} の中の鍵は見えない。
+ * codes）。名前に version を含む項目は、URL が指さない前提の対象の版として {@link #PREREQUISITE_VERSIONS} に名指したものだけを認める。 見るのは
+ * Jackson が本文から読む項目の名前と別名で、version を含まない名前で運ぶ版と、{@code Map} や {@code JsonNode} の中の鍵は見えない。
  */
 class RequestVersionFieldTests {
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
 
   /** 本文で運んでよい版と、それが URL の指す資源の版ではない理由。食い違いは 409 で返る。 */
   private static final Map<String, String> PREREQUISITE_VERSIONS =
@@ -48,7 +46,7 @@ class RequestVersionFieldTests {
     for (ControllerHandlers.Handler handler : ControllerHandlers.all()) {
       for (Parameter parameter : handler.method().getParameters()) {
         if (parameter.isAnnotationPresent(RequestBody.class)) {
-          collect(parameter.getParameterizedType(), bodies, found);
+          collect(JSON.constructType(parameter.getParameterizedType()), bodies, found);
         }
         RequestParam query =
             AnnotatedElementUtils.findMergedAnnotation(parameter, RequestParam.class);
@@ -71,36 +69,31 @@ class RequestVersionFieldTests {
     return name.toLowerCase().contains("version");
   }
 
-  private static boolean carriesVersion(Field field) {
-    JsonProperty property = field.getAnnotation(JsonProperty.class);
-    JsonAlias alias = field.getAnnotation(JsonAlias.class);
-    return namesVersion(field.getName())
-        || (property != null && namesVersion(property.value()))
-        || (alias != null
-            && Arrays.stream(alias.value()).anyMatch(RequestVersionFieldTests::namesVersion));
+  private static boolean carriesVersion(BeanPropertyDefinition property) {
+    return namesVersion(property.getInternalName())
+        || namesVersion(property.getName())
+        || property.findAliases().stream().anyMatch(a -> namesVersion(a.getSimpleName()));
   }
 
-  /** 本文の型から届く com.kizuna の型を、項目・型引数・配列の要素を辿って集める。 */
-  private static void collect(Type type, Set<Class<?>> seen, Set<String> found) {
-    if (type instanceof ParameterizedType parameterized) {
-      collect(parameterized.getRawType(), seen, found);
-      for (Type argument : parameterized.getActualTypeArguments()) collect(argument, seen, found);
-      return;
+  /** 本文の型から届く com.kizuna の型を、Jackson が読む項目・型引数・配列の要素を辿って集める。 */
+  private static void collect(JavaType type, Set<Class<?>> seen, Set<String> found) {
+    if (type.isArrayType()) collect(type.getContentType(), seen, found);
+    for (JavaType argument : type.getBindings().getTypeParameters()) {
+      collect(argument, seen, found);
     }
-    if (!(type instanceof Class<?> raw)) return;
-    if (raw.isArray()) {
-      collect(raw.getComponentType(), seen, found);
-      return;
-    }
+    Class<?> raw = type.getRawClass();
     if (!raw.getName().startsWith("com.kizuna.") || raw.isEnum() || !seen.add(raw)) return;
-    for (Class<?> current = raw; current != null; current = current.getSuperclass()) {
-      for (Field field : current.getDeclaredFields()) {
-        if (Modifier.isStatic(field.getModifiers())) continue;
-        if (carriesVersion(field)) {
-          found.add(raw.getName().substring("com.kizuna.".length()) + "." + field.getName());
-        }
-        collect(field.getGenericType(), seen, found);
+    ClassIntrospector introspector = JSON.deserializationConfig().classIntrospectorInstance();
+    for (BeanPropertyDefinition property :
+        introspector
+            .introspectForDeserialization(type, introspector.introspectClassAnnotations(type))
+            .findProperties()) {
+      if (!property.couldDeserialize()) continue;
+      if (carriesVersion(property)) {
+        found.add(
+            raw.getName().substring("com.kizuna.".length()) + "." + property.getInternalName());
       }
+      collect(property.getPrimaryType(), seen, found);
     }
   }
 }
