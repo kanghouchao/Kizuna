@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.kizuna.shared.web.IfMatchVersion;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -100,7 +102,8 @@ class IfMatchRequirementTests {
   @DisplayName("書き込みのうち If-Match を受けないものが、名指した一覧と一致すること")
   void writesWithoutIfMatchAreExactlyTheNamedOnes() throws Exception {
     Set<String> subject = new TreeSet<>();
-    Set<String> without = new TreeSet<>();
+    // params や headers の条件だけが違う handler は同じ端点になる。重複を残し、一覧の 1 件が 2 つを許さないようにする
+    List<String> without = new ArrayList<>();
     for (ControllerHandlers.Handler handler : ControllerHandlers.all()) {
       boolean versioned = takesIfMatch(handler.method());
       for (String endpoint : endpoints(handler)) {
