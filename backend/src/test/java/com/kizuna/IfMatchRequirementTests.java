@@ -10,9 +10,9 @@ import java.util.Set;
 import java.util.TreeSet;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.core.annotation.AnnotatedElementUtils;
-import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 /**
  * 既にある資源への書き込みが {@code If-Match} を受けることを、全 handler の列挙で検証する（backend/AGENTS.md の Status codes）。 POST
@@ -91,6 +91,8 @@ class IfMatchRequirementTests {
           Map.entry("POST /orders/preview", READ),
           Map.entry("POST /customers/{customerId}/merge-preview", READ));
 
+  private static final Mappings MAPPINGS = new Mappings();
+
   private static final Set<RequestMethod> WRITES =
       Set.of(RequestMethod.POST, RequestMethod.PUT, RequestMethod.PATCH, RequestMethod.DELETE);
 
@@ -124,26 +126,24 @@ class IfMatchRequirementTests {
         .anyMatch(p -> p.isAnnotationPresent(IfMatchVersion.class));
   }
 
-  /** 型とメソッドの映射を Spring と同じく合成し、「POST /orders/{id}/completion」の形で返す。 */
+  /** 「POST /orders/{id}/completion」の形で返す。型とメソッドの映射の合成は Spring 自身に任せる。 */
   private static Set<String> endpoints(ControllerHandlers.Handler handler) {
-    RequestMapping onType =
-        AnnotatedElementUtils.findMergedAnnotation(handler.type(), RequestMapping.class);
-    RequestMapping onMethod =
-        AnnotatedElementUtils.findMergedAnnotation(handler.method(), RequestMapping.class);
-    // HttpExchange だけの handler は映射を読めない。黙って飛ばさず、ここで落として対応を促す
-    assertThat(onMethod).as(handler.name() + " の RequestMapping").isNotNull();
+    RequestMappingInfo mapping = MAPPINGS.getMappingForMethod(handler.method(), handler.type());
+    assertThat(mapping).as(handler.name() + " の映射").isNotNull();
     // メソッドを指定しない映射は書き込みにも一致するのに、下の列挙には一つも出ない
-    assertThat(onMethod.method()).as(handler.name() + " の HTTP メソッドの指定").isNotEmpty();
+    Set<RequestMethod> verbs = mapping.getMethodsCondition().getMethods();
+    assertThat(verbs).as(handler.name() + " の HTTP メソッドの指定").isNotEmpty();
     Set<String> endpoints = new TreeSet<>();
-    String[] prefixes = onType == null ? new String[0] : onType.path();
-    for (RequestMethod verb : onMethod.method()) {
-      for (String prefix : prefixes.length == 0 ? new String[] {""} : prefixes) {
-        String[] paths = onMethod.path();
-        for (String path : paths.length == 0 ? new String[] {""} : paths) {
-          endpoints.add(verb + " " + prefix + path);
-        }
-      }
+    for (RequestMethod verb : verbs) {
+      for (String path : mapping.getPatternValues()) endpoints.add(verb + " " + path);
     }
     return endpoints;
+  }
+
+  private static final class Mappings extends RequestMappingHandlerMapping {
+    @Override
+    protected RequestMappingInfo getMappingForMethod(Method method, Class<?> handlerType) {
+      return super.getMappingForMethod(method, handlerType);
+    }
   }
 }
