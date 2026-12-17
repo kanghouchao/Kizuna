@@ -25,10 +25,28 @@ function mainFiles(dir: string): string[] {
   });
 }
 
-/** 分割代入が引く名前。引用符で書いた名前も同じに読み、計算した名前は読まない。 */
-function boundName(element: ts.BindingElement): string | undefined {
-  const name = element.propertyName ?? element.name;
-  return ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : undefined;
+/** 分割代入が引く名前。引用符で書いた名前（['details'] を含む）も同じに読み、計算した名前は読まない。 */
+function keyText(name: ts.Node): string | undefined {
+  const key = ts.isComputedPropertyName(name) ? name.expression : name;
+  if (ts.isStringLiteralLike(key)) return key.text;
+  return ts.isIdentifier(key) && key === name ? key.text : undefined;
+}
+
+/** 既存の変数への分割代入の左辺か。構文木では値を作るオブジェクトと同じ形なので、外側へ辿って見分ける。 */
+function isAssignmentPattern(node: ts.Node): boolean {
+  const parent = node.parent;
+  if (ts.isBinaryExpression(parent)) {
+    return parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && parent.left === node;
+  }
+  if (ts.isForOfStatement(parent) || ts.isForInStatement(parent)) {
+    return parent.initializer === node;
+  }
+  return (
+    (ts.isPropertyAssignment(parent) ||
+      ts.isObjectLiteralExpression(parent) ||
+      ts.isArrayLiteralExpression(parent)) &&
+    isAssignmentPattern(parent)
+  );
 }
 
 function isDetailsRead(node: ts.Node): boolean {
@@ -39,7 +57,10 @@ function isDetailsRead(node: ts.Node): boolean {
       node.argumentExpression.text === 'details') ||
     (ts.isBindingElement(node) &&
       ts.isObjectBindingPattern(node.parent) &&
-      boundName(node) === 'details')
+      keyText(node.propertyName ?? node.name) === 'details') ||
+    ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
+      keyText(node.name) === 'details' &&
+      isAssignmentPattern(node.parent))
   );
 }
 
@@ -74,8 +95,23 @@ describe('応答の details の鍵で処理を分けない', () => {
     'const { details } = data',
     'const { details: errors } = data',
     "const { 'details': errors } = data",
+    "const { ['details']: errors } = data",
+    '({ details } = data)',
+    '({ details: errors } = data)',
+    '({ details: errors = {} } = data)',
+    '({ data: { details: errors } } = response)',
+    '[{ details: errors }] = responses',
+    'for ({ details: errors } of responses) {}',
   ])('%s を details の読み取りと判定する', source => {
     expect(detailsReaders('sample.ts', source)).toEqual(['']);
+  });
+
+  it.each([
+    'body = { details: errors }',
+    'send({ details })',
+    '({ body = { details: {} } } = data)',
+  ])('%s は details を持つ値を作るだけなので、読み取りと判定しない', source => {
+    expect(detailsReaders('sample.ts', source)).toEqual([]);
   });
 
   it('同じファイルの別の関数の読み取りを区別する', () => {
