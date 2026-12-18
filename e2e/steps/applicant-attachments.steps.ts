@@ -271,7 +271,7 @@ Then("添付画面は両テーマと狭幅で操作でき認証失効後は再�
   const withdrawn = await request.post(`${path()}/transitions`, { headers: { ...headers(), ...ifMatch((await applicant.json()).version) }, data: { status: 'WITHDRAWN', reason: '合成検証による本人辞退' } });
   expect(withdrawn.status(), await withdrawn.text()).toBe(200);
   const rejectedBeforeAdmission = await request.post(`${path()}/attachments`, { headers: { ...headers(), 'Content-Type': 'image/svg+xml', 'Idempotency-Key': randomUUID() }, data: 'synthetic' });
-  expect(rejectedBeforeAdmission.status()).toBe(400);
+  expect(rejectedBeforeAdmission.status()).toBe(409);
   expect((await rejectedBeforeAdmission.json()).error).toContain('選考が終了');
   const check = await database();
   const saved = (await check.query('select completed_by,completed_at from t_applicant_attachment_uploads where id=$1',[attachmentId])).rows[0];

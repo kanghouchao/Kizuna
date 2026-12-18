@@ -476,7 +476,7 @@ Then(
           reason: "面接前の採用",
         })
       ).status(),
-    ).toBe(400);
+    ).toBe(409);
     expect((await current(request)).status).toBe("SCREENING");
     for (const status of ["HIRED", "REJECTED"]) {
       expect(
@@ -751,7 +751,7 @@ Then(
           reason: "面接なしの採用",
         })
       ).status(),
-    ).toBe(400);
+    ).toBe(409);
     expect(
       (
         await decide(request, applicantId, {
@@ -1332,7 +1332,7 @@ Then(
       ...body,
       version: open.version,
     });
-    expect(early.status(), await early.text()).toBe(400);
+    expect(early.status(), await early.text()).toBe(409);
     const casts = await (
       await request.get("/api/casts", {
         headers: headers(),

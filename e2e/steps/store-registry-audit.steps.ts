@@ -146,7 +146,7 @@ When(
     const refused = await request.delete(`/api/stores/${activated}`, {
       headers: await versioned(activated, operator),
     });
-    expect(refused.status()).toBe(400);
+    expect(refused.status()).toBe(409);
     const forbidden = await request.delete(`/api/stores/${discarded}`, {
       headers: await versioned(discarded, limited),
     });

@@ -110,7 +110,7 @@ describe('EmailVerificationBanner', () => {
 
     it.each([
       [429, 'しばらく時間をおいてからお試しください'],
-      [400, 'メールアドレスは確認済みです。画面を再読み込みしてください'],
+      [409, 'メールアドレスは確認済みです。画面を再読み込みしてください'],
     ])('%i ならサーバの文言をそのまま伝える', async (status, error) => {
       jest.mocked(memberApi.resendEmailVerification).mockRejectedValue(rejected(status, error));
       renderBanner(member({ email_verified: false }));

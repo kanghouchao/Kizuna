@@ -42,7 +42,9 @@ export function useReviewWrite(
     successTo: (result: ReviewWriteResponse) => destinationOf(result.review),
     // 照会を返すので、照会が終わるまで busy が残る
     onFailure: async (error: unknown) => {
-      if (isPreconditionFailed(error) || isConflict(error)) setConflict(true);
+      // 受付は表示中の口コミを持たないので、409（関連受注の状態）は入力を残したまま応答の文言で伝える。
+      if (isPreconditionFailed(error) || (isConflict(error) && command.kind !== 'CREATE'))
+        setConflict(true);
       let deniedReason = accessError(error);
       let reviewMissing = false;
       if (isNotFound(error)) {

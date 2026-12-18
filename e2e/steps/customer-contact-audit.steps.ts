@@ -197,7 +197,7 @@ When(
             },
           })
         ).status(),
-      ).toBe(400);
+      ).toBe(409);
       const changedValue = `changed-${privateValue}`;
       await updateCustomerContact(
         request,

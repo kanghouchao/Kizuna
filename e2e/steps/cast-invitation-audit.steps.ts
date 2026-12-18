@@ -141,7 +141,7 @@ When(
         display_name: "招待された本人",
       },
     });
-    expect(replay.status()).toBe(400);
+    expect(replay.status()).toBe(409);
 
     second.token = await issueCastInvitation(
       request,

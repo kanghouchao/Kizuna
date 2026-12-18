@@ -287,7 +287,7 @@ When(
         label: secret,
       },
     });
-    expect(excess.status(), await excess.text()).toBe(400);
+    expect(excess.status(), await excess.text()).toBe(409);
     expect(await listCastFieldDefinitions(request, ordinary)).toHaveLength(20);
     expect(await auditIds(request)).toEqual(beforeCapacity);
     for (const id of extra) await deleteTracked(request, ordinary, id);

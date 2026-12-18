@@ -235,7 +235,7 @@ describe('PointAdjustmentDialog', () => {
   it('失敗したら、対処方法を含むサーバの文言をそのまま出す', async () => {
     // 残高不足・未紐づけは行動できる文言で返ってくる。汎用文言に潰さない
     mockedAdjust.mockRejectedValue({
-      response: { status: 400, data: { error: 'ポイント残高が不足しています（残高: 120）' } },
+      response: { status: 409, data: { error: 'ポイント残高が不足しています（残高: 120）' } },
     });
     const { onAdjusted, onClose } = renderDialog();
 
