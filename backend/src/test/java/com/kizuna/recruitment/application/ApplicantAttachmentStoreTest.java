@@ -10,7 +10,7 @@ import com.kizuna.recruitment.domain.ApplicantRepository;
 import com.kizuna.recruitment.domain.ApplicantStatus;
 import com.kizuna.recruitment.domain.AttachmentUpload;
 import com.kizuna.recruitment.domain.AttachmentUploadRepository;
-import com.kizuna.shared.exception.ServiceException;
+import com.kizuna.shared.exception.ConflictException;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -53,15 +53,15 @@ class ApplicantAttachmentStoreTest {
     when(uploads.findByStoreIdAndApplicantIdAndIdempotencyKey(STORE_ID, "applicant", key))
         .thenReturn(Optional.empty());
     assertThatThrownBy(() -> store.preflight(STORE_ID, "applicant", null, key))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
     when(uploads.findByStoreIdAndApplicantIdAndIdempotencyKey(STORE_ID, "applicant", key))
         .thenReturn(Optional.of(pending));
     when(uploads.findByIdAndStoreIdAndApplicantId("upload", STORE_ID, "applicant"))
         .thenReturn(Optional.of(pending));
     assertThatThrownBy(() -> store.preflight(STORE_ID, "applicant", null, key))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
     assertThatThrownBy(() -> store.preflight(STORE_ID, "applicant", "upload", key))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
     pending.complete(1L, OffsetDateTime.now());
     assertThatCode(() -> store.preflight(STORE_ID, "applicant", null, key))
         .doesNotThrowAnyException();

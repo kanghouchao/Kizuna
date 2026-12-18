@@ -27,8 +27,8 @@ import com.kizuna.recruitment.domain.AttachmentUpload;
 import com.kizuna.recruitment.infrastructure.AttachmentBodyReceiver;
 import com.kizuna.settings.application.SystemConfigService;
 import com.kizuna.shared.config.AppProperties;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.ResourceBusyException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.storescope.StoreExistenceCheck;
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.shared.storescope.StoreScopeHolder;
@@ -122,7 +122,7 @@ class AttachmentControllerTest {
   void terminalPreflightFailureDoesNotAcquireOrReadBody() throws Exception {
     String key = "b61c89c9-9272-4ff5-a30a-e8f27f11c27c";
     when(service.preflight(1L, "a", null, key))
-        .thenThrow(new ServiceException("選考が終了した応募者には画像を追加できません"));
+        .thenThrow(new ConflictException("選考が終了した応募者には画像を追加できません"));
     mvc.perform(
             post("/applicants/a/attachments")
                 .header("X-Store-ID", "1")
@@ -135,7 +135,7 @@ class AttachmentControllerTest {
                         "PERM_RECRUITMENT_VIEW",
                         "PERM_RECRUITMENT_ATTACHMENT_VIEW",
                         "PERM_RECRUITMENT_ATTACHMENT_MANAGE")))
-        .andExpect(status().isBadRequest());
+        .andExpect(status().isConflict());
     verifyNoInteractions(receiver);
   }
 

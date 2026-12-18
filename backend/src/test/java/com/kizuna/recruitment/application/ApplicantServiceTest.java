@@ -297,7 +297,7 @@ class ApplicantServiceTest {
                     0L,
                     new ApplicantCommands.StatusChange(ApplicantStatus.HIRED, "面接なし"),
                     ACTOR_ID))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
     assertThatThrownBy(
             () ->
                 service.decide(
@@ -370,7 +370,7 @@ class ApplicantServiceTest {
   void enrollmentRefusesBeforeCreatingAnything() {
     lock();
     assertThatThrownBy(() -> service.enroll(STORE_ID, "a", 0L, CAST, ACTOR_ID))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
     ReflectionTestUtils.setField(applicant, "status", ApplicantStatus.HIRED);
     assertThatThrownBy(() -> service.enroll(STORE_ID, "a", 3L, CAST, ACTOR_ID))
         .isInstanceOf(PreconditionFailedException.class);

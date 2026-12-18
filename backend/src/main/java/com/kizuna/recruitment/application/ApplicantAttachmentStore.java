@@ -342,7 +342,7 @@ public class ApplicantAttachmentStore {
   }
 
   private static void requireEditable(ApplicantStatus status) {
-    if (status.isTerminal()) throw new ServiceException("選考が終了した応募者には画像を追加できません");
+    if (status.isTerminal()) throw new ConflictException("選考が終了した応募者には画像を追加できません");
   }
 
   private static NotFoundException missing() {
