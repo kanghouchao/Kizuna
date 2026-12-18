@@ -8,6 +8,7 @@ import com.kizuna.order.domain.OrderAttributionRepository;
 import com.kizuna.order.domain.OrderAttributionStatus;
 import com.kizuna.point.application.BenefitGrantService;
 import com.kizuna.point.application.PointLedgerService;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.exception.StaleSessionException;
 import java.time.LocalDate;
@@ -56,7 +57,7 @@ class AttributionMaterializer implements MemberRankMetrics {
     if (trigger instanceof Completion completion && completion.usePoints() > 0) {
       try {
         ledger.useForOrder(memberId, orderId, storeId, completion.usePoints(), actorId);
-      } catch (ServiceException ex) {
+      } catch (ServiceException | ConflictException ex) {
         throw OrderConfirmationConflict.usePoints(ex.getMessage());
       }
     }

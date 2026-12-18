@@ -183,7 +183,9 @@ class AdvertisingServiceTest {
 
     assertThatThrownBy(
             () -> service.create(STORE_ID, create("m1", UUID.randomUUID()).command(), 42L))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOfSatisfying(
+            ConflictException.class,
+            ex -> assertThat(ex.details()).containsEntry("medium_id", "停止中の媒体は選択できません"))
         .hasMessage("停止中の媒体は選択できません");
     verify(records, never()).persist(any());
   }
@@ -210,7 +212,7 @@ class AdvertisingServiceTest {
     lockedCost("m1");
 
     assertThatThrownBy(() -> service.replace(STORE_ID, replace("m2").command("c", 0L), 42L))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessage("停止中の媒体は選択できません");
     assertThatThrownBy(() -> service.replace(STORE_ID, replace("foreign").command("c", 0L), 42L))
         .isInstanceOf(ServiceException.class)
@@ -252,6 +254,22 @@ class AdvertisingServiceTest {
     assertThat(persisted.getAllValues().getFirst())
         .isInstanceOfSatisfying(
             AdvertisingCost.class, c -> assertThat(c.getMediumId()).isEqualTo("m1"));
+  }
+
+  @Test
+  void anEmptySourceMonthIsAConflictLikeAnOccupiedTarget() {
+    when(records.count(STORE_ID, "2026-10")).thenReturn(0L);
+    when(records.all(eq(STORE_ID), eq("2026-09"), anyInt())).thenReturn(List.of());
+
+    assertThatThrownBy(
+            () ->
+                service.copy(
+                    STORE_ID,
+                    new CopyRequest(0L, "引継ぎ", UUID.randomUUID()).command("2026-10", 0L),
+                    42L))
+        .isInstanceOf(ConflictException.class)
+        .hasMessage("前月にコピーできる広告費がありません");
+    verify(records, never()).persist(any());
   }
 
   @Test

@@ -3,6 +3,7 @@ package com.kizuna.point.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.kizuna.shared.exception.ConflictException;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -216,7 +217,7 @@ class PointEntryTest {
     PointEntry original = credit(11L, 500);
 
     assertThatThrownBy(() -> PointEntry.cancel(original, 0, "巻き戻し", 9L))
-        .isInstanceOf(InvalidPointEntryException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("既に消費済み");
   }
 

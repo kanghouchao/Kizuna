@@ -12,6 +12,7 @@ import com.kizuna.cast.domain.CastFieldDefinitionPatch;
 import com.kizuna.cast.domain.CastProfilePatch;
 import com.kizuna.cast.domain.CastPublicationStatus;
 import com.kizuna.cast.domain.OrderReferenceCheck;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.PreconditionFailedException;
@@ -542,7 +543,7 @@ class CastFieldAuditIntegrationTest {
     assertThat(count("t_audit_events")).isEqualTo(count);
     for (int i = 1; i < 20; i++) definition("key-" + i, false);
     assertThatThrownBy(() -> definition("excess", false))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("最大20件");
     assertThat(count("t_cast_field_definitions")).isEqualTo(20);
     assertThat(count("t_audit_events")).isEqualTo(20);
@@ -751,7 +752,7 @@ class CastFieldAuditIntegrationTest {
     try {
       definition(key, false);
       return true;
-    } catch (ServiceException rejected) {
+    } catch (ConflictException rejected) {
       assertThat(rejected).hasMessageContaining("最大20件");
       return false;
     }

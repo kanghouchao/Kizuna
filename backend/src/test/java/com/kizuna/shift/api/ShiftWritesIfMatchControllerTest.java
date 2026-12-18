@@ -28,7 +28,6 @@ import com.kizuna.shift.application.ShiftRequestService;
 import com.kizuna.shift.application.ShiftService;
 import com.kizuna.shift.application.ShiftViews.ShiftView;
 import com.kizuna.shift.domain.Attendance;
-import com.kizuna.shift.domain.AttendanceStateException;
 import com.kizuna.shift.domain.Shift;
 import com.kizuna.shift.domain.ShiftRequest;
 import com.kizuna.shift.domain.ShiftRequestStateException;
@@ -198,7 +197,7 @@ class ShiftWritesIfMatchControllerTest {
   }
 
   @Test
-  @DisplayName("古い版は 412、業務上の拒否は従来どおり 409 と 400 のままであること")
+  @DisplayName("古い版は 412、状態に依る業務上の拒否は 409 であること")
   void staleVersionIs412AndBusinessRejectionsKeepTheirStatus() throws Exception {
     var stale = new PreconditionFailedException("他の操作で更新されています");
     when(shiftService.update(eq(STORE), eq("s"), eq(1L), any(), eq(ACTOR))).thenThrow(stale);
@@ -226,13 +225,13 @@ class ShiftWritesIfMatchControllerTest {
         .delete(STORE, "s", 2L, ACTOR);
     when(shiftRequestService.decline(STORE, "r", 2L, ACTOR))
         .thenThrow(new ShiftRequestStateException("この出勤希望は既に処理済みです"));
-    doThrow(new AttendanceStateException("既に取消済みの実績です"))
+    doThrow(new ConflictException("既に取消済みの実績です"))
         .when(attendanceService)
         .cancel(STORE, "a", 2L, "誤記録", ACTOR);
 
     write(delete("/shifts/s"), "\"2\"", null).andExpect(status().isConflict());
-    write(post("/shift-requests/r/rejection"), "\"2\"", null).andExpect(status().isBadRequest());
+    write(post("/shift-requests/r/rejection"), "\"2\"", null).andExpect(status().isConflict());
     write(post("/attendances/a/cancellation"), "\"2\"", CANCELLATION)
-        .andExpect(status().isBadRequest());
+        .andExpect(status().isConflict());
   }
 }

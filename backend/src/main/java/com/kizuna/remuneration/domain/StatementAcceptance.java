@@ -1,6 +1,6 @@
 package com.kizuna.remuneration.domain;
 
-import com.kizuna.shared.exception.ServiceException;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -50,7 +50,7 @@ public class StatementAcceptance extends StoreScopedEntity {
       LocalDate businessDate,
       StatementContent content,
       OffsetDateTime acceptedAt) {
-    if (content.guaranteeAmount() == null) throw new ServiceException("保証の判定が確定していない日は承諾できません");
+    if (content.guaranteeAmount() == null) throw new ConflictException("保証の判定が確定していない日は承諾できません");
     var row = new StatementAcceptance();
     row.setStoreId(storeId);
     row.personId = personId;

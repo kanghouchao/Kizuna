@@ -7,8 +7,8 @@ import static org.mockito.Mockito.mock;
 import com.kizuna.audit.domain.AuditEventRepository;
 import com.kizuna.audit.recording.AuditWriter;
 import com.kizuna.point.application.PointLedgerService;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.PreconditionFailedException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
 import com.kizuna.shared.storescope.StoreScope;
@@ -169,7 +169,7 @@ class StoreDeleteAuditIntegrationTest {
     long audits = deleteAudits(id);
 
     assertThatThrownBy(() -> stores.delete(ordinaryId, only(id), String.valueOf(id), 0L))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessage("サービス設定が存在する店舗は削除できません");
 
     assertThat(deleteAudits(id)).isEqualTo(audits);

@@ -45,7 +45,6 @@ import com.kizuna.shared.exception.CommonExceptionHandler;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.PreconditionFailedException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.exception.ServiceUnavailableException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
@@ -262,7 +261,7 @@ class AdvertisingIntegrationTest {
             () ->
                 service.copy(
                     1L, new CopyRequest(0L, "空月", UUID.randomUUID()).command("2026-12", 0L), 42L))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
   }
 
   @Test

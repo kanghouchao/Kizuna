@@ -1,5 +1,6 @@
 package com.kizuna.service.domain;
 
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
@@ -64,6 +65,6 @@ public class ServiceItem extends StoreScopedEntity {
   public void requireEditable(long version) {
     if (version != revisionNumber)
       throw new PreconditionFailedException("設定が変更されています。最新の内容を再取得して確認してください");
-    if (deleted) throw new ServiceException("削除済みのサービスは変更できません");
+    if (deleted) throw new ConflictException("削除済みのサービスは変更できません");
   }
 }

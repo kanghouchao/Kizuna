@@ -16,7 +16,6 @@ import com.kizuna.cast.domain.CastEnrollmentStatusHistoryRepository;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.PreconditionFailedException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.store.domain.StoreRepository;
 import com.kizuna.user.application.BusinessAudit;
 import java.util.HashMap;
@@ -106,15 +105,15 @@ class CastEnrollmentServiceTest {
   }
 
   @Test
-  @DisplayName("退店済みへの退店は 409、停止・再開は従来どおり 400 で拒むこと")
+  @DisplayName("退店済みへの退店・停止・再開をどれも 409 で拒むこと")
   void withdrawnEnrollmentRejectsRepeatedWithdrawalAsConflict() {
     stored(CastEnrollmentStatus.WITHDRAWN);
     assertThatThrownBy(() -> service.withdraw(1L, "e1", 3L, 42L))
         .isInstanceOf(ConflictException.class);
     assertThatThrownBy(() -> service.suspend(1L, "e1", 3L, 42L))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
     assertThatThrownBy(() -> service.resume(1L, "e1", 3L, 42L))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
     verifyNoInteractions(histories, audit);
   }
 }

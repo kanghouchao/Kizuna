@@ -3,6 +3,7 @@ package com.kizuna.shift.application;
 import com.kizuna.cast.domain.CastEnrollment;
 import com.kizuna.cast.domain.CastEnrollmentRepository;
 import com.kizuna.settings.application.BusinessDateService;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shift.application.ShiftCommand.SubmitChangeRequest;
@@ -95,12 +96,13 @@ public class CastShiftRequestService {
             .orElseThrow(() -> new NotFoundException("対象のシフトが見つかりません: " + command.shiftId()));
     requireActiveMembership(shift.getCastId(), shift.getStoreId());
     if (shift.getStatus() != ShiftStatus.CONFIRMED) {
-      throw new ServiceException("確定済みのシフトのみ変更申請できます");
+      throw new ConflictException("確定済みのシフトのみ変更申請できます", Map.of("shift_id", "確定済みのシフトのみ変更申請できます"));
     }
     // 実績が物化した事実と食い違う付け替えを申請の側からも塞ぐ。提出・承認・承認可否導出の三面が同じ条件で、
     // 提出だけ通しても承認できない申請が inbox に溜まるだけになる（ADR 0014）。
     if (attendanceRepository.hasActiveAttendance(shift.getStoreId(), shift.getId())) {
-      throw new ServiceException("実績が記録されているシフトには変更申請できません");
+      throw new ConflictException(
+          "実績が記録されているシフトには変更申請できません", Map.of("shift_id", "実績が記録されているシフトには変更申請できません"));
     }
 
     ShiftRequest entity =

@@ -6,7 +6,6 @@ import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DbConstraint;
 import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.exception.NotFoundException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.Timestamps;
 import com.kizuna.shift.application.ShiftCommand.CorrectAttendance;
 import com.kizuna.shift.application.ShiftCommand.RecordAttendance;
@@ -164,12 +163,14 @@ public class AttendanceService {
     }
     Shift shift = findShiftForUpdate(storeId, command.shiftId());
     if (!shift.getCastId().equals(command.castId())) {
-      throw new ServiceException("シフトのキャストと実績のキャストが一致しません");
+      throw new ConflictException(
+          "シフトのキャストと実績のキャストが一致しません", Map.of("shift_id", "シフトのキャストと実績のキャストが一致しません"));
     }
     // 実績が指せるのは確定シフトだけ（ADR 0014）。下書きに実績を付けると、店舗内で消せるはずの
     // 下書きが法定保存対象に参照され、以後 #732 の禁改・削除拒否から出られなくなる。
     if (shift.getStatus() != ShiftStatus.CONFIRMED) {
-      throw new ServiceException("確定していないシフトには実績を紐づけられません");
+      throw new ConflictException(
+          "確定していないシフトには実績を紐づけられません", Map.of("shift_id", "確定していないシフトには実績を紐づけられません"));
     }
     return shift.getWorkDate();
   }
@@ -180,7 +181,9 @@ public class AttendanceService {
       return;
     }
     if (!shift.getWorkDate().equals(businessDate)) {
-      throw new ServiceException("シフトに紐づく実績の営業日はシフトの勤務日と一致していなければなりません");
+      throw new ConflictException(
+          "シフトに紐づく実績の営業日はシフトの勤務日と一致していなければなりません",
+          Map.of("business_date", "シフトに紐づく実績の営業日はシフトの勤務日と一致していなければなりません"));
     }
   }
 

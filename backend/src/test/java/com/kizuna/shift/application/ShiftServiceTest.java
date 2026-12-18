@@ -367,7 +367,7 @@ class ShiftServiceTest {
     req.setWorkDate(LocalDate.of(2026, 7, 9));
 
     assertThatThrownBy(() -> shiftService.update(STORE_ID, "s1", VERSION, req.command(), ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("勤務日とキャストは変更できません");
     verify(shiftRepository, never()).save(any());
   }
@@ -386,7 +386,7 @@ class ShiftServiceTest {
     req.setCastId("c2");
 
     assertThatThrownBy(() -> shiftService.update(STORE_ID, "s1", VERSION, req.command(), ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("勤務日とキャストは変更できません");
     verify(shiftRepository, never()).save(any());
   }

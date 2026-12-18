@@ -14,10 +14,10 @@ import com.kizuna.cast.domain.CastFieldDefinition;
 import com.kizuna.cast.domain.CastFieldDefinitionPatch;
 import com.kizuna.cast.domain.CastFieldDefinitionRepository;
 import com.kizuna.cast.domain.CastProfileRepository;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.PreconditionFailedException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.store.domain.StoreRepository;
 import com.kizuna.user.application.BusinessAudit;
 import java.util.Optional;
@@ -108,12 +108,12 @@ class CastFieldDefinitionServiceTest {
   }
 
   @Test
-  void create_rejectsWhenAtCapacityWith400() {
+  void create_rejectsWhenAtCapacityWith409() {
     when(repository.existsByStoreIdAndKey(STORE_ID, "hobby")).thenReturn(false);
     when(repository.countByStoreId(STORE_ID)).thenReturn(20L);
 
     assertThatThrownBy(() -> service.create(STORE_ID, createRequest("hobby", "趣味"), 9L))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("最大20件");
 
     verify(repository, never()).saveAndFlush(any());

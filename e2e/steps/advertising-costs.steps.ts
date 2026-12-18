@@ -394,7 +394,7 @@ Then("広告費の履歴と冪等性と店舗分離が守られる", async ({ re
         },
       })
     ).status(),
-  ).toBe(400);
+  ).toBe(409);
 });
 When("広告費を2001行用意する", async ({ request }) => {
   const seed = await add(request, {
@@ -1602,12 +1602,15 @@ Then(
         { acquisition_source: "MEDIA", medium_id: await medium(request, "他店の媒体", foreign) },
         "媒体が見つかりません。一覧から選択してください",
       ],
-      [{ acquisition_source: "MEDIA", medium_id: stopped }, "停止中の媒体は選択できません"],
     ] as const) {
       const rejected = await create(acquisition);
       expect(rejected.status(), await rejected.text()).toBe(400);
       expect((await rejected.json()).error).toBe(message);
     }
+    // 停止中かどうかは保存済みの媒体の状態なので 409
+    const stoppedChoice = await create({ acquisition_source: "MEDIA", medium_id: stopped });
+    expect(stoppedChoice.status(), await stoppedChoice.text()).toBe(409);
+    expect((await stoppedChoice.json()).error).toBe("停止中の媒体は選択できません");
 
     const created = await create({ acquisition_source: "MEDIA", medium_id: active });
     expect(created.status(), await created.text()).toBe(201);

@@ -14,8 +14,8 @@ import com.kizuna.cast.domain.CastEnrollmentRepository;
 import com.kizuna.cast.domain.CastProfileRepository;
 import com.kizuna.settings.application.BusinessDateService;
 import com.kizuna.settings.application.SystemConfigService;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.PreconditionFailedException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
 import com.kizuna.shift.api.dto.AttendanceCancellationRequest;
@@ -532,7 +532,7 @@ class ShiftAuditIntegrationTest {
                                     read.countDown();
                                     decisions.approve(1L, changeId, changeVersion, null, 9L);
                                   }))
-                      .isInstanceOf(ServiceException.class)
+                      .isInstanceOf(ConflictException.class)
                       .hasMessageContaining("既に削除されています");
                 } finally {
                   read.countDown();

@@ -122,14 +122,16 @@ public class Applicant extends StoreScopedEntity {
     if (ApplicantIntake.text(reason, 1000) == null) throw new ServiceException("変更理由は必須です");
     if (target == ApplicantStatus.HIRED || target == ApplicantStatus.REJECTED)
       throw new ServiceException("採否の確定には専用操作が必要です");
+    // 受付へ戻す遷移はどの状態からも無いので要求の誤り。他の遷移の可否は今の選考状態に依る。
+    if (target == ApplicantStatus.RECEIVED) throw new ServiceException("この選考状態には変更できません");
     boolean allowed =
         target == ApplicantStatus.WITHDRAWN
             || (status == ApplicantStatus.RECEIVED && target == ApplicantStatus.SCREENING)
             || (status == ApplicantStatus.SCREENING && target == ApplicantStatus.INTERVIEWED)
             || (status == ApplicantStatus.INTERVIEWED && target == ApplicantStatus.SCREENING);
-    if (!allowed) throw new ServiceException("この選考状態には変更できません");
+    if (!allowed) throw new ConflictException("この選考状態には変更できません");
     if (target == ApplicantStatus.INTERVIEWED && interview == null)
-      throw new ServiceException("面接記録を登録してから面接済に変更してください");
+      throw new ConflictException("面接記録を登録してから面接済に変更してください");
     status = target;
   }
 
@@ -139,14 +141,14 @@ public class Applicant extends StoreScopedEntity {
     if (target != ApplicantStatus.HIRED && target != ApplicantStatus.REJECTED)
       throw new ServiceException("採否の確定には採用または不採用を指定してください");
     if (target == ApplicantStatus.HIRED && status != ApplicantStatus.INTERVIEWED)
-      throw new ServiceException("採用は面接済の応募者だけに確定できます");
+      throw new ConflictException("採用は面接済の応募者だけに確定できます");
     status = target;
   }
 
   /** 在籍登録は選考の終端後の操作なので、終端を拒む requireEditable とは別の前提で判定する。 */
   public void requireEnrollable() {
     if (anonymizedAt != null) throw new ConflictException("匿名化済みの応募者は在籍登録できません");
-    if (status != ApplicantStatus.HIRED) throw new ServiceException("在籍登録は採用済みの応募者だけに行えます");
+    if (status != ApplicantStatus.HIRED) throw new ConflictException("在籍登録は採用済みの応募者だけに行えます");
     if (enrollmentId != null) throw new ConflictException("この応募者は既に在籍登録されています");
   }
 

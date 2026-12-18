@@ -181,14 +181,14 @@ public class ShiftRequestService {
     ShiftRequest request = findOwnRequestForUpdate(storeId, id, version);
     var before = ShiftAuditSnapshot.of(request);
     if (!activeMembership) {
-      throw new ServiceException("退店済みの在籍の出勤希望は承認できません");
+      throw new ConflictException("退店済みの在籍の出勤希望は承認できません");
     }
     request.approve(actorId, Timestamps.now());
 
     // 目標営業日が終了した希望は承認できない。期限切れ NEW の承認は「過去の確定シフト＝即座の導出欠勤」を
     // 無から作り、飛び込み実績との再結線機構も無い。自動失効は建てないので、申請は却下で終わるか PENDING のまま残る。
     if (businessDateService.hasEnded(request.getWorkDate())) {
-      throw new ServiceException("営業日が終了した出勤希望は承認できません");
+      throw new ConflictException("営業日が終了した出勤希望は承認できません");
     }
 
     if (request.getType() == ShiftRequestType.CHANGE) {
@@ -201,21 +201,21 @@ public class ShiftRequestService {
       Shift target =
           lockedShift
               .filter(shift -> shift.getId().equals(request.getShiftId()))
-              .orElseThrow(() -> new ServiceException("対象のシフトは既に削除されています"));
+              .orElseThrow(() -> new ConflictException("対象のシフトは既に削除されています"));
       // 確定済み・申請者本人・申請時点のままのシフトであることは提出時だけでなく適用時にも要求する
       // （提出後に未確定へ編集された・別キャストへ付け替えられた・時間帯を変更されたシフトを上書きしない）。
       if (target.getStatus() != ShiftStatus.CONFIRMED) {
-        throw new ServiceException("確定済みでないシフトには変更を適用できません");
+        throw new ConflictException("確定済みでないシフトには変更を適用できません");
       }
       if (!request.getCastId().equals(target.getCastId())) {
-        throw new ServiceException("対象のシフトは別のキャストに変更されています");
+        throw new ConflictException("対象のシフトは別のキャストに変更されています");
       }
       if (!slotUnchanged(request, target)) {
-        throw new ServiceException("対象のシフトは申請後に変更されています");
+        throw new ConflictException("対象のシフトは申請後に変更されています");
       }
       // 提出後に実績が記録された申請をここで止める。三面（提出・承認・承認可否導出）で同じ条件。
       if (attendanceRepository.hasActiveAttendance(storeId, target.getId())) {
-        throw new ServiceException("実績が記録されているシフトには変更を適用できません");
+        throw new ConflictException("実績が記録されているシフトには変更を適用できません");
       }
       var shiftBefore = ShiftAuditSnapshot.of(target);
       target.apply(

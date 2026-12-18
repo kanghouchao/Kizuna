@@ -42,7 +42,7 @@ class ApplicantTest {
     assertThat(applicant.getStatus()).isEqualTo(ApplicantStatus.RECEIVED);
     applicant.transition(ApplicantStatus.SCREENING, "確認開始");
     assertThatThrownBy(() -> applicant.transition(ApplicantStatus.INTERVIEWED, "面接終了"))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
     applicant.recordInterview(interview());
     applicant.transition(ApplicantStatus.INTERVIEWED, "面接終了");
     applicant.transition(ApplicantStatus.SCREENING, "追加確認");
@@ -79,6 +79,20 @@ class ApplicantTest {
     }
   }
 
+  @Test
+  void transitionRefusesReturnToReceivedAs400AndStateDependentSkipAs409() {
+    var applicant = Applicant.receive(7L, intake());
+    applicant.recordInterview(interview());
+    assertThatThrownBy(() -> applicant.transition(ApplicantStatus.INTERVIEWED, "飛ばす"))
+        .isInstanceOf(ConflictException.class)
+        .hasMessage("この選考状態には変更できません");
+    applicant.transition(ApplicantStatus.SCREENING, "確認開始");
+    assertThatThrownBy(() -> applicant.transition(ApplicantStatus.RECEIVED, "戻す"))
+        .isInstanceOf(ServiceException.class)
+        .isNotInstanceOf(ConflictException.class)
+        .hasMessage("この選考状態には変更できません");
+  }
+
   @ParameterizedTest
   @EnumSource(ApplicantStatus.class)
   void decidesHireOnlyAfterInterviewAndRejectionFromAnyOpenState(ApplicantStatus source) {
@@ -94,8 +108,12 @@ class ApplicantTest {
         applicant.decide(target, "判断理由");
         assertThat(applicant.getStatus()).isEqualTo(target);
       } else {
+        boolean wrongTarget =
+            !source.isTerminal()
+                && target != ApplicantStatus.HIRED
+                && target != ApplicantStatus.REJECTED;
         assertThatThrownBy(() -> applicant.decide(target, "判断理由"))
-            .isInstanceOf(source.isTerminal() ? ConflictException.class : ServiceException.class);
+            .isInstanceOf(wrongTarget ? ServiceException.class : ConflictException.class);
         assertThat(applicant.getStatus()).isEqualTo(source);
       }
     }
@@ -124,7 +142,7 @@ class ApplicantTest {
     ReflectionTestUtils.setField(applicant, "status", source);
     if (source != ApplicantStatus.HIRED) {
       assertThatThrownBy(() -> applicant.recordEnrollment("e1"))
-          .isInstanceOf(ServiceException.class);
+          .isInstanceOf(ConflictException.class);
       assertThat(applicant.getEnrollmentId()).isNull();
       return;
     }

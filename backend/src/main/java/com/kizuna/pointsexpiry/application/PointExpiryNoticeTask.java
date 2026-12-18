@@ -7,6 +7,7 @@ import com.kizuna.point.application.PointExpiryLedger;
 import com.kizuna.point.application.PointExpiryLedger.ExpiringBalance;
 import com.kizuna.settings.application.SystemConfigService;
 import com.kizuna.shared.config.AppProperties;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.task.execution.TaskContext;
 import com.kizuna.task.execution.TaskHandler;
@@ -58,7 +59,7 @@ public class PointExpiryNoticeTask implements TaskHandler {
     requireIdentity(context);
     Integer days = systemConfigs.pointExpiryNoticeSettings().days();
     if (days == null) {
-      throw new ServiceException("期限前案内の日数をシステム設定で 1 から 365 の整数に設定してください");
+      throw new ConflictException("期限前案内の日数をシステム設定で 1 から 365 の整数に設定してください");
     }
     LocalDate expiresOn = asOf.plusDays(days);
     var balances =

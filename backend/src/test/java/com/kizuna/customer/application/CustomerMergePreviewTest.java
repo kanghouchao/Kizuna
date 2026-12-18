@@ -115,7 +115,7 @@ class CustomerMergePreviewTest {
                     STORE_ID,
                     "a",
                     new MergeSelection("b", null, new MergePreferences(null, "two", null))))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
     assertThatThrownBy(
             () ->
                 service.preview(

@@ -1,5 +1,6 @@
 package com.kizuna.customer.domain;
 
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import jakarta.persistence.Column;
@@ -109,7 +110,7 @@ public class CustomerMemberLink extends StoreScopedEntity {
   /** 紐づけを解除する。解除済みの区間は再度解除できない。 */
   public void release(Long actorId, String operationReason, OffsetDateTime releasedAt) {
     if (status != LinkStatus.ACTIVE) {
-      throw new InvalidCustomerMemberLinkException("この紐づけは既に解除されています");
+      throw new ConflictException("この紐づけは既に解除されています");
     }
     if (actorId == null) {
       throw new InvalidCustomerMemberLinkException("解除の実行者は必須です");

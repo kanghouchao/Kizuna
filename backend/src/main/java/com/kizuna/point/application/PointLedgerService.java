@@ -1,6 +1,7 @@
 package com.kizuna.point.application;
 
 import com.kizuna.member.application.MemberLookupService;
+import com.kizuna.point.domain.InsufficientPointBalanceException;
 import com.kizuna.point.domain.OrderGrantTotalView;
 import com.kizuna.point.domain.PlannedAllocation;
 import com.kizuna.point.domain.PointAllocation;
@@ -80,7 +81,7 @@ public class PointLedgerService {
     long granted =
         (long) Math.floorDiv(totalFee, settings.grantUnitAmount()) * settings.grantPointsPerUnit();
     if (granted > Integer.MAX_VALUE) {
-      throw new ServiceException("付与ポイントが扱える上限を超えています。付与設定か会計金額を確認してください");
+      throw new ConflictException("付与ポイントが扱える上限を超えています。付与設定か会計金額を確認してください");
     }
     return (int) granted;
   }
@@ -111,7 +112,7 @@ public class PointLedgerService {
     if (usePoints != 0) {
       try {
         ledger.planRedemption(usePoints, unit);
-      } catch (ServiceException ex) {
+      } catch (ServiceException | InsufficientPointBalanceException ex) {
         rejection = ex.getMessage();
       }
     }
@@ -253,7 +254,7 @@ public class PointLedgerService {
       // 会員行を押さえてから判定する — 押さえないと並行する退会の消去の後にこの加算が確定する。
       memberLookupService.lockForBalanceConfirmation(memberId);
       if (memberLookupService.isWithdrawn(memberId)) {
-        throw new ServiceException("退会済みの会員にはポイントを付与できません");
+        throw new ConflictException("退会済みの会員にはポイントを付与できません");
       }
       // 期限当日はまだ使えるため撥ねるのは本日より前だけ。過去の期限を通すと、記帳は成功したのに
       // その加算が一度も残高に現れない仕訳が積まれる。

@@ -165,7 +165,7 @@ public class ShiftService {
     // おり、事後の付け替えはその事実と食い違う（ADR 0014）。逃げ道は実績の取消 → 変更 → 再記録。
     // 時刻・status は実績の有無と無関係に通す。
     if (movesAttribution(shift, patch) && attendanceRepository.hasActiveAttendance(storeId, id)) {
-      throw new ServiceException("実績が記録されているシフトの勤務日とキャストは変更できません。実績を取り消してから変更してください");
+      throw new ConflictException("実績が記録されているシフトの勤務日とキャストは変更できません。実績を取り消してから変更してください");
     }
 
     var before = ShiftAuditSnapshot.of(shift);
@@ -230,7 +230,8 @@ public class ShiftService {
 
   private static void requireActiveMembership(CastEnrollment enrollment) {
     if (!enrollment.isMembershipActive()) {
-      throw new ServiceException("退店済みの在籍にはシフトを作成・付け替えできません");
+      throw new ConflictException(
+          "退店済みの在籍にはシフトを作成・付け替えできません", Map.of("cast_id", "退店済みの在籍にはシフトを作成・付け替えできません"));
     }
   }
 

@@ -3,6 +3,7 @@ package com.kizuna.customer.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.kizuna.shared.exception.ConflictException;
 import java.time.OffsetDateTime;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -109,7 +110,7 @@ class CustomerMemberLinkTest {
     link.release(9L, "本人依頼", OffsetDateTime.now());
 
     assertThatThrownBy(() -> link.release(9L, "本人依頼", OffsetDateTime.now()))
-        .isInstanceOf(InvalidCustomerMemberLinkException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("既に解除されています");
   }
 

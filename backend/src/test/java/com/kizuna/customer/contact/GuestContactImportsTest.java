@@ -14,6 +14,7 @@ import com.kizuna.customer.domain.CustomerContactHistory;
 import com.kizuna.customer.domain.CustomerContactHistoryRepository;
 import com.kizuna.customer.domain.CustomerContactRepository;
 import com.kizuna.customer.domain.CustomerRepository;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
 import java.util.ArrayList;
@@ -91,7 +92,7 @@ class GuestContactImportsTest {
             () ->
                 imports.preview(
                     STORE_ID, "customer", "target", ContactType.EMAIL, "other@example.com", true))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
     assertThatThrownBy(
             () -> imports.preview(STORE_ID, "customer", "target", ContactType.LINE, VALUE, true))
         .isInstanceOf(ServiceException.class);

@@ -1,5 +1,6 @@
 package com.kizuna.remuneration.domain;
 
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
@@ -60,7 +61,7 @@ public class BonusAward extends StoreScopedEntity {
   }
 
   private void requireActive() {
-    if (cancelledAt != null) throw new ServiceException("取消済みのボーナスは変更できません");
+    if (cancelledAt != null) throw new ConflictException("取消済みのボーナスは変更できません");
   }
 
   public long effectiveAmount() {

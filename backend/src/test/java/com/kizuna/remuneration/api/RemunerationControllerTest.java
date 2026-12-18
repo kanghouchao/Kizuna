@@ -397,7 +397,7 @@ class RemunerationControllerTest {
     write("/remuneration-guarantees/g/cancellation", "\"2\"", CANCELLATION)
         .andExpect(status().isPreconditionFailed());
     write("/remuneration-guarantees/g/cancellation", "\"3\"", CANCELLATION)
-        .andExpect(status().isBadRequest());
+        .andExpect(status().isConflict());
     verify(records, times(0)).persist(any());
   }
 
@@ -428,9 +428,9 @@ class RemunerationControllerTest {
     bonus.cancel();
     write("/bonus-awards/b/cancellation", "\"3\"", CANCELLATION)
         .andExpect(status().isPreconditionFailed());
-    write("/bonus-awards/b/cancellation", "\"4\"", CANCELLATION).andExpect(status().isBadRequest());
+    write("/bonus-awards/b/cancellation", "\"4\"", CANCELLATION).andExpect(status().isConflict());
     write("/bonus-awards/b/corrections", "\"4\"", BONUS_CORRECTION)
-        .andExpect(status().isBadRequest());
+        .andExpect(status().isConflict());
     verify(records, times(0)).persist(any());
   }
 
@@ -545,11 +545,11 @@ class RemunerationControllerTest {
   }
 
   @Test
-  void acceptanceOfOtherContentIsAConflictAndAnOpenDayIsRefused() throws Exception {
+  void acceptanceOfOtherContentAndOfAnOpenDayAreConflicts() throws Exception {
     acceptableDigest();
     accept("a".repeat(64)).andExpect(status().isConflict());
     when(dates.hasEnded(DAY)).thenReturn(false);
-    accept("a".repeat(64)).andExpect(status().isBadRequest());
+    accept("a".repeat(64)).andExpect(status().isConflict());
     verify(acceptances, times(0)).saveAndFlush(any());
   }
 

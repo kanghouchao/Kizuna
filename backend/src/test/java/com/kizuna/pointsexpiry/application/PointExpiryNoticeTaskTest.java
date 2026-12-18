@@ -23,6 +23,7 @@ import com.kizuna.point.domain.PointEntryRepository;
 import com.kizuna.settings.application.PointExpiryNoticeSettings;
 import com.kizuna.settings.application.SystemConfigService;
 import com.kizuna.shared.config.AppProperties;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.task.execution.TaskContext;
 import com.kizuna.user.application.ServiceExecutionIdentityService;
@@ -92,7 +93,7 @@ class PointExpiryNoticeTaskTest {
   @Test
   void noticeDaysMustBeConfiguredBeforeReadingTheLedger() {
     when(configs.pointExpiryNoticeSettings()).thenReturn(new PointExpiryNoticeSettings(null));
-    assertThatThrownBy(() -> task.execute(context)).isInstanceOf(ServiceException.class);
+    assertThatThrownBy(() -> task.execute(context)).isInstanceOf(ConflictException.class);
     verifyNoInteractions(entries, notices);
   }
 
@@ -113,7 +114,7 @@ class PointExpiryNoticeTaskTest {
     properties.getPointsExpiryNotice().setMaxLots(1);
     when(entries.findUnconsumedCreditsExpiringOn(eq(target), any()))
         .thenReturn(List.of(credit(1, 7, 10), credit(2, 9, 10)));
-    assertThatThrownBy(() -> task.execute(context)).isInstanceOf(ServiceException.class);
+    assertThatThrownBy(() -> task.execute(context)).isInstanceOf(ConflictException.class);
     verifyNoInteractions(notices);
     properties.getPointsExpiryNotice().setMaxLots(0);
     assertThatThrownBy(() -> task.execute(context)).isInstanceOf(ServiceException.class);

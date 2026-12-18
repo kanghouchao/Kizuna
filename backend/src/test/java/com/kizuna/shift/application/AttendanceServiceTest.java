@@ -14,14 +14,12 @@ import com.kizuna.settings.application.BusinessDateService;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.PreconditionFailedException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shift.application.ShiftCommand.CorrectAttendance;
 import com.kizuna.shift.application.ShiftCommand.RecordAttendance;
 import com.kizuna.shift.domain.Attendance;
 import com.kizuna.shift.domain.AttendanceCorrection;
 import com.kizuna.shift.domain.AttendanceCorrectionRepository;
 import com.kizuna.shift.domain.AttendanceRepository;
-import com.kizuna.shift.domain.AttendanceStateException;
 import com.kizuna.shift.domain.Shift;
 import com.kizuna.shift.domain.ShiftRepository;
 import com.kizuna.shift.domain.ShiftStatus;
@@ -157,7 +155,7 @@ class AttendanceServiceTest {
         .thenReturn(Optional.of(shift("cast-2")));
 
     assertThatThrownBy(() -> attendanceService.record(STORE_ID, createRequest(SHIFT_ID), ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("キャスト");
   }
 
@@ -169,7 +167,7 @@ class AttendanceServiceTest {
         .thenReturn(Optional.of(shift(CAST_ID, ShiftStatus.TENTATIVE)));
 
     assertThatThrownBy(() -> attendanceService.record(STORE_ID, createRequest(SHIFT_ID), ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("確定");
   }
 
@@ -244,7 +242,7 @@ class AttendanceServiceTest {
                     VERSION,
                     correctionRequest(SHIFT_WORK_DATE.minusDays(1)),
                     ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("営業日");
     verify(correctionRepository, never()).save(any());
   }
@@ -349,7 +347,7 @@ class AttendanceServiceTest {
     assertThat(attendance.getCancelledReason()).isEqualTo("最初の理由");
 
     assertThatThrownBy(() -> attendanceService.cancel(STORE_ID, "att-1", VERSION, "二度目", ACTOR_ID))
-        .isInstanceOf(AttendanceStateException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessage("既に取消済みの実績です");
     verify(attendanceRepository, never()).save(any());
   }

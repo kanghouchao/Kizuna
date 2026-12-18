@@ -34,7 +34,6 @@ import com.kizuna.settings.application.BusinessDateService;
 import com.kizuna.settings.application.SystemConfigService;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
 import com.kizuna.shared.web.JwtClaims;
@@ -289,8 +288,7 @@ class StatementAcceptanceIntegrationTest {
 
     for (var date : List.of(TODAY, DAY.minusDays(1), september.days().getFirst().businessDate()))
       assertThatThrownBy(() -> acceptances.accept(actorId, command(date, "0".repeat(64))))
-          .isInstanceOf(ServiceException.class)
-          .isNotInstanceOf(ConflictException.class);
+          .isInstanceOf(ConflictException.class);
     assertThat(open).isNotNull();
     assertThat(rows()).isZero();
   }

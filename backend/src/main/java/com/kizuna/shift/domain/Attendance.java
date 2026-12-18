@@ -1,5 +1,6 @@
 package com.kizuna.shift.domain;
 
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import jakarta.persistence.Column;
@@ -117,7 +118,7 @@ public class Attendance extends StoreScopedEntity {
       String waitingPlace,
       Long actorId) {
     if (isCancelled()) {
-      throw new AttendanceStateException("取消済みの実績は訂正できません");
+      throw new ConflictException("取消済みの実績は訂正できません");
     }
     requireEndAfterStart(actualStartAt, actualEndAt);
     this.businessDate = businessDate;
@@ -135,7 +136,7 @@ public class Attendance extends StoreScopedEntity {
    */
   public void cancel(String reason, Long actorId, OffsetDateTime at) {
     if (isCancelled()) {
-      throw new AttendanceStateException("既に取消済みの実績です");
+      throw new ConflictException("既に取消済みの実績です");
     }
     if (reason == null || reason.isBlank()) {
       throw new AttendanceStateException("取消の理由は必須です");

@@ -162,7 +162,7 @@ When(
             },
           })
         ).status(),
-      ).toBe(400);
+      ).toBe(409);
       const change = await submitCastShiftChangeRequest(request, own, {
         ...slot,
         shift_id: shift,
@@ -199,7 +199,7 @@ When(
             },
           )
         ).status(),
-      ).toBe(400);
+      ).toBe(409);
       for (let repeat = 0; repeat < 2; repeat++)
         await changeShiftPublication(request, token, shift, true);
       track("SHIFT_PUBLICATION_CHANGED", shift, "SHIFT", {
@@ -295,7 +295,7 @@ When(
             },
           )
         ).status(),
-      ).toBe(400);
+      ).toBe(409);
 
       const attendance = {
         cast_id: cast,
@@ -354,7 +354,7 @@ When(
             },
           )
         ).status(),
-      ).toBe(400);
+      ).toBe(409);
       expect(
         (
           await request.delete(`/api/shifts/${shift}`, {

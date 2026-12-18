@@ -2,7 +2,6 @@ package com.kizuna.cast.domain;
 
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.PreconditionFailedException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
 import io.hypersistence.utils.hibernate.type.json.JsonBinaryType;
 import jakarta.persistence.Column;
@@ -66,14 +65,14 @@ public class CastEnrollment extends StoreScopedEntity {
   /** 停止と再開は状態の指定だけを持つ操作なので、既にその状態なら成功として何も変えない。戻り値は状態が変わったか。 */
   public boolean suspend() {
     if (status == CastEnrollmentStatus.SUSPENDED) return false;
-    if (status != CastEnrollmentStatus.ENROLLED) throw new ServiceException("在籍中のキャストのみ停止できます");
+    if (status != CastEnrollmentStatus.ENROLLED) throw new ConflictException("在籍中のキャストのみ停止できます");
     status = CastEnrollmentStatus.SUSPENDED;
     return true;
   }
 
   public boolean resume() {
     if (status == CastEnrollmentStatus.ENROLLED) return false;
-    if (status != CastEnrollmentStatus.SUSPENDED) throw new ServiceException("在籍停止中のキャストのみ再開できます");
+    if (status != CastEnrollmentStatus.SUSPENDED) throw new ConflictException("在籍停止中のキャストのみ再開できます");
     status = CastEnrollmentStatus.ENROLLED;
     return true;
   }
