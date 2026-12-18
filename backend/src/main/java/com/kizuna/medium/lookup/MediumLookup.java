@@ -3,6 +3,7 @@ package com.kizuna.medium.lookup;
 import com.kizuna.medium.domain.Medium;
 import com.kizuna.medium.domain.MediumRepository;
 import com.kizuna.medium.domain.MediumStatus;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DbConstraint;
 import com.kizuna.shared.exception.IntegrityViolations;
 import com.kizuna.shared.exception.ServiceException;
@@ -45,7 +46,7 @@ public class MediumLookup {
   public static MediumReference selectable(MediumReference medium, String current) {
     if (medium == null) throw missing();
     if (!medium.active() && !medium.id().equals(current))
-      throw new ServiceException("停止中の媒体は選択できません");
+      throw new ConflictException("停止中の媒体は選択できません", Map.of("medium_id", "停止中の媒体は選択できません"));
     return medium;
   }
 

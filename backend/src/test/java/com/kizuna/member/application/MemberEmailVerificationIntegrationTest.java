@@ -9,6 +9,7 @@ import com.kizuna.member.domain.EmailVerificationTokenRepository;
 import com.kizuna.member.domain.MemberRepository;
 import com.kizuna.notification.transport.ContactTransport;
 import com.kizuna.shared.config.AppProperties;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.exception.TooManyRequestsException;
@@ -485,11 +486,11 @@ class MemberEmailVerificationIntegrationTest {
   }
 
   @Test
-  void 検証済みの利用者の再送は400で_何も発行しない() {
+  void 検証済みの利用者の再送は409で_何も発行しない() {
     long userId = registered(email(), Duration.ofHours(1));
     jdbc.update("update t_users set email_verified_at = now() where id = ?", userId);
 
-    assertThatThrownBy(() -> verification.resend(userId)).isInstanceOf(ServiceException.class);
+    assertThatThrownBy(() -> verification.resend(userId)).isInstanceOf(ConflictException.class);
 
     assertThat(tokens(userId)).isOne();
     assertThat(transport.deliveries).isEmpty();

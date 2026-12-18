@@ -20,8 +20,8 @@ import com.kizuna.review.domain.ReviewRepository;
 import com.kizuna.review.domain.ReviewSearch;
 import com.kizuna.review.domain.ReviewSummaryView;
 import com.kizuna.review.domain.ReviewValues.Operation;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.publication.Publication;
 import com.kizuna.user.application.ActorIdentityService;
 import com.kizuna.user.application.BusinessAudit;
@@ -138,7 +138,8 @@ public class ReviewService {
             .find(storeId, input.originOrderId())
             .orElseThrow(() -> new NotFoundException("関連受注が見つかりません"));
     if (!facts.status().equals("COMPLETED") || facts.completionInvalidated())
-      throw new ServiceException("有効な完了受注だけを関連付けできます");
+      throw new ConflictException(
+          "有効な完了受注だけを関連付けできます", Map.of("origin_order_id", "有効な完了受注だけを関連付けできます"));
     return new OriginSnapshot(ReviewInput.time(OffsetDateTime.now(clock)), facts.orderVersion());
   }
 

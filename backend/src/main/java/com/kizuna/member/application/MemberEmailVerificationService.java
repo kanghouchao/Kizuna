@@ -2,9 +2,9 @@ package com.kizuna.member.application;
 
 import com.kizuna.member.domain.EmailVerificationToken;
 import com.kizuna.member.domain.EmailVerificationTokenRepository;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DbConstraint;
 import com.kizuna.shared.exception.IntegrityViolations;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.exception.StaleSessionException;
 import com.kizuna.shared.exception.TooManyRequestsException;
 import com.kizuna.shared.persistence.Timestamps;
@@ -70,8 +70,8 @@ public class MemberEmailVerificationService {
             MemberEmailVerificationService::tooManyRequests));
   }
 
-  private static ServiceException alreadyVerified() {
-    return new ServiceException("メールアドレスは確認済みです。画面を再読み込みしてください");
+  private static ConflictException alreadyVerified() {
+    return new ConflictException("メールアドレスは確認済みです。画面を再読み込みしてください");
   }
 
   private static TooManyRequestsException tooManyRequests() {

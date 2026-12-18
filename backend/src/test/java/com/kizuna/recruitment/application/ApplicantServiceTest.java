@@ -118,9 +118,9 @@ class ApplicantServiceTest {
   @Test
   void anUnselectableMediumRejectsTheIntakeBeforeAnythingIsWritten() {
     when(mediumLookup.requireSelectable(STORE_ID, "媒体", null))
-        .thenThrow(new ServiceException("停止中の媒体は選択できません"));
+        .thenThrow(new ConflictException("停止中の媒体は選択できません"));
     assertThatThrownBy(() -> service.create(STORE_ID, intake, ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessage("停止中の媒体は選択できません");
     verify(applicants, never()).save(any());
   }

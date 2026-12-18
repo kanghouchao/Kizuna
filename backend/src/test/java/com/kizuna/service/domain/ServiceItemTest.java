@@ -3,6 +3,7 @@ package com.kizuna.service.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import org.junit.jupiter.api.Test;
@@ -75,8 +76,8 @@ class ServiceItemTest {
     assertThat(item.isDeleted()).isTrue();
     assertThat(item.getRevisionNumber()).isEqualTo(3);
     assertThat(item.getTerms()).isEqualTo(next);
-    assertThatThrownBy(() -> item.delete(3)).isInstanceOf(ServiceException.class);
-    assertThatThrownBy(() -> item.replace(first, 3)).isInstanceOf(ServiceException.class);
+    assertThatThrownBy(() -> item.delete(3)).isInstanceOf(ConflictException.class);
+    assertThatThrownBy(() -> item.replace(first, 3)).isInstanceOf(ConflictException.class);
   }
 
   @Test
@@ -91,7 +92,7 @@ class ServiceItemTest {
                 item.replace(new ServiceTerms(ServiceKind.COURSE, "改定", 60, null, 12000, 7000), 1))
         .isInstanceOf(PreconditionFailedException.class);
     assertThatThrownBy(() -> item.delete(2))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessage("削除済みのサービスは変更できません");
   }
 

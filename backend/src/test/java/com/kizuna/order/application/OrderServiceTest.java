@@ -891,7 +891,7 @@ class OrderServiceTest {
   @Test
   void createRejectsAnUnselectableMediumBeforeAnythingIsWritten() {
     when(mediumLookup.requireSelectable(STORE_ID, "m1", null))
-        .thenThrow(new ServiceException("停止中の媒体は選択できません"));
+        .thenThrow(new ConflictException("停止中の媒体は選択できません"));
     assertThatThrownBy(
             () ->
                 service.create(
@@ -899,7 +899,7 @@ class OrderServiceTest {
                     mapper.toCommand(createRequest(AcquisitionSource.MEDIA, "m1")),
                     ACTOR_ID,
                     true))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessage("停止中の媒体は選択できません");
     verify(orderRepository, never()).save(any());
   }

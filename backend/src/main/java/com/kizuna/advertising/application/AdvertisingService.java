@@ -211,7 +211,7 @@ public class AdvertisingService {
           if (records.count(storeId, target) > 0)
             throw new ConflictException("対象月に広告費があります。空の月にだけコピーできます");
           var originals = bounded(storeId, source);
-          if (originals.isEmpty()) throw new ServiceException("前月にコピーできる広告費がありません");
+          if (originals.isEmpty()) throw new ConflictException("前月にコピーできる広告費がありません");
           var names = media(storeId, originals);
           var targetMonth = records.advance(storeId, target);
           for (var original : originals) {
