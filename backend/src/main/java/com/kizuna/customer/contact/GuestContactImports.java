@@ -9,6 +9,7 @@ import com.kizuna.customer.domain.CustomerContactHistory;
 import com.kizuna.customer.domain.CustomerContactHistoryRepository;
 import com.kizuna.customer.domain.CustomerContactRepository;
 import com.kizuna.customer.domain.CustomerRepository;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
 import java.util.UUID;
@@ -92,8 +93,9 @@ public class GuestContactImports {
         contacts
             .findByIdAndStoreIdAndCustomerIdAndDeletedFalse(id, storeId, customerId)
             .orElseThrow(() -> new NotFoundException("連絡先が見つかりません"));
-    if (contact.getType() != type || !contact.getValue().equals(value))
-      throw new ServiceException("申請と同じ種類・値の連絡先を選択してください");
+    // 種類は作成後に変わらないので食い違いは要求の誤り、値の食い違いは選んだ後の編集に依る拒否である。
+    if (contact.getType() != type) throw new ServiceException("申請と同じ種類・値の連絡先を選択してください");
+    if (!contact.getValue().equals(value)) throw new ConflictException("申請と同じ種類・値の連絡先を選択してください");
     return contact;
   }
 

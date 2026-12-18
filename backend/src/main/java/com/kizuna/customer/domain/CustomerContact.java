@@ -1,5 +1,6 @@
 package com.kizuna.customer.domain;
 
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
@@ -63,7 +64,7 @@ public class CustomerContact extends StoreScopedEntity {
   public void changePermission(ContactPurpose purpose, ContactPermissionStatus status) {
     var current = purpose == ContactPurpose.BUSINESS ? businessStatus : marketingStatus;
     if (current == ContactPermissionStatus.DENIED && status == ContactPermissionStatus.UNKNOWN)
-      throw new ServiceException("拒否の解除には新しい根拠付きの許可変更が必要です");
+      throw new ConflictException("拒否の解除には新しい根拠付きの許可変更が必要です");
     if (purpose == ContactPurpose.BUSINESS) businessStatus = status;
     else marketingStatus = status;
   }

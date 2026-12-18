@@ -18,7 +18,6 @@ import com.kizuna.customer.domain.LinkStatus;
 import com.kizuna.point.application.PointLedgerService;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
-import com.kizuna.shared.exception.ServiceException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Optional;
@@ -114,7 +113,7 @@ class CustomerPointServiceTest {
 
     assertThatThrownBy(
             () -> service.adjust(STORE_ID, CUSTOMER_ID, request(100, "誤記帳の訂正", null), ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("会員に紐づいていない顧客");
     Mockito.verify(pointLedgerService, Mockito.never())
         .adjust(anyLong(), any(), anyInt(), anyString(), any(), any(), anyString());
@@ -201,7 +200,7 @@ class CustomerPointServiceTest {
             () ->
                 service.replayAdjust(
                     STORE_ID, CUSTOMER_ID, request(300, "来店記念の付与", null), ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("会員に紐づいていない顧客");
     Mockito.verify(pointLedgerService, Mockito.never())
         .adjust(anyLong(), any(), anyInt(), anyString(), any(), any(), anyString());

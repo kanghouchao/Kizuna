@@ -9,7 +9,6 @@ import com.kizuna.customer.domain.LinkStatus;
 import com.kizuna.point.application.PointLedgerService;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
-import com.kizuna.shared.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -61,7 +60,7 @@ public class CustomerPointService {
     }
     Long memberId = activeMemberId(storeId, customerId);
     if (memberId == null) {
-      throw new ServiceException("会員に紐づいていない顧客のポイントは調整できません");
+      throw new ConflictException("会員に紐づいていない顧客のポイントは調整できません");
     }
 
     pointLedgerService.adjust(
@@ -88,7 +87,7 @@ public class CustomerPointService {
     requireCustomer(storeId, customerId);
     Long memberId = activeMemberId(storeId, customerId);
     if (memberId == null) {
-      throw new ServiceException("会員に紐づいていない顧客のポイントは調整できません");
+      throw new ConflictException("会員に紐づいていない顧客のポイントは調整できません");
     }
     pointLedgerService.adjust(
         memberId,

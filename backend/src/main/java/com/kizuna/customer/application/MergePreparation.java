@@ -54,10 +54,13 @@ public class MergePreparation {
       String id;
       if (input.preferredContacts() != null) {
         id = input.preferredContacts().selected(type);
-        if (id != null
-            && allContacts.stream()
-                .noneMatch(c -> c.id().equals(id) && c.type() == type && !c.deleted()))
-          throw new ServiceException("優先連絡先は対象顧客の同じ種類の有効な行を選択してください");
+        if (id != null) {
+          // 行が無い・種類が違うのは要求の誤り、選んだ行が削除済みなのは保存済みの状態に依る拒否である。
+          var chosen =
+              allContacts.stream().filter(c -> c.id().equals(id) && c.type() == type).findFirst();
+          if (chosen.isEmpty()) throw new ServiceException("優先連絡先は対象顧客の同じ種類の有効な行を選択してください");
+          if (chosen.get().deleted()) throw new ConflictException("優先連絡先は対象顧客の同じ種類の有効な行を選択してください");
+        }
       } else {
         var preferred =
             allContacts.stream()
