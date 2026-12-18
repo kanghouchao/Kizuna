@@ -401,7 +401,7 @@ When("設定と本人選択を変更し同値と拒否条件を確認する", as
           headers: { ...headers(actor.token), ...ifMatch(4) },
         })
       ).status(),
-    ).toBe(400);
+    ).toBe(409);
     expect(
       (
         await request.put(consentPath, {
