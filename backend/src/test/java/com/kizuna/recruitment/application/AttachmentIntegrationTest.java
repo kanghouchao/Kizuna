@@ -32,7 +32,6 @@ import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ResourceBusyException;
 import com.kizuna.shared.exception.ResourceLockedException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.exception.ServiceUnavailableException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
@@ -331,7 +330,7 @@ class AttachmentIntegrationTest {
           .when(storage)
           .ensureStored(any(), any());
       assertThatThrownBy(() -> complete(applicant, upload, image))
-          .isInstanceOf(ServiceException.class);
+          .isInstanceOf(ConflictException.class);
       assertThat(status(upload.getId())).isEqualTo("PENDING");
       assertThat(auditCount(upload.getId())).isZero();
     }
@@ -592,7 +591,7 @@ class AttachmentIntegrationTest {
               jdbc.update(
                   "update t_applicants set status='WITHDRAWN', version=version+1 where id=?",
                   applicant);
-              yield ServiceException.class;
+              yield ConflictException.class;
             }
             case "AUDIT" -> {
               jdbc.execute(

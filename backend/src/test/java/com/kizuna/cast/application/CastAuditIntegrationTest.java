@@ -15,7 +15,6 @@ import com.kizuna.cast.domain.CastPublicationStatus;
 import com.kizuna.cast.domain.OrderReferenceCheck;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.PreconditionFailedException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.EnabledIfIntegration;
 import com.kizuna.shared.persistence.IntegrationTestDatabase;
 import com.kizuna.store.StoreShortNames;
@@ -388,9 +387,9 @@ class CastAuditIntegrationTest {
     assertThat(lifecycle.history(storeId, id, PageRequest.of(0, 20)).getContent()).hasSize(4);
     long withdrawn = version(id);
     assertThatThrownBy(() -> lifecycle.suspend(storeId, id, withdrawn, secondId))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
     assertThatThrownBy(() -> lifecycle.resume(storeId, id, withdrawn, secondId))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
     assertThatThrownBy(() -> lifecycle.withdraw(storeId, id, withdrawn, secondId))
         .isInstanceOf(ConflictException.class);
     assertThat(auditCount(id, profile)).isEqualTo(6);

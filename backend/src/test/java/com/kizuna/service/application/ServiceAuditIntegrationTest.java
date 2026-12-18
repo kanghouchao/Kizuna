@@ -522,7 +522,7 @@ class ServiceAuditIntegrationTest {
     settings.delete(currentStore(), id, 1, staffId);
     var deleted = stored();
     assertThatThrownBy(() -> settings.delete(currentStore(), id, 2, staffId))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
     assertThat(stored()).isEqualTo(deleted);
   }
 

@@ -556,7 +556,7 @@ class MemberEmailVerificationIntegrationTest {
       rival.commit();
 
       assertThatThrownBy(() -> resend.get(10, TimeUnit.SECONDS))
-          .hasCauseInstanceOf(ServiceException.class);
+          .hasCauseInstanceOf(ConflictException.class);
     }
     assertThat(transport.deliveries).isEmpty();
     assertThat(
