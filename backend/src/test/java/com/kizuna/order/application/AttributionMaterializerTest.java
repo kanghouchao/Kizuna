@@ -19,6 +19,7 @@ import com.kizuna.order.domain.OrderAttributionSource;
 import com.kizuna.order.domain.OrderAttributionStatus;
 import com.kizuna.point.application.BenefitGrantService;
 import com.kizuna.point.application.PointLedgerService;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.exception.StaleSessionException;
 import java.time.LocalDate;
@@ -45,9 +46,14 @@ class AttributionMaterializerTest {
   @Mock private MemberLookupService members;
   @InjectMocks private AttributionMaterializer materializer;
 
-  @Test
-  void redemptionFailureIsTaggedBeforeAnyGrantOrAttribution() {
-    doThrow(new ServiceException("ポイント残高が不足しています"))
+  // 残高の不足は 409、単位の違反は 400 の例外で台帳から来る。どちらも利用ポイントの欄の拒否に写す。
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void redemptionFailureIsTaggedBeforeAnyGrantOrAttribution(boolean insufficient) {
+    doThrow(
+            insufficient
+                ? new ConflictException("ポイント残高が不足しています")
+                : new ServiceException("利用ポイントは 100 ポイント単位で指定してください"))
         .when(ledger)
         .useForOrder(7L, "o1", 3L, 300, 10L);
 
