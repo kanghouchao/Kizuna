@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.PreconditionFailedException;
-import com.kizuna.shared.exception.ServiceException;
 import java.time.OffsetDateTime;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -26,7 +25,7 @@ class CastTest {
   void withdrawnIsTerminal() {
     CastEnrollment enrollment =
         CastEnrollment.builder().status(CastEnrollmentStatus.WITHDRAWN).build();
-    assertThatThrownBy(enrollment::resume).isInstanceOf(ServiceException.class);
+    assertThatThrownBy(enrollment::resume).isInstanceOf(ConflictException.class);
   }
 
   @Test
@@ -56,8 +55,8 @@ class CastTest {
     assertThat(enrollment.getStatus()).isEqualTo(CastEnrollmentStatus.ENROLLED);
     enrollment.suspend();
     enrollment.withdraw(OffsetDateTime.now());
-    assertThatThrownBy(enrollment::suspend).isInstanceOf(ServiceException.class);
-    assertThatThrownBy(enrollment::resume).isInstanceOf(ServiceException.class);
+    assertThatThrownBy(enrollment::suspend).isInstanceOf(ConflictException.class);
+    assertThatThrownBy(enrollment::resume).isInstanceOf(ConflictException.class);
   }
 
   @Test

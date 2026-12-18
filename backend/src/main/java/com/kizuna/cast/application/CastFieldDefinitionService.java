@@ -7,9 +7,9 @@ import com.kizuna.cast.domain.CastFieldDefinitionPatch;
 import com.kizuna.cast.domain.CastFieldDefinitionRepository;
 import com.kizuna.cast.domain.CastProfile;
 import com.kizuna.cast.domain.CastProfileRepository;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DuplicateValueException;
 import com.kizuna.shared.exception.NotFoundException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.store.domain.StoreRepository;
 import com.kizuna.user.application.BusinessAudit;
 import java.util.HashMap;
@@ -49,7 +49,7 @@ public class CastFieldDefinitionService {
       throw new DuplicateValueException("key", "このキーは既に登録されています: " + command.key());
     }
     if (repository.countByStoreId(storeId) >= MAX_DEFINITIONS) {
-      throw new ServiceException("カスタムフィールド定義は最大" + MAX_DEFINITIONS + "件までです");
+      throw new ConflictException("カスタムフィールド定義は最大" + MAX_DEFINITIONS + "件までです");
     }
     Integer max = repository.findMaxDisplayOrder(storeId);
     int nextOrder = max == null ? 0 : max + 1;
