@@ -65,6 +65,9 @@ This section is the normative source for all HTTP endpoint additions and changes
 Two questions decide the boundaries:
 
 - **400 or 409**: is the request wrong whatever the stored data is? Yes → 400. It would pass against different data → 409.
+  - Time: a request value compared with now (a past date, a range ending in the past) → 400. A stored object past its deadline (an expired invitation, a business day that has ended) → 409.
+  - An id in the body or a header naming an object that does not exist or is not visible to the caller → 400, so the status never reveals whether it exists. A missing object addressed by the URL stays 404.
+  - An attribute fixed when the object was created (its kind, a default role) does not count as stored data: a refusal it decides → 400.
 - **412 or 409**: does the mismatched version belong to the resource the request URL addresses? Yes → sent in `If-Match`, 412. No → sent in the body, 409. A request carrying two versions gets one answer per version.
 
 `If-Match`:
