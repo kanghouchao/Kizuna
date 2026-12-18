@@ -9,6 +9,7 @@ import com.kizuna.point.domain.PointEntry;
 import com.kizuna.point.domain.PointEntryRepository;
 import com.kizuna.point.domain.PointLedger;
 import com.kizuna.point.domain.PointLot;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.ServiceException;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -46,7 +47,7 @@ public class PointExpiryLedger {
     }
     var credits = entries.findUnconsumedCreditsExpiringOn(expiresOn, Limit.of(maxLots + 1));
     if (credits.size() > maxLots) {
-      throw new ServiceException("期限前案内の対象が処理上限を超えています。実行設定を確認してください");
+      throw new ConflictException("期限前案内の対象が処理上限を超えています。実行設定を確認してください");
     }
     if (credits.isEmpty()) return List.of();
     Map<Long, Integer> consumed =
@@ -90,7 +91,7 @@ public class PointExpiryLedger {
     }
     var ids = entries.findExpiryCandidates(asOf, Limit.of(maxLots + 1));
     if (ids.size() > maxLots) {
-      throw new ServiceException("失効対象が処理上限を超えています。実行設定を確認してください");
+      throw new ConflictException("失効対象が処理上限を超えています。実行設定を確認してください");
     }
     if (ids.isEmpty()) return List.of();
 

@@ -118,7 +118,7 @@ public class BenefitRule extends BaseEntity {
   /** 種別以外の五要素を全量で置き換える。廃止済みの規則は退場済みなので受け付けない。 */
   public void redefine(BenefitRuleDefinition definition) {
     if (!this.enabled) {
-      throw new InvalidBenefitRuleException("廃止済みの規則は編集できません");
+      throw new ConflictException("廃止済みの規則は編集できません");
     }
     assign(definition);
   }

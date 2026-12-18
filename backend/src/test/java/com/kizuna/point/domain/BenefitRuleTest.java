@@ -383,7 +383,7 @@ class BenefitRuleTest {
     rule.deactivate();
 
     assertThatThrownBy(() -> rule.redefine(definition().points(200).build()))
-        .isInstanceOf(InvalidBenefitRuleException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("廃止済み");
   }
 

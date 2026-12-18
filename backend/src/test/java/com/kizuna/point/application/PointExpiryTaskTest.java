@@ -22,6 +22,7 @@ import com.kizuna.point.domain.PointEntry;
 import com.kizuna.point.domain.PointEntryRepository;
 import com.kizuna.pointsexpiry.application.PointExpiryTask;
 import com.kizuna.shared.config.AppProperties;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.task.execution.TaskContext;
 import com.kizuna.user.application.ServiceExecutionIdentityService;
@@ -113,7 +114,7 @@ class PointExpiryTaskTest {
   void resourceLimitFailsBeforeLocksOrWrites() {
     properties.getPointsExpiry().setMaxLots(1);
     when(entries.findExpiryCandidates(eq(today), any())).thenReturn(List.of(1L, 2L));
-    assertThatThrownBy(() -> task.execute(context)).isInstanceOf(ServiceException.class);
+    assertThatThrownBy(() -> task.execute(context)).isInstanceOf(ConflictException.class);
     verify(entries, never()).lockExpiryCandidates(anyList());
     verifyNoInteractions(audit);
   }

@@ -1,5 +1,6 @@
 package com.kizuna.point.domain;
 
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.persistence.BaseEntity;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
@@ -426,7 +427,7 @@ public class PointEntry extends BaseEntity {
       throw new InvalidPointEntryException("取り消せるのは加算の仕訳だけです");
     }
     if (available <= 0) {
-      throw new InvalidPointEntryException("この仕訳は既に消費済みで取り消せません");
+      throw new ConflictException("この仕訳は既に消費済みで取り消せません");
     }
     return new PointEntry(
         PointEntryType.CANCEL,

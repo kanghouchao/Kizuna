@@ -108,7 +108,7 @@ class PointLedgerServiceTest {
     when(systemConfigService.pointSettings()).thenReturn(new PointSettings(1, 2, 100));
 
     assertThatThrownBy(() -> pointLedgerService.previewGrant(Integer.MAX_VALUE))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("付与ポイント");
   }
 
@@ -777,7 +777,7 @@ class PointLedgerServiceTest {
     assertThatThrownBy(
             () ->
                 pointLedgerService.adjust(MEMBER_ID, STORE_ID, 500, "お詫び", null, ACTOR_ID, "key-1"))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("退会済み");
     verify(pointEntryRepository, never()).save(any());
     InOrder order = inOrder(memberLookupService);
