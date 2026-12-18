@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 import com.kizuna.cast.domain.CastEnrollment;
 import com.kizuna.cast.domain.CastEnrollmentRepository;
 import com.kizuna.settings.application.BusinessDateService;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.NotFoundException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shift.api.dto.ShiftChangeRequestCreateRequest;
@@ -232,7 +233,7 @@ class CastShiftRequestServiceTest {
     when(attendanceRepository.hasActiveAttendance(7L, "sh1")).thenReturn(true);
 
     assertThatThrownBy(() -> service.submitChange(USER_ID, req.command()))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("実績が記録されているシフト");
 
     verifyNoInteractions(shiftRequestRepository);
@@ -248,7 +249,7 @@ class CastShiftRequestServiceTest {
         .thenReturn(Optional.of(shiftOf("cast-1", ShiftStatus.TENTATIVE)));
 
     assertThatThrownBy(() -> service.submitChange(USER_ID, req.command()))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("確定済みのシフトのみ");
 
     verifyNoInteractions(shiftRequestRepository);

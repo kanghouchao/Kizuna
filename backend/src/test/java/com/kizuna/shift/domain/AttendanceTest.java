@@ -3,6 +3,7 @@ package com.kizuna.shift.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.kizuna.shared.exception.ConflictException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -100,10 +101,10 @@ class AttendanceTest {
     assertThat(attendance.getActualStartAt()).isEqualTo(START);
 
     assertThatThrownBy(() -> attendance.cancel("二度目", ACTOR_ID, at))
-        .isInstanceOf(AttendanceStateException.class);
+        .isInstanceOf(ConflictException.class);
     assertThatThrownBy(
             () -> attendance.correct(BUSINESS_DATE, START, START.plusHours(1), null, ACTOR_ID))
-        .isInstanceOf(AttendanceStateException.class);
+        .isInstanceOf(ConflictException.class);
   }
 
   @Test

@@ -360,7 +360,7 @@ class ShiftRequestServiceTest {
         .thenReturn(Optional.of(target));
 
     assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("確定済みでないシフト");
 
     verify(shiftRepository, never()).save(any());
@@ -379,7 +379,7 @@ class ShiftRequestServiceTest {
         .thenReturn(Optional.of(target));
 
     assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("申請後に変更されています");
 
     verify(shiftRepository, never()).save(any());
@@ -396,7 +396,7 @@ class ShiftRequestServiceTest {
     when(attendanceRepository.hasActiveAttendance(STORE_ID, "sh1")).thenReturn(true);
 
     assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("実績が記録されているシフト");
 
     verify(shiftRepository, never()).save(any());
@@ -461,7 +461,7 @@ class ShiftRequestServiceTest {
         .thenReturn(Optional.of(target));
 
     assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("別のキャストに変更されています");
 
     verify(shiftRepository, never()).save(any());
@@ -484,7 +484,7 @@ class ShiftRequestServiceTest {
     stubRequest("sr2", request);
 
     assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("既に削除されています");
 
     verify(shiftRepository, never()).findByIdAndStoreIdForUpdate(any(), any());
@@ -499,7 +499,7 @@ class ShiftRequestServiceTest {
     when(shiftRepository.findByIdAndStoreIdForUpdate("sh1", STORE_ID)).thenReturn(Optional.empty());
 
     assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("既に削除されています");
 
     verify(shiftRepository, never()).save(any());
@@ -590,7 +590,7 @@ class ShiftRequestServiceTest {
     when(businessDateService.hasEnded(request.getWorkDate())).thenReturn(true);
 
     assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr1", VERSION, null, ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("営業日が終了した出勤希望は承認できません");
 
     verify(shiftRepository, never()).save(any());
@@ -605,7 +605,7 @@ class ShiftRequestServiceTest {
     when(businessDateService.hasEnded(request.getWorkDate())).thenReturn(true);
 
     assertThatThrownBy(() -> shiftRequestService.approve(STORE_ID, "sr2", VERSION, null, ACTOR_ID))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessageContaining("営業日が終了した出勤希望は承認できません");
 
     verify(shiftRepository, never()).save(any());
