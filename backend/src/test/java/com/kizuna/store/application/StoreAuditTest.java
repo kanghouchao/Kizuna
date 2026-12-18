@@ -14,7 +14,6 @@ import com.kizuna.audit.recording.AuditWriter;
 import com.kizuna.point.application.PointLedgerService;
 import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.DuplicateValueException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.storescope.StoreScope;
 import com.kizuna.store.domain.AttendanceRecordCheck;
 import com.kizuna.store.domain.CompletedOrderCheck;
@@ -198,7 +197,7 @@ class StoreAuditTest {
   void rejectedOrConstraintFailedDeletionRecordsNothing() {
     when(orders.existsForStore(STORE_ID)).thenReturn(true);
     assertThatThrownBy(() -> registry.delete(9L, ALL, "7", 3L))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
 
     when(orders.existsForStore(STORE_ID)).thenReturn(false);
     doThrow(new DataIntegrityViolationException("fk")).when(stores).flush();
@@ -207,7 +206,7 @@ class StoreAuditTest {
 
     store.activate();
     assertThatThrownBy(() -> registry.delete(9L, ALL, "7", 3L))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
 
     assertThat(recorded).isEmpty();
   }

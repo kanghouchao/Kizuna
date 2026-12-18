@@ -68,13 +68,13 @@ public class StoreRegistryService {
           DbConstraint.FK_T_APPLICANT_UPLOADS_APPLICANT_STORE,
           () -> new ConflictException("非公開添付の記録が存在する店舗は削除できません"),
           DbConstraint.FK_T_SERVICES_STORE,
-          () -> new ServiceException("サービス設定が存在する店舗は削除できません"),
+          () -> new ConflictException("サービス設定が存在する店舗は削除できません"),
           DbConstraint.FK_T_SERVICE_REVISIONS_STORE,
-          () -> new ServiceException("サービス変更履歴が存在する店舗は削除できません"),
+          () -> new ConflictException("サービス変更履歴が存在する店舗は削除できません"),
           DbConstraint.FK_T_GUARANTEE_TERMS_STORE,
-          () -> new ServiceException("保証条件の記録が存在する店舗は削除できません"),
+          () -> new ConflictException("保証条件の記録が存在する店舗は削除できません"),
           DbConstraint.FK_T_BONUS_AWARDS_STORE,
-          () -> new ServiceException("ボーナスの記録が存在する店舗は削除できません"));
+          () -> new ConflictException("ボーナスの記録が存在する店舗は削除できません"));
 
   /** 呼び出し者の店舗集合内の店舗だけを返す。検索語は名称とドメインを横断する部分一致。 */
   @Transactional(readOnly = true)
@@ -199,14 +199,14 @@ public class StoreRegistryService {
     Store store = storeRepository.findByIdForUpdate(storeId).orElseThrow(() -> notFound(id));
     store.requireVersion(version);
     if (store.getStatus() == StoreStatus.ACTIVE) {
-      throw new ServiceException("稼働中の店舗は削除できません");
+      throw new ConflictException("稼働中の店舗は削除できません");
     }
     if (completedOrderCheck.existsForStore(storeId)
         || pointLedgerService.hasEntriesForStore(storeId)) {
-      throw new ServiceException("完了済みの受注またはポイント仕訳が存在する店舗は削除できません");
+      throw new ConflictException("完了済みの受注またはポイント仕訳が存在する店舗は削除できません");
     }
     if (attendanceRecordCheck.existsForStore(storeId)) {
-      throw new ServiceException("当日実績が記録されている店舗は削除できません");
+      throw new ConflictException("当日実績が記録されている店舗は削除できません");
     }
     // 外部キーによる削除拒否は flush で
     // この場に顕在化させて業務例外へ写す（commit まで遅らせると catch を擦り抜けて 500 になる）。

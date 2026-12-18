@@ -287,7 +287,7 @@ class StoreRegistryServiceTest {
     when(storeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(active));
 
     assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1", 0L))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessage("稼働中の店舗は削除できません");
     verify(storeRepository, never()).deleteById(any());
   }
@@ -298,7 +298,7 @@ class StoreRegistryServiceTest {
     when(completedOrderCheck.existsForStore(1L)).thenReturn(true);
 
     assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1", 0L))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessage("完了済みの受注またはポイント仕訳が存在する店舗は削除できません");
     verify(storeRepository, never()).deleteById(any());
   }
@@ -311,7 +311,7 @@ class StoreRegistryServiceTest {
     when(pointLedgerService.hasEntriesForStore(1L)).thenReturn(true);
 
     assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1", 0L))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessage("完了済みの受注またはポイント仕訳が存在する店舗は削除できません");
     verify(storeRepository, never()).deleteById(any());
   }
@@ -324,7 +324,7 @@ class StoreRegistryServiceTest {
     when(attendanceRecordCheck.existsForStore(1L)).thenReturn(true);
 
     assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1", 0L))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessage("当日実績が記録されている店舗は削除できません");
     verify(storeRepository, never()).deleteById(any());
   }
@@ -336,7 +336,8 @@ class StoreRegistryServiceTest {
     "fk_t_guarantee_terms_store_id, 保証条件の記録が存在する店舗は削除できません",
     "fk_t_bonus_awards_store_id, ボーナスの記録が存在する店舗は削除できません"
   })
-  void delete_storeWithRetainedRecords_translatesConstraint(String constraint, String message) {
+  void delete_storeWithRetainedRecords_translatesConstraintToConflict(
+      String constraint, String message) {
     when(storeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(preparingStore(1L)));
     doThrow(
             new DataIntegrityViolationException(
@@ -346,7 +347,7 @@ class StoreRegistryServiceTest {
         .flush();
 
     assertThatThrownBy(() -> storeRegistryService.delete(9L, ALL, "1", 0L))
-        .isInstanceOf(ServiceException.class)
+        .isInstanceOf(ConflictException.class)
         .hasMessage(message);
   }
 
