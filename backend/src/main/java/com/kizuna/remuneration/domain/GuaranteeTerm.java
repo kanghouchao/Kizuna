@@ -1,5 +1,6 @@
 package com.kizuna.remuneration.domain;
 
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.StoreScopedEntity;
@@ -71,6 +72,6 @@ public class GuaranteeTerm extends StoreScopedEntity {
   }
 
   private void requireActive() {
-    if (cancelledAt != null) throw new ServiceException("取消済みの保証条件は変更できません");
+    if (cancelledAt != null) throw new ConflictException("取消済みの保証条件は変更できません");
   }
 }

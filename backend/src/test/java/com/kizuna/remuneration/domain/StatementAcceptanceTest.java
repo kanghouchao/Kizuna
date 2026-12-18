@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.kizuna.remuneration.domain.DailyGuarantee.Status;
 import com.kizuna.remuneration.domain.StatementContent.BonusBasis;
 import com.kizuna.remuneration.domain.StatementContent.OrderBasis;
-import com.kizuna.shared.exception.ServiceException;
+import com.kizuna.shared.exception.ConflictException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -162,7 +162,7 @@ class StatementAcceptanceTest {
     var pending =
         content(List.of(), Status.PENDING_ATTENDANCE, null, List.of(new BonusBasis("b", 1)));
     assertThatThrownBy(() -> StatementAcceptance.accept(1L, 7L, DAY, pending, AT))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
   }
 
   @Test

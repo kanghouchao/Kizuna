@@ -7,7 +7,6 @@ import com.kizuna.remuneration.domain.StatementAcceptance;
 import com.kizuna.remuneration.domain.StatementAcceptanceRepository;
 import com.kizuna.settings.application.BusinessDateService;
 import com.kizuna.shared.exception.ConflictException;
-import com.kizuna.shared.exception.ServiceException;
 import com.kizuna.shared.persistence.Timestamps;
 import com.kizuna.user.application.BusinessAudit;
 import java.util.Map;
@@ -37,7 +36,7 @@ public class StatementAcceptanceService {
     var day = command.businessDate();
     var content = contents.between(store, person, day, day).getFirst().content();
     var reason = content.notAcceptableReason(businessDates.hasEnded(day));
-    if (reason != null) throw new ServiceException(message(reason));
+    if (reason != null) throw new ConflictException(message(reason));
     var digest = content.digest();
     if (!digest.equals(command.contentDigest())) throw new ConflictException(CHANGED);
     var existing =

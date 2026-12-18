@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.kizuna.remuneration.domain.AttendanceDuration.Interval;
 import com.kizuna.remuneration.domain.DailyGuarantee.Status;
+import com.kizuna.shared.exception.ConflictException;
 import com.kizuna.shared.exception.PreconditionFailedException;
 import com.kizuna.shared.exception.ServiceException;
 import java.time.Duration;
@@ -96,9 +97,9 @@ class GuaranteeCalculationTest {
     term.replace(DAY.plusDays(1), GuaranteeState.STOPPED, null, "保証停止");
     assertThat(term.getState()).isEqualTo(GuaranteeState.STOPPED);
     term.cancel();
-    assertThatThrownBy(term::cancel).isInstanceOf(ServiceException.class);
+    assertThatThrownBy(term::cancel).isInstanceOf(ConflictException.class);
     assertThatThrownBy(() -> term.replace(DAY, GuaranteeState.ACTIVE, 0L, "訂正"))
-        .isInstanceOf(ServiceException.class);
+        .isInstanceOf(ConflictException.class);
     var timeline = new GuaranteeTimeline(1L);
     timeline.requireRevision(0);
     timeline.advance();
@@ -126,7 +127,7 @@ class GuaranteeCalculationTest {
     bonus.cancel();
     assertThat(bonus.effectiveAmount()).isZero();
     assertThat(bonus.getAmount()).isEqualTo(2000);
-    assertThatThrownBy(() -> bonus.replace(DAY, 1000, "訂正")).isInstanceOf(ServiceException.class);
+    assertThatThrownBy(() -> bonus.replace(DAY, 1000, "訂正")).isInstanceOf(ConflictException.class);
     assertThatThrownBy(() -> new BonusAward(1L, DAY, 0, "付与")).isInstanceOf(ServiceException.class);
   }
 
