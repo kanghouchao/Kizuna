@@ -752,7 +752,7 @@ class CastFieldAuditIntegrationTest {
     try {
       definition(key, false);
       return true;
-    } catch (ServiceException rejected) {
+    } catch (ConflictException rejected) {
       assertThat(rejected).hasMessageContaining("最大20件");
       return false;
     }

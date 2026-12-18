@@ -539,14 +539,14 @@ class ReviewIntegrationTest {
                 orderId,
                 "dedupe_key",
                 "origin-intake"));
-    send("", input, 400);
+    send("", input, 409);
     jdbc.update("update t_orders set status='COMPLETED', completed_at=now() where id=?", orderId);
     var received = send("", input, 201);
     assertThat(received.get("review").get("origin_order_version").asLong()).isZero();
     assertThat(received.get("review").get("origin_checked_at").isNull()).isFalse();
     jdbc.update("update t_orders set completion_invalidated=true where id=?", orderId);
     send("", input, 200);
-    send("", input.replace("origin-intake", "new-ineligible"), 400);
+    send("", input.replace("origin-intake", "new-ineligible"), 409);
     currentStore = otherStore;
     send("", input, 404);
     currentStore = storeId;
